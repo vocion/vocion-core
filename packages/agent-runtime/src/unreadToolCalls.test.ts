@@ -45,6 +45,12 @@ describe('the unread tool calls in a turn', () => {
     expect(unreadToolCallsIn([message])).toEqual([{ tool: 'list_articles', id: '' }, { tool: 'tool', id: '' }]);
   });
 
+  it('skips an empty slot in the list of unread calls and still finds the call beside it', () => {
+    const message = { content: '', invalid_tool_calls: [null, { id: 'tooluse_real', name: 'list_articles' }] };
+
+    expect(unreadToolCallsIn([message])).toEqual([{ tool: 'list_articles', id: 'tooluse_real' }]);
+  });
+
   it('finds none in a turn whose calls all ran, in plain text turns, or in no messages at all', () => {
     const ranFine = { content: [{ type: 'tool_call', id: 'tooluse_ok', name: 'list_articles', args: {} }], tool_calls: [{ id: 'tooluse_ok', name: 'list_articles', args: {} }], invalid_tool_calls: [] };
 

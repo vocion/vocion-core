@@ -45,6 +45,27 @@ async function* twoCalls(): AsyncGenerator<StreamEvent> {
 }
 
 /**
+ * A Converse stream whose one tool call, with no input, is closed twice.
+ * @yields {StreamEvent} The stream's events.
+ */
+async function* callClosedTwice(): AsyncGenerator<StreamEvent> {
+  yield { contentBlockStart: { contentBlockIndex: 0, start: { toolUse: { toolUseId: 'tooluse_a', name: 'list_articles' } } } };
+  yield { contentBlockStop: { contentBlockIndex: 0 } };
+  yield { contentBlockStop: { contentBlockIndex: 0 } };
+}
+
+type ClientHoldingItsAnswer = { answer: AsyncIterable<StreamEvent>; send: (command: unknown) => Promise<unknown> };
+
+/**
+ * A client `send` that only works when called on its own client, as the AWS
+ * client's does: it answers with the stream that client holds.
+ * @param this - The client `send` was called on.
+ */
+function sendOwnAnswer(this: ClientHoldingItsAnswer): Promise<unknown> {
+  return Promise.resolve({ stream: this.answer });
+}
+
+/**
  * A Converse stream holding only text.
  * @yields {StreamEvent} The stream's events.
  */
@@ -122,6 +143,21 @@ describe('a tool call that streamed no input', () => {
 
     expect(streamedInput(events, 0)).toBe('{}');
     expect(streamedInput(events, 1)).toBe('{}');
+  });
+
+  it('is given it only once when its block is closed twice', async () => {
+    const events = await collect(completeEmptyToolInput(callClosedTwice()));
+
+    expect(streamedInput(events, 0)).toBe('{}');
+  });
+
+  it('is given it when the client\'s send needs to be called on the client itself', async () => {
+    const client: ClientHoldingItsAnswer = { answer: toolCallStream([]), send: sendOwnAnswer };
+    const model = acceptEmptyToolInput({ client });
+
+    const response = await model.client.send({}) as { stream: AsyncIterable<StreamEvent> };
+
+    expect(streamedInput(await collect(response.stream), 1)).toBe('{}');
   });
 });
 
