@@ -446,8 +446,8 @@ export async function proposeSetup(ctx: RuntimeContext, input: { steps: SetupSte
   const shown: string[] = [];
   const skipped: string[] = [];
   const seen = new Set<string>();
-  // MID-OBJECTIVE, ONLY WHAT IT NEEDS (founder, 2026-10-09: "setup my software
-  // factory" docked "Turn on Wiki" and "Turn on Red team" as steps). While the
+  // MID-OBJECTIVE, ONLY WHAT IT NEEDS (founder, 2026-10-09: setting up one app
+  // docked "Turn on Wiki" and "Turn on Red team" as steps). While the
   // conversation is setting a plugin up, the plan shows only the connections
   // that plugin's setup declares; everything else is kept on the objective as
   // an optional "Later" extra — listed under its steps, never docked.

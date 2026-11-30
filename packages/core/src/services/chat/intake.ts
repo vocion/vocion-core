@@ -3,12 +3,11 @@
  * into something the workspace builds.
  *
  * Chris, 2026-10-04, of three feature-idea cards a chat turn ended on: "I
- * should have a path to just push the idea into the software factory from
- * chat. This concept should be universal. Simple. Magical. Fast." So a card
- * in chat offers Build it whenever the workspace has a door to push it
- * through. Core names no type: a type declares itself the intake with
- * `x-intake: true` on its schema (the software-factory plugin's `request`),
- * and its `x-owner` is the agent the idea is handed to.
+ * should have a path to just push the idea [into the workspace] from chat.
+ * This concept should be universal. Simple. Magical. Fast." So a card in chat
+ * offers Build it whenever the workspace has a door to push it through. Core
+ * names no type: a type declares itself the intake with `x-intake: true` on
+ * its schema, and its `x-owner` is the agent the idea is handed to.
  */
 import { eq } from 'drizzle-orm';
 import { db } from '@/libs/DB';

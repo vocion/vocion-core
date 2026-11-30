@@ -268,7 +268,7 @@ export async function loadConfigure(orgId: string, pluginSlug: string, now: Date
   const trust: ConfigureTrustInput[] = [];
   for (const rule of trustRules) {
     trust.push(trustRow(rule.action, null, policies.get(rule.action) ?? null, rule));
-    // A derived key the workspace wrote for this action (`git.merge.docs`)
+    // A derived key the workspace wrote for this action (`objects.update_meta.incident`)
     // is a rung of its own and reads beside the rule it refines.
     for (const [key, policy] of policies) {
       if (key.startsWith(`${rule.action}.`) && !pluginActions.includes(key)) {

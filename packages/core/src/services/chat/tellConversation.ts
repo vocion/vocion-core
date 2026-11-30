@@ -45,7 +45,7 @@ export async function tellFileBytes(orgId: string, f: TellFile): Promise<Uint8Ar
   if (!f.artifactId) {
     return null;
   }
-  const { artifactImageBytes } = await import('@/services/factory/releaseAnnounce');
+  const { artifactImageBytes } = await import('@/services/artifacts/imageBytes');
   return artifactImageBytes(orgId, f.artifactId);
 }
 

@@ -86,13 +86,8 @@ function taskMessage(opts: { brief: string; goal?: string | null; task: Task; pr
  * @param orgId
  */
 export async function executeMissionRun(runId: number, orgId: string): Promise<string> {
-  // Every model call the run makes is counted on its row (`budget/runCost.ts`),
-  // and the features it served are re-totalled once it stops.
-  try {
-    return await withRunCost({ missionRunId: runId }, () => executeInScope(runId, orgId));
-  } finally {
-    void import('@/services/factory/featureSpend').then(m => m.scheduleFeatureSpendRefresh(orgId)).catch(() => {});
-  }
+  // Every model call the run makes is counted on its row (`budget/runCost.ts`).
+  return withRunCost({ missionRunId: runId }, () => executeInScope(runId, orgId));
 }
 
 /**

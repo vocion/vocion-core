@@ -5,8 +5,8 @@
  * core does not host: merge this branch, run this deploy, paste this
  * credential, announce this release. Until now that work could not be
  * proposed at all — `propose_action` needs a registered id, and every
- * registered kind executed in-process — so the factory had a trust rule for
- * a merge and no way to ask for one.
+ * registered kind executed in-process — so a workspace could hold a trust
+ * rule for a merge and have no way to ask for one.
  *
  * A hand-off action rides the same path as every other kind, and only the
  * last step differs:
@@ -23,8 +23,8 @@
  * the sources. A specific kind extends the shape (a merge carries its risk
  * class); none of them removes a field.
  *
- * Generic on purpose. Nothing here knows about git or AWS — those are the
- * descriptors in `factory.ts`, and the next hand-off costs one more.
+ * Generic on purpose. Nothing here knows about git or AWS: a hand-off is a
+ * descriptor built with `manualAction`, and the next one costs one more.
  */
 
 import type { z as Z } from 'zod';
@@ -66,7 +66,7 @@ const source = z.object({
 
 /** What every hand-off carries. A kind extends it; none narrows it. */
 export const manualInputShape = {
-  /** One line naming the thing — "Merge #482: software-factory 1.1.0". */
+  /** One line naming the thing — "Rotate the Stripe key for Northwind". */
   title: z.string().min(1).max(200),
   /**
    * One plain sentence saying what approving does, for the header a person

@@ -44,7 +44,6 @@ import type { AgentEvent, RuntimeContext } from './types';
 import type { Action } from '@/libs/actions/types';
 import type { ModelRole } from '@/libs/llm';
 import { actionConnectionGuidance, actionInSourceScope } from '@/libs/actions/availability';
-import { labelWithResolvedRefs } from '@/libs/actions/cardLabel';
 import { repairActionInput } from '@/libs/actions/repairInput';
 import { appBaseUrl } from '@/libs/links';
 
@@ -61,8 +60,7 @@ const RULES_CAP_CHARS = 8_000;
 const LIST_TIMEOUT_MS = 15_000;
 const CARD_TIMEOUT_MS = 30_000;
 
-/** The build action, and the filing a build of an unfiled idea becomes. */
-export const BUILD_ACTION = 'factory.dispatch_task';
+/** The filing of a new record. */
 export const FILE_ACTION = 'objects.propose_candidate';
 /** A question put to a person — never the answer to their instruction. */
 export const ASK_ACTION = 'ask.file';
@@ -93,16 +91,6 @@ export type CardBackstopDeps = {
    * Absent, nothing is repaired.
    */
   repair?: (actionId: string, input: Record<string, unknown>, label: string) => { input: Record<string, unknown>; repaired: string[] };
-  /** Is there a request record with this id in the workspace? */
-  requestExists: (id: number) => Promise<boolean>;
-  /**
-   * The records this conversation's own actions filed, newest first
-   * (`action_run.proposal.origin.conversationId`). A build card that names no
-   * request is for the one the thread already filed, not a new filing
-   * (conversation 394, 2026-09-30: "File as a feature request: Approve
-   * dispatch to engineer" went up a minute after request #265 was filed there).
-   */
-  threadRecordIds?: () => Promise<number[]>;
   /**
    * The agent's typed filing tool for a type (`file_<slug>`, `tools/fileRecord.ts`),
    * when it has one: its schema is the type's own, required fields marked, so a
@@ -142,8 +130,6 @@ export type CardBackstopResult = {
   emitted: number;
   /** Cards whose action was refused (by the tool or the action's own checks). */
   refused: number;
-  /** Build cards turned into the filing. */
-  mapped: number;
   /** Cards whose input was repaired before it was checked. */
   repaired?: number;
   /**
@@ -223,69 +209,12 @@ export function shapeRecommendCall(args: Record<string, unknown>): Record<string
   };
 }
 
-function positiveInt(v: unknown): number | null {
-  const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v) : Number.NaN;
-  return Number.isInteger(n) && n > 0 ? n : null;
-}
-
 /**
- * "Dispatch: link expiry" → "link expiry": the thing, without the verb the card put in front of it.
+ * "Build: link expiry" → "link expiry": the thing, without the verb the card put in front of it.
  * @param label
  */
 function thingOf(label: string): string {
   return label.replace(/^\s*(?:approve (?:the )?build|start (?:the )?build|build|dispatch|ship|implement)\s*[:—–-]\s*/i, '').trim() || label.trim();
-}
-
-/**
- * A BUILD OF SOMETHING NOBODY FILED IS A FILING. A card that recommends
- * `factory.dispatch_task` names the request it builds (`requestId`) or the
- * task (`taskId`); one that names neither — or a request that does not exist
- * — is an idea, and the one move for an idea is to file it as a request, where
- * the filing gates judge it. Conversation 351 (2026-09-28) is the specimen:
- * "Dispatch: StampSend link expiry & auto-disable", no request behind it, the
- * action refused, a card with nothing to press.
- * @param shaped - The shaped call.
- * @param requestExists - Is there a request by this id?
- * @param threadRecordIds
- */
-export async function buildOrFiling(shaped: Record<string, unknown>, requestExists: (id: number) => Promise<boolean>, threadRecordIds?: () => Promise<number[]>): Promise<{ call: Record<string, unknown>; mapped: boolean }> {
-  if (shaped.action_id !== BUILD_ACTION) {
-    return { call: shaped, mapped: false };
-  }
-  const input = shaped.action_input as Record<string, unknown>;
-  if (positiveInt(input.taskId) !== null) {
-    return { call: shaped, mapped: false };
-  }
-  const requestId = positiveInt(input.requestId);
-  if (requestId !== null && await requestExists(requestId).catch(() => false)) {
-    return { call: shaped, mapped: false };
-  }
-  // The request this thread already filed, when there is one.
-  for (const id of await threadRecordIds?.().catch(() => []) ?? []) {
-    if (await requestExists(id).catch(() => false)) {
-      return { call: { ...shaped, action_input: { ...input, requestId: id } }, mapped: false };
-    }
-  }
-  const contract = input.contract && typeof input.contract === 'object' ? input.contract as Record<string, unknown> : {};
-  // A filing names a record that does not exist yet: every record number the
-  // model typed into the build it meant is dropped (s1: "(request 207)").
-  const title = labelWithResolvedRefs(thingOf(typeof contract.title === 'string' && contract.title.trim() ? contract.title : String(shaped.label ?? '')), {}).slice(0, 200);
-  const summary = [contract.objective, shaped.rationale].find(v => typeof v === 'string' && v.trim()) as string | undefined;
-  return {
-    mapped: true,
-    call: {
-      ...shaped,
-      action_id: FILE_ACTION,
-      label: `File as a feature request: ${title}`.slice(0, 120),
-      action_input: {
-        objectType: 'request',
-        title,
-        fields: { title, ...(summary ? { summary } : {}) },
-        dedupOn: ['title'],
-        ...(summary ? { summary: summary.slice(0, 5000) } : {}),
-      },
-    },
-  };
 }
 
 /**
@@ -434,7 +363,7 @@ async function typedFilingInput(opts: { label: string; why: string; answer: stri
 export async function runCardBackstop(input: { answer: string; already: readonly string[]; agentPrompt: string; conversation?: string; instruction?: string; instructed?: boolean }, deps: CardBackstopDeps): Promise<CardBackstopResult> {
   const log = deps.log ?? ((m: string, d: Record<string, unknown>) => console.warn(m, d));
   const { HumanMessage, SystemMessage } = await import('@langchain/core/messages');
-  const result: CardBackstopResult = { listed: 0, emitted: 0, refused: 0, mapped: 0, typed: 0, drafts: 0, notes: [] };
+  const result: CardBackstopResult = { listed: 0, emitted: 0, refused: 0, typed: 0, drafts: 0, notes: [] };
   const rules = cardRulesOf(input.agentPrompt);
   const onScreen = [...input.already];
 
@@ -483,16 +412,14 @@ ${deps.actionCatalog()}${rules ? `\n\nThe agent's own rules, for what counts as 
   deps.emit({ type: 'status', label: progress(total, 0, 0) });
   const settle = (): void => deps.emit({ type: 'status', label: progress(total, result.emitted, result.notes.length) });
   const writeOne = async (touch: OwedTouch): Promise<void> => {
-    const actionIds = deps.hasAction(touch.actionId)
-      ? (touch.actionId === BUILD_ACTION ? [BUILD_ACTION, FILE_ACTION] : [touch.actionId])
-      : [];
+    const actionIds = deps.hasAction(touch.actionId) ? [touch.actionId] : [];
     const tool = deps.tool(actionIds);
     const base = await deps.cardModel();
     if (!base.bindTools) {
       throw new Error('model does not support tools');
     }
     const model = base.bindTools([tool], { tool_choice: 'recommend_action' } as never);
-    const sys = `${rules}\n\nCARD PASS: the answer below was ALREADY delivered to the person — do not rewrite it. Your ONLY job: call recommend_action ONCE, for exactly this decision: "${touch.label}"${touch.why ? ` (${touch.why})` : ''}. Follow your rules above for what the card carries: a real, ready-to-send payload with every field its action needs, filled from the answer — never a placeholder. ${actionIds.includes(BUILD_ACTION) ? `A build names the request it builds (requestId) or the task (taskId); when the answer names no filed request for it, file it instead with ${FILE_ACTION} (objectType "request"). ` : ''}Output the tool call only — no prose.`;
+    const sys = `${rules}\n\nCARD PASS: the answer below was ALREADY delivered to the person — do not rewrite it. Your ONLY job: call recommend_action ONCE, for exactly this decision: "${touch.label}"${touch.why ? ` (${touch.why})` : ''}. Follow your rules above for what the card carries: a real, ready-to-send payload with every field its action needs, filled from the answer — never a placeholder. Output the tool call only — no prose.`;
     const response = await model.invoke([new SystemMessage(sys), new HumanMessage(`CARD FOR: ${touch.label}\nWhy: ${touch.why || 'named in the answer'}\n\nTHE ANSWER:\n${input.answer}`)], { signal: AbortSignal.timeout(CARD_TIMEOUT_MS), callbacks: deps.callbacks } as never);
     await deps.charge('extractor', response);
     const call = ((response as { tool_calls?: Array<{ name: string; args: Record<string, unknown> }> }).tool_calls ?? []).find(c => c.name === 'recommend_action');
@@ -502,10 +429,7 @@ ${deps.actionCatalog()}${rules ? `\n\nThe agent's own rules, for what counts as 
       settle();
       return;
     }
-    const { call: shaped, mapped } = await buildOrFiling(shapeRecommendCall(call.args ?? {}), deps.requestExists, deps.threadRecordIds);
-    if (mapped) {
-      result.mapped += 1;
-    }
+    const shaped = shapeRecommendCall(call.args ?? {});
     const label = String(shaped.label);
     if (isSameCard(label, onScreen)) {
       log('card backstop: skipped a card already on screen', { label });
@@ -585,7 +509,7 @@ ${deps.actionCatalog()}${rules ? `\n\nThe agent's own rules, for what counts as 
       result.refused += 1;
       result.notes.push(noteLine(touch.label, refusal));
       await deps.record({ input: shaped, error: `not put up: ${refusal}`.slice(0, 2000), durationMs: Date.now() - started });
-      log('card backstop: a card was refused and dropped', { label, actionId, reason: refusal.slice(0, 300), mapped });
+      log('card backstop: a card was refused and dropped', { label, actionId, reason: refusal.slice(0, 300) });
       settle();
       return;
     }
@@ -603,7 +527,7 @@ ${deps.actionCatalog()}${rules ? `\n\nThe agent's own rules, for what counts as 
       release();
       result.refused += 1;
       result.notes.push(noteLine(touch.label, outcome.error ?? 'its action refused it'));
-      log('card backstop: a card was refused and dropped', { label, actionId, reason: outcome.error, mapped });
+      log('card backstop: a card was refused and dropped', { label, actionId, reason: outcome.error });
     }
     settle();
   };
@@ -681,17 +605,6 @@ export async function realCardBackstopDeps(opts: { ctx: RuntimeContext; orgId: s
     repair: (actionId, input, label) => {
       const action = registry.getAction(actionId);
       return action ? repairCardInput(action, input, label, appBaseUrl()) : { input, repaired: [] };
-    },
-    requestExists: async (id) => {
-      const { readRecord } = await import('@/libs/actions/factory-dispatch');
-      return (await readRecord(opts.orgId, id))?.typeSlug === 'request';
-    },
-    threadRecordIds: async () => {
-      if (!ctx.conversationId) {
-        return [];
-      }
-      const { threadRecordIds } = await import('@/services/chat/turnRecords');
-      return threadRecordIds(opts.orgId, ctx.conversationId);
     },
     filingTool: (objectType) => {
       const spec = (ctx.filingTypes ?? []).find(t => t.slug === objectType && (ctx.objectTypeSlugs ?? []).includes(t.slug));

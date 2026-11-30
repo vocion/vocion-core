@@ -24,7 +24,7 @@ import { cn } from '@/utils/Helpers';
  * (`(hover: hover) and (pointer: fine)`), or on keyboard focus
  * (`:focus-visible`). Never on touch, and never on focus that a drawer or
  * dialog moved there when it opened: on a phone, opening the sidebar drawer
- * landed focus on a rail button and its tooltip ("Software Factory · in
+ * landed focus on a rail button and its tooltip ("GTM · in
  * another workspace") covered the switcher (founder, 2026-10-08).
  *
  * Radix opens on any pointer move that is not touch and on any focus; the

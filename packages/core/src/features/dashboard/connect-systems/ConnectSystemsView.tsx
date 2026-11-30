@@ -61,8 +61,8 @@ export type ConnectSystemsViewProps = {
  */
 function why(c: ConnectCandidate): string {
   const evidence = c.evidence.map(evidenceLine).join(' · ');
-  // Only features say more than the evidence: "Software Factory needs it —
-  // Unlocks Software Factory can read it" said the same thing twice.
+  // Only features say more than the evidence: "GTM needs it —
+  // Unlocks GTM can read it" said the same thing twice.
   const unlocks = c.unlocks.some(u => u.features.length > 0) ? `Unlocks ${unlockLine(c, 'connected')}` : '';
   return [evidence, unlocks].filter(Boolean).join(' — ');
 }

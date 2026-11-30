@@ -9,7 +9,7 @@
  * deployment's); Undo deletes the reply.
  *
  * Telling an asker is two different things, and the ladder tells them apart
- * the way `notify.requester` does: a routine, evidenced completion may earn
+ * by its kind: a routine, evidenced completion may earn
  * its way out under a policy the product owner turns on; a decline, an
  * incident update or anything touching a promise is read by a person every
  * time. The proposer names the kind, and the key becomes

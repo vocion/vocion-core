@@ -139,6 +139,6 @@ async function readAttachmentBytes(orgId: string, artifactId: number, url: strin
     const { readMediaBytes } = await import('@/libs/tools/artifacts/media');
     return (await readMediaBytes(orgId, url))?.bytes ?? null;
   }
-  const { artifactImageBytes } = await import('@/services/factory/releaseAnnounce');
+  const { artifactImageBytes } = await import('@/services/artifacts/imageBytes');
   return artifactImageBytes(orgId, artifactId);
 }

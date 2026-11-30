@@ -356,8 +356,7 @@ export async function completeAutomationFire(
 
 /**
  * Raise `automation_run.failed` for a mission check that threw, so its
- * owner can answer the failure the way it answers a finished check — the
- * default mockup's retry reads it (`services/factory/mockupDefault.ts`).
+ * owner can answer the failure the way it answers a finished check.
  * The same two loop guards as {@link announceCheckCompleted}.
  * @param orgId - The workspace.
  * @param slug - The automation.
@@ -516,7 +515,6 @@ async function dispatchDo(
     causedBy,
   };
   let run = await startMission(missionArgs);
-  const runIds = [run.id];
   // A PROVIDER HICCUP IS NOT A VERDICT. Review 5839 (#126, 2026-09-28) died
   // 12 seconds in on an `overloaded_error` streamed mid-response — the kind
   // the SDK does not retry — and a good build sat as "QA could not finish".
@@ -525,7 +523,6 @@ async function dispatchDo(
     console.warn('[automation] check failed on a transient model error; running it once more', { slug, missionRunId: run.id });
     await new Promise(resolve => setTimeout(resolve, TRANSIENT_RETRY_MS));
     run = await startMission(missionArgs);
-    runIds.push(run.id);
   }
   // A REQUIRED TOOL IS A GATED BACKSTOP, NOT A PROMPT LINE. The reviewer read
   // a whole pull request and ended without recording a verdict (2026-09-26,
@@ -549,15 +546,6 @@ async function dispatchDo(
     }, async (err: unknown) => {
       await deliver((err as Error).message ?? String(err));
       throw err;
-    })
-    .finally(() => {
-      void import('@/services/factory/featureSpend').then(m => m.scheduleFeatureSpendRefresh(orgId)).catch(() => {});
-      // The run's browser (the live check's `browser_*` tools) closes with its check, after the
-      // recording pass — and the check is not over until it has: closing keeps the recordings, and
-      // `automation_run.completed` (announced by the caller once this settles) is what decides
-      // whether a demo is still owed. Walk 20 (FE-436, 2026-10-04): the close was fire-and-forget,
-      // the completed event ran first, found no demo yet, and a second demo was recorded.
-      return import('@/services/factory/liveBrowser').then(m => Promise.all(runIds.map(id => m.closeBrowserSession(m.browserSessionKey({ orgId, missionRunId: id }))))).catch(() => {});
     });
 }
 
@@ -642,12 +630,6 @@ async function afterCheck(
       invokedBy,
     }).catch(err => ({ called: false, answer: (err as Error).message }));
     if (!forced.called) {
-      // The review's own record says it failed, where the person reads (Work).
-      const prUrl = typeof triggerInput?.url === 'string' ? triggerInput.url : '';
-      if (doCfg.requireTool === 'record_verdict' && prUrl) {
-        const { markReviewFailed } = await import('@/services/agents/tools/recordVerdict');
-        await markReviewFailed(orgId, prUrl).catch(() => null);
-      }
       throw new Error(`automation "${slug}": run #${run.id} ended without ${doCfg.requireTool}, and the recording pass did not land it (${forced.answer.slice(0, 300)})`);
     }
   }
@@ -665,7 +647,7 @@ async function afterCheck(
 
 /**
  * Did this mission run call the tool, and was the call accepted? A required
- * tool refuses with an output that starts "Not recorded" (record_verdict), so
+ * tool refuses with an output that starts "Not recorded", so
  * a refused call does not count as the work being done.
  * @param orgId - The workspace.
  * @param missionRunId - The run.

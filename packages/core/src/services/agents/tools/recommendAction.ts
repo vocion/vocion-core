@@ -16,14 +16,11 @@ import { z } from 'zod';
 import { actionInSourceScope } from '@/libs/actions/availability';
 import { labelWithResolvedRefs } from '@/libs/actions/cardLabel';
 import { cardRunnableOf } from '@/libs/actions/cardRunnable';
-import { MERGE_ACTION_ID } from '@/libs/actions/mergeAction';
 import { actionInputHints, getAction, listActions } from '@/libs/actions/registry';
 import { repairActionInput } from '@/libs/actions/repairInput';
 import { restatesLabel } from '@/libs/actions/restatesLabel';
 import { SUGGESTED_DECISIONS } from '@/libs/actions/suggestedDecision';
 import { appBaseUrl } from '@/libs/links';
-import { openLabelFor } from '@/libs/workspace/recordHref';
-import { mergeCardRunsItself } from '../decisionHolder';
 
 /**
  * The record a card is ABOUT, read off its action's input: a record named by
@@ -37,10 +34,6 @@ export function cardRecordRef(input: Record<string, unknown>): { objectType: str
   };
   if (typeof input.objectType === 'string' && input.objectType && num(input.id) !== null) {
     return { objectType: input.objectType, id: num(input.id)! };
-  }
-  // `factory.dispatch_task` answers a request; its card is about that feature.
-  if (num(input.requestId) !== null) {
-    return { objectType: 'request', id: num(input.requestId)! };
   }
   return null;
 }
@@ -59,7 +52,7 @@ export async function cardHref(orgId: string | undefined, input: Record<string, 
   try {
     const { recordHref } = await import('@/services/objects/recordHref');
     const href = await recordHref(orgId, ref);
-    return { href, hrefLabel: openLabelFor(href) };
+    return { href, hrefLabel: 'Open record' };
   } catch {
     return null;
   }
@@ -198,8 +191,6 @@ export function recommendActionTool(ctx: RuntimeContext, opts: { actionIds?: rea
           return runProposal(ctx, { actionId: action_id, input: action_input ?? {}, confidence: typeof confidence === 'number' ? confidence : 0.9, rationale: rationale?.trim() || label, suggestedDecision, suggestedDecisionReason, label }, { tool: 'recommend_action' });
         }
       }
-      // A MERGE CARD NOBODY PRESSES (backlog 044): a class whose trust rule
-      // merges it on its own once QA approves has no card to show.
       // A running goal asks only for what was asked (`services/objectives/goalGuard.ts`):
       // no outreach nobody asked for, and a denied action is not re-asked revised.
       if (action_id && ctx.conversationId) {
@@ -207,12 +198,6 @@ export function recommendActionTool(ctx: RuntimeContext, opts: { actionIds?: rea
         const refusal = await goalProposalRefusal({ orgId: ctx.orgId, conversationId: ctx.conversationId, actionId: action_id, grant: getAction(action_id)?.grant, actionInput: action_input ?? {}, personAsked: false }).catch(() => null);
         if (refusal) {
           return JSON.stringify({ ok: false, error: refusal });
-        }
-      }
-      if (action_id === MERGE_ACTION_ID && typeof action_input?.riskClass === 'string') {
-        const moot = await mergeCardRunsItself(ctx, action_input.riskClass);
-        if (moot) {
-          return JSON.stringify({ ok: false, error: moot });
         }
       }
       // The record the card is about opens from the card (Chris, 2026-09-28:

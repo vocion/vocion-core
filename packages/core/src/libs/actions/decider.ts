@@ -7,7 +7,8 @@
  * `trust-ladder` when the confidence bar released it, `by-default` when a
  * decision clock applied its default at the deadline (`DEFAULT_DECIDER`,
  * `libs/needsYou/deadlines.ts`). Those are the only stamps the code writes
- * for a machine; this is the one place that knows them.
+ * for a machine; this is the one place that knows them. `factory:<slug>` is
+ * no longer written and is read only on older runs.
  */
 const MACHINE_PREFIXES = ['agent:', 'system:', 'factory:', 'automation:', 'mission:', 'workflow:'] as const;
 const MACHINE_STAMPS = new Set(['trust-ladder', 'by-default']);

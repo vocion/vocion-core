@@ -21,7 +21,7 @@ export function PageSelectionAsk() {
       record={record}
       selectionRoot="[data-page-content]"
       variant="none"
-      changeable={record?.type === 'object' || record?.type === 'request'}
+      changeable={record?.type === 'object'}
       pageWide
     />
   );

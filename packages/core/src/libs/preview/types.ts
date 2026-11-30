@@ -58,9 +58,9 @@ export type PreviewDoc = {
    */
   steps?: RunStep[];
   /**
-   * An engineering run, drawn as its run page draws it: the header, why this
-   * attempt, the Now line and the steps without their logs (`RunGlanceView`,
-   * re-read while the run is live). When set, the pane draws this in place
+   * An engineering run, drawn as its run page draws it: the header, the Now
+   * line and the steps without their logs (`RunGlanceView`, re-read while
+   * the run is live). When set, the pane draws this in place
    * of the facts and the body.
    */
   run?: import('@/libs/worker/runLog').RunGlance;
@@ -89,23 +89,11 @@ export type PreviewDoc = {
    */
   work?: { conversationId: number; view: import('@/services/work/WorkService').WorkView };
   /**
-   * A feature's Timeline, drawn by the component its page draws it with, at
-   * full density (`FeatureTimeline`), after the subtitle and in place of the
-   * body (Chris, 2026-10-02: one list, two densities).
-   */
-  timeline?: { rows: import('@/services/factory/featureReport').HistoryRow[]; cost: import('@/services/factory/featureReport').HistoryCost };
-  /**
    * What is worth keeping and not worth leading with — a run's brief, the
    * Claude Code block — each a collapsed row after everything else.
    * Markdown.
    */
   more?: Array<{ key: string; title: string; body: string }>;
-  /**
-   * Where the record is — You, Now, Next — for a record whose type has a
-   * report page (`services/objects/recordStatus.ts`). Drawn at the top of
-   * the pane and kept current while something runs.
-   */
-  status?: import('@/libs/factory/liveStatus').RecordStatus;
   /**
    * A record that moves through its own lifecycle (`libs/objects/rowLifecycle`):
    * its type and where it is, so the pane offers Do it, Done and Drop with Undo
@@ -115,7 +103,7 @@ export type PreviewDoc = {
   /** In-app full detail page. Relative only. */
   href?: string;
   /**
-   * What a link to `href` says under the body ("Open feature"), when the page
+   * What a link to `href` says under the body ("Open record"), when the page
    * is worth a word and not only the header's icon.
    */
   hrefLabel?: string;

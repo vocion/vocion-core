@@ -13,7 +13,7 @@ import { chatChannelBindingSchema } from '@/models/Schema';
  * the binding is the authorisation, and a channel id an agent typed is not.
  *
  * Two readers share this one lookup so they cannot disagree about the target:
- * `release.announce` (`services/factory/releaseAnnounce.ts`) and
+ * an announcement and
  * `chat.post_message` (`libs/actions/slack-post-message.ts`).
  */
 

@@ -2,10 +2,10 @@
  * `repo.cancel_pipeline_run` — A RUN THAT SHOULD NOT BE RUNNING, STOPPED.
  *
  * A duplicate deploy started twice on one commit, a run on a branch that was
- * force-pushed over, a pipeline looping on itself: the Release engineer
- * stops it rather than waiting for it to fail or to deploy over a newer run.
- * Reversible by nature — Undo starts the run again, whole — so the plugin's
- * trust ladder runs it done for you. Cancelling changes no code and deploys
+ * force-pushed over, a pipeline looping on itself: the seat that owns the
+ * pipeline stops it rather than waiting for it to fail or to deploy over a
+ * newer run. Reversible by nature — Undo starts the run again, whole — so a
+ * trust ladder can run it done for you. Cancelling changes no code and deploys
  * nothing; the run's own record says it was cancelled and by whom.
  *
  * The provider is chosen from the run URL or the repository
@@ -54,7 +54,7 @@ export const repoCancelPipelineRunAction: Action<typeof cancelInput> = {
   name: 'Stop a pipeline run',
   description: 'Cancel a pipeline run that is still running on a connected code host — a duplicate deploy, a run a newer one supersedes, a loop — with the workspace\'s credential. Changes no code. Undo starts the run again.',
   inputSchema: cancelInput,
-  grant: 'factory_write',
+  grant: 'engineering_write',
   external: true,
   // One stop per run.
   dedupKeyFor: input => `${CANCEL_PIPELINE_RUN_ACTION_ID}:${input.url ?? `${input.repo}#${input.runId}`}`,
@@ -90,7 +90,7 @@ export const repoCancelPipelineRunAction: Action<typeof cancelInput> = {
     const out = await provider.cancelPipelineRun(ctx.orgId, ref);
     const line = out.cancelled ? `Stopped pipeline run #${ref.runId} on ${ref.repo}: ${input.reason}` : `Pipeline run #${ref.runId} on ${ref.repo} had already finished; nothing to stop.`;
     if (input.recordId) {
-      const { noteOnRecord } = await import('@/services/factory/environments');
+      const { noteOnRecord } = await import('@/services/objects/recordMeta');
       await noteOnRecord(ctx.orgId, input.recordId, line, { runId: ctx.runId ?? null, url: ref.url }).catch(() => undefined);
     }
     return { cancelled: out.cancelled, repo: ref.repo, runId: ref.runId, url: ref.url, ...(input.recordId ? { objectId: input.recordId } : {}), line };

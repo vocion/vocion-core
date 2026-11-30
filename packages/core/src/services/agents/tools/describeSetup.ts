@@ -107,7 +107,7 @@ export function describeSetupTool(ctx: RuntimeContext) {
       name: DESCRIBE_SETUP_TOOL,
       description: 'What this workspace\'s plugins still need before they can work: each setup step the plugin declares (a connector to connect, a first record to create), whether it is done, and the link a person uses for it (a connector step\'s link is the Connectors page\'s add flow, the same one offer_connection\'s card opens; prefer the card in chat). Call this first when a person asks to set something up, when a plugin seems to have nothing to read, or when a chip said "Set up your …". Read-only; it never connects anything itself.',
       schema: z.object({
-        plugin: z.string().min(1).max(80).optional().describe('The plugin slug the person is setting up, when they named one ("set up my software factory" → its slug from the list). Leave out when they did not say.'),
+        plugin: z.string().min(1).max(80).optional().describe('The plugin slug the person is setting up, when they named one ("set up my finance app" → its slug from the list). Leave out when they did not say.'),
       }),
     },
   );

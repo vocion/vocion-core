@@ -32,11 +32,9 @@ actionGates:
     label: Red team
     # The registered actions that put words outside the workspace under the
     # company's name. Reading the card each one draws is how the critic reads
-    # what a person would (an announcement's words live on its release).
+    # what a person would.
     actions:
       - gmail.send
-      - release.announce
-      - notify.requester
       - chat.post_message
     critic:
       vendor: different

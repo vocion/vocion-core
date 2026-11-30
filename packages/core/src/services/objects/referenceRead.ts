@@ -29,7 +29,6 @@
  * field moves; the title and story stay as the agent wrote them.
  */
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
-import type { RecordStatus } from '@/libs/factory/liveStatus';
 import { z } from 'zod';
 import { DEFAULT_AUTO_ACCEPT_CONFIDENCE } from '@/libs/actions/autoAccept';
 
@@ -393,39 +392,4 @@ async function correct(orgId: string, a: { type: TypeRow; id: number; spec: Refe
     runId: res.runId ?? null,
     line: done ? `${line} Undo puts it back.` : `${line.replace(/\.$/, '')}? Correcting it is on a card (action #${res.runId}).`,
   };
-}
-
-/** The correction fact a status line draws. */
-export type ReferenceFact = NonNullable<RecordStatus['corrected']>;
-
-/**
- * The correction the read made on a record, while it still stands — its line
- * and the run to undo. Null when none was made, or it was undone.
- * @param orgId - Tenant.
- * @param recordId - The record.
- */
-export async function referenceFactOf(orgId: string, recordId: number): Promise<ReferenceFact | null> {
-  const read = await readRecordAndType(orgId, recordId);
-  const spec = read ? referenceReadOf(read.type.schema) : null;
-  if (!read || !spec) {
-    return null;
-  }
-  // Only this read's own write is a correction to say; a person's edit of the field is theirs.
-  const [run] = (await runsFor(orgId, correctionKey(read.type.slug, recordId, spec.field))).filter(r => r.invokedBy === READER);
-  const set = ((run?.input as Meta | undefined)?.set ?? {}) as Meta;
-  if (!run || run.status !== 'done' || set[spec.field] !== read.row.metadata[spec.field]) {
-    return null;
-  }
-  const line = text((run.proposal as Meta | null | undefined)?.rationale);
-  return line ? { line, undoRunId: run.id } : null;
-}
-
-/**
- * A status with its correction on it, drawn as one line with Undo.
- * @param orgId - Tenant.
- * @param status - The status as the report read it.
- */
-export async function withReferenceFact(orgId: string, status: RecordStatus): Promise<RecordStatus> {
-  const fact = await referenceFactOf(orgId, status.record.id).catch(() => null);
-  return fact ? { ...status, corrected: fact } : status;
 }

@@ -100,7 +100,7 @@ export type ChatShellProps = {
   /**
    * `?objective=connect-systems` — a link from an app's page, the checklist or
    * the Connectors page, as the person's own words ("Help me connect the
-   * systems Software Factory uses"): sent once, in a fresh thread, as a real
+   * systems GTM uses"): sent once, in a fresh thread, as a real
    * turn. The lead answers and raises whatever it decides to; a link never
    * docks a card by itself (founder, 2026-10-09).
    */

@@ -1,11 +1,11 @@
-import type { TurnRecord } from '@/libs/factory/liveStatus';
+import type { TurnRecord } from '@/libs/chat/turnRecord';
 import type { WrittenVersion } from '@/libs/versions/versionRef';
 import type { RecordRef } from '@/services/chat/pageContext';
 import { and, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import { db } from '@/libs/DB';
 import { offersOwedVerbs } from '@/libs/objects/rowLifecycle';
 import { historyRefId } from '@/libs/versions/versionRef';
-import { hasReportPage, recordCodeFrom, recordHrefFrom } from '@/libs/workspace/recordHref';
+import { recordCodeFrom, recordHrefFrom } from '@/libs/workspace/recordHref';
 import { actionRunSchema, businessObjectSchema, businessObjectTypeSchema, conversationMessageSchema, conversationSchema, toolCallSchema } from '@/models/Schema';
 import { recordLinksForOrg } from '@/services/objects/recordHref';
 
@@ -38,18 +38,6 @@ const namedRecordId = sql<string | null>`coalesce(
 
 /** How many microcards a turn carries at most. */
 export const THREAD_RECORDS_SHOWN = 3;
-
-/**
- * The records this conversation's own actions filed, newest first — the one
- * definition, read by the card pass (a build card that names no request is for
- * the one the thread filed, `cardBackstop.buildOrFiling`) and by the chat.
- * @param orgId - Tenant.
- * @param conversationId - The thread.
- * @param limit - At most this many.
- */
-export async function threadRecordIds(orgId: string, conversationId: number, limit = 10): Promise<number[]> {
-  return (await threadFilings(orgId, conversationId, limit)).map(f => f.id);
-}
 
 async function threadFilings(orgId: string, conversationId: number, limit: number): Promise<Array<{ id: number; at: Date }>> {
   const rows = await db
@@ -110,7 +98,6 @@ async function describeRecords(orgId: string, ids: readonly number[], opts: { fi
       href: recordHrefFrom(links, { objectType: row.type, id }),
       filed: made,
       change: made ? null : opts.changes?.get(id) ?? null,
-      hasStatus: hasReportPage(links, row.type),
       ...(row.type && offersOwedVerbs(row.schema) ? { lifecycle: { objectType: row.type, status: row.status ?? 'open' } } : {}),
     }];
   });

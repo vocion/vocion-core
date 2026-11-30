@@ -4,7 +4,7 @@
  * a better ticket-sized name for what the feature is; not a full request or
  * spec in the title").
  *
- * Requests filed before titles were ticket-sized carry the person's whole
+ * Records filed before titles were ticket-sized carry the person's whole
  * sentence as their title. This reads each title longer than the type's limit
  * (its title's `maxLength`, else `NAME_MAX`) into a name with the same model
  * read the filing tool uses (`services/objects/recordName.ts`) and keeps it on
@@ -13,19 +13,16 @@
  * the record's history.
  *
  * ADDITIVE: a record that already has a name is skipped, so a re-run is a
- * no-op and a person's own name is never replaced. The share page names a
- * record the first time it is read anyway; this does the rest at once.
+ * no-op and a person's own name is never replaced.
  *
  * Usage (on the box, inside the app container):
- *   tsx src/scripts/backfill-record-names.ts --project <orgId>                 # dry run
- *   tsx src/scripts/backfill-record-names.ts --project <orgId> --apply
+ *   tsx src/scripts/backfill-record-names.ts --project <orgId> --type <slug>               # dry run
+ *   tsx src/scripts/backfill-record-names.ts --project <orgId> --type <slug> --apply
  *   tsx src/scripts/backfill-record-names.ts --project <orgId> --type <slug> --limit 50 --apply
- * Without --type it names the software factory's request type.
  */
 import process from 'node:process';
 import { and, eq } from 'drizzle-orm';
 import { db } from '@/libs/DB';
-import { factoryTypes } from '@/libs/factory/types';
 import { NAME_MAX, wantsName } from '@/libs/workspace/recordName';
 import { businessObjectSchema, businessObjectTypeSchema } from '@/models/Schema';
 import { keepRecordName, readRecordName } from '@/services/objects/recordName';
@@ -41,10 +38,10 @@ async function main() {
   const project = arg(argv, '--project');
   const apply = argv.includes('--apply');
   const limit = Number(arg(argv, '--limit') ?? Infinity);
-  if (!project) {
-    throw new Error('usage: --project <orgId> [--type <slug>] [--limit <n>] [--apply]');
+  const slug = arg(argv, '--type');
+  if (!project || !slug) {
+    throw new Error('usage: --project <orgId> --type <slug> [--limit <n>] [--apply]');
   }
-  const slug = arg(argv, '--type') ?? (await factoryTypes(project)).request;
   const [type] = await db.select().from(businessObjectTypeSchema).where(and(eq(businessObjectTypeSchema.orgId, project), eq(businessObjectTypeSchema.slug, slug)));
   if (!type) {
     throw new Error(`no \`${slug}\` object type on ${project}`);

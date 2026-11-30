@@ -3,8 +3,8 @@
  * projects a workspace lists, on gitlab.com or a self-managed instance,
  * turned into the same events the `github` connector emits.
  *
- * A team whose code lives on GitLab gets the software factory the way a
- * GitHub team does: the factory's automations fire on `pr.opened`,
+ * A team whose code lives on GitLab gets the same automations a GitHub team
+ * does: they fire on `pr.opened`,
  * `pr.checks_completed`, `pr.review_submitted`, `pr.merged`, `run.failed`,
  * whichever host carried the news, because this connector maps GitLab's
  * constructs onto the one event vocabulary (`libs/gitlab/events.ts`) — a merge

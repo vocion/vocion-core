@@ -300,7 +300,7 @@ export type ChatMessage = {
    * under the latest turn, with the record's live status. Live only, like
    * `selfUpdates`: the record's own page carries it after a reload.
    */
-  records?: import('@/libs/factory/liveStatus').TurnRecord[];
+  records?: import('@/libs/chat/turnRecord').TurnRecord[];
   /**
    * What the system taught itself during this turn — one chip under the
    * message, each entry undoable. Several in a turn group into that chip

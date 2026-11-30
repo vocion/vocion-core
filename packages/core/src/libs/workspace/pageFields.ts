@@ -21,9 +21,7 @@ import { MeasureSourceSchema } from './schemas';
  * A page never introduces a new data model. Each page is a *derivative of a
  * core page archetype* — today `list` (the objects/type/[slug] shape),
  * `queue` (the review shape, read-only, linking into /dashboard/inbox for
- * decisions), `markdown` (the docs shape), `report` (one record's whole story)
- * (the `overview` archetype — typed panels over the same rows — was removed on
- * 2026-09-24 with the Factory page, the only page that ever used it) -
+ * decisions), `markdown` (the docs shape) -
  * configured over data core already owns: business objects, skill runs, or
  * knowledge documents.
  *
@@ -70,9 +68,8 @@ const FieldSchema = z.object({
    * primitive entries), so coarse progress reads as a sentence, not JSON.
    * `duration` reads an integer number of seconds as "18m 25s", because a
    * run's length is the thing being compared and `1105` is not. `live`
-   * reads a `{line, live}` object — what is running for the row right now
-   * (`libs/factory/liveStatus.ts`) — as that line behind a status dot that
-   * breathes while something runs.
+   * reads a `{line, live}` object — what is running for the row right now —
+   * as that line behind a status dot that breathes while something runs.
    */
   format: z.enum(['text', 'badge', 'score', 'date', 'mono', 'image', 'icon', 'money', 'link', 'relative', 'progress', 'steps', 'duration', 'compare', 'workload', 'live']).default('text'),
   /**
@@ -539,24 +536,6 @@ const ListSourceSchema = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('documents'), source: SlugSchema, limit: z.number().int().positive().max(500).default(100) }),
   z.object({ kind: z.literal('agents'), active: z.boolean().optional() }),
-  // What external workers DID — `worker_run` rows (docs/entities/worker-run.md),
-  // newest first. `agentSlugs`, `status` and `kinds` each narrow when given;
-  // `meta` carries the row's columns plus `result`, `input` and `counts`, so a
-  // field can reach `meta.result.pr_url` the way an artifact field reaches
-  // `meta.playbook`.
-  z.object({
-    kind: z.literal('workerRuns'),
-    agentSlugs: z.array(SlugSchema).optional(),
-    status: z.array(z.string()).optional(),
-    kinds: z.array(z.string()).optional(),
-    limit: z.number().int().positive().max(500).default(100),
-    /**
-     * Agent runs too (`mission_run`: QA reviews, the product manager's checks),
-     * in the same rows (meta.kind `agent`), so one log shows everything that ran
-     * long (Chris, 2026-09-28). Each row's `meta.runRef` opens its own page.
-     */
-    agentRuns: z.boolean().default(false),
-  }),
   // What agents and people MADE — the artifact log, scoped by folder and/or
   // kind. A wiki is a folder of markdown artifacts; a proposal log is the
   // document kind under one playbook. `meta` carries kind, folder, version,
@@ -573,15 +552,15 @@ const ListSourceSchema = z.discriminatedUnion('kind', [
  * A trailing link on every row of a `list` page — a second place a row can
  * take you without taking the row's own click. `href` interpolates the row
  * the way `rowLink` does, plus any accessor in braces:
- * `/dashboard/p/feature/{meta.requestId}` reads the request off a task row,
- * so the Factory floor and the Backlog reach the same report from rows of
- * different nouns. An action whose href has a token the row cannot fill is
- * not drawn for that row — a dead link is worse than no link.
+ * `/dashboard/objects/{meta.parentId}` reads the parent off a child row, so
+ * two pages reach the same record from rows of different nouns. An action
+ * whose href has a token the row cannot fill is not drawn for that row — a
+ * dead link is worse than no link.
  *
  * `href` can also be an ordered list of candidate templates for a row that
- * can name one of several targets depending what it has: the run that named
- * its request lands on the feature report, the run that only named its task
- * lands on the task record, and the run that named neither draws no link at
+ * can name one of several targets depending what it has: the row that names
+ * its parent lands on the parent, the row that only names its own record
+ * lands on that record, and the row that names neither draws no link at
  * all. Each candidate is tried in order and the first one every token of
  * which resolves wins; this is a fallback chain, never a choice of which is
  * "better", since the row itself has already decided that by what it can fill.
@@ -626,33 +605,11 @@ const ViewSchema = z.object({
 });
 
 /**
- * The `report` archetype — one RECORD's whole story on one page, in order,
- * with the money and the decisions on it.
- *
- * It is the fourth archetype rather than a hand-coded page because the
- * plugin that owns the nouns should own the surface: the software factory
- * declares `subject: request` and gets `/dashboard/p/feature/<requestId>`,
- * and a deployment that replaces the page by slug replaces the report too.
- *
- * `subject` is an enum of one on purpose. A report is not a generic record
- * dump — it is an assembly that knows what a request's story IS (the ask,
- * triage, the contract, approvals, the runs, the change, QA evidence, the
- * release, the money) and which records tell each part
- * (`services/factory/featureReport.ts`). A second subject means a second
- * assembly, and it should be declared here when it exists rather than
- * pretended at now.
- */
-const ReportSchema = z.object({
-  subject: z.enum(['request']),
-});
-
-/**
  * What the `configure` archetype's tabs can hold — one relation of the page's
  * plugin each: its agents as seats, its skills and playbooks, its
  * automations, its trust rules, what it learned from use, and its team's
  * measures — and the records of one object type the plugin names (`records`,
- * with `type`: the software factory's repos, FE-535, 2026-10-26: "I don't know
- * where to find anything"). A closed set because each is a read core owns; a
+ * with `type`: FE-535, 2026-10-26: "I don't know where to find anything"). A closed set because each is a read core owns; a
  * plugin chooses which it shows and in what order, never what they mean.
  */
 export const CONFIGURE_TAB_KINDS = ['seats', 'skills', 'automations', 'trust', 'learned', 'measures', 'records'] as const;
@@ -691,15 +648,6 @@ export const ConfigureBlocksSchema = z.object({
 });
 export type ConfigureBlocks = z.infer<typeof ConfigureBlocksSchema>;
 
-/**
- * A product overview's sections (`recordPage.kind: product`), in the order a
- * product manager asks: how it is doing, what needs me, what is moving, what
- * shipped, what is proposed, what it looks like, what is written about it,
- * what it is, how it ships, what happened, and what it is connected to.
- */
-export const PRODUCT_SECTIONS = ['doing', 'needs', 'moving', 'shipped', 'proposed', 'look', 'wiki', 'about', 'engineering', 'activity', 'related'] as const;
-export type ProductSection = typeof PRODUCT_SECTIONS[number];
-
 export const PageManifestSchema = z.object({
   slug: SlugSchema,
   title: z.string(),
@@ -737,11 +685,11 @@ export const PageManifestSchema = z.object({
    * redirects to `href`. It exists so a plugin can seat a core surface (the
    * team report) beside its own pages without duplicating it.
    */
-  archetype: z.enum(['list', 'queue', 'markdown', 'link', 'report', 'wiki', 'configure', 'metrics', 'engines', 'dashboards']),
+  archetype: z.enum(['list', 'queue', 'markdown', 'link', 'wiki', 'configure', 'metrics', 'dashboards']),
   /**
    * Whether this page carries its plugin's "How <plugin> is doing" panel.
-   * On by default; a plugin with many pages keeps it on one of them (the
-   * software factory's Configure page) rather than under every list.
+   * On by default; a plugin with many pages keeps it on one of them (its
+   * Configure page) rather than under every list.
    */
   pluginPanel: z.boolean().default(true),
   /** Required by `link`: the route the row opens. */
@@ -754,10 +702,6 @@ export const PageManifestSchema = z.object({
   // ---- metrics config ----
   /** Required by `metrics` — see {@link MetricsSchema}. */
   metrics: MetricsSchema.optional(),
-
-  // ---- report config ----
-  /** Required by `report` — see {@link ReportSchema}. */
-  report: ReportSchema.optional(),
 
   // ---- list / queue config ----
   source: ListSourceSchema.optional(),
@@ -828,49 +772,6 @@ export const PageManifestSchema = z.object({
     lines: z.array(z.string()).default([]),
     /** The field holding what needs a person — drawn only when the row has one. */
     note: z.string().optional(),
-  }).optional(),
-  /**
-   * A named derivation run over the rows BEFORE filters, sort, grouping and
-   * stats, so the page can be declared in the words a person reads rather
-   * than in the fields a record happens to store.
-   *
-   * `workQueue` is the software factory's Work page: seven request states
-   * read as four lanes, the reason as a sentence, the money as the one
-   * figure the lane makes sense of, probes and the archive dropped, and the
-   * whole queue's counts stamped on every kept row so the top line counts
-   * what exists rather than what fitted (libs/workspace/workQueue.ts).
-   *
-   * A closed set of one, like the report archetype's `subject`: a derivation
-   * knows what these records MEAN and is not a general expression language
-   * on a page. A second one gets declared here when it exists.
-   */
-  derive: z.enum(['workQueue', 'releaseOutcome', 'releaseFeed', 'productBoard']).optional(),
-  /**
-   * The page a row opens, when it is this page's own: `/dashboard/p/<slug>/<id>`
-   * draws the record through a dedicated assembly rather than the generic
-   * object page. A closed set, like the report's `subject` — `release` is the
-   * software factory's release page (`services/factory/releaseReport.ts`).
-   *
-   * `actions` are the page's asks on that record, in the workspace's words:
-   * each opens a new chat with the record as context and its prompt sent.
-   * `draft`, `review` and `publish` are offered by the announcement's state;
-   * none is offered where its words are not declared.
-   */
-  recordPage: z.object({
-    kind: z.enum(['release', 'product']),
-    /**
-     * `product`: the overview's sections, in the order they are drawn. A
-     * section not named is not drawn; absent, every section in the order
-     * {@link PRODUCT_SECTIONS} lists. `folded` sections are drawn closed, one
-     * line saying what is inside (the Release engineer's `engineering`).
-     */
-    sections: z.array(z.enum(PRODUCT_SECTIONS)).min(1).optional(),
-    folded: z.array(z.enum(PRODUCT_SECTIONS)).optional(),
-    actions: z.object({
-      draft: z.object({ label: z.string().min(1).max(40), prompt: z.string().min(1), agent: z.string().optional() }).optional(),
-      review: z.object({ label: z.string().min(1).max(40), prompt: z.string().min(1), agent: z.string().optional() }).optional(),
-      publish: z.object({ label: z.string().min(1).max(40), prompt: z.string().min(1), agent: z.string().optional() }).optional(),
-    }).default({}),
   }).optional(),
   filters: z.array(FilterSchema).optional(),
   /**
@@ -1037,7 +938,6 @@ export const PageManifestSchema = z.object({
   .refine(m => m.archetype !== 'link' || m.href !== undefined, { message: 'a link page needs href — the route it opens', path: ['href'] })
   .refine(m => m.configure === undefined || m.archetype === 'configure', { message: 'configure declares the blocks of a configure page', path: ['configure'] })
   .refine(m => (m.archetype === 'metrics') === (m.metrics !== undefined), { message: 'a metrics page needs metrics.items, and only a metrics page declares them', path: ['metrics'] })
-  .refine(m => m.archetype !== 'report' || m.report !== undefined, { message: 'a report page needs report.subject — the record whose story it tells', path: ['report'] })
   // A wiki is a folder of markdown pages read as pages: the source names the folder, nothing else is declared.
   .refine(m => m.archetype !== 'dashboards' || m.source === undefined || m.source.kind === 'artifacts', { message: 'a dashboards page reads dashboards: source is {kind: artifacts, folder: <name>} or omitted', path: ['source'] })
   .refine(m => m.archetype !== 'wiki' || (m.source !== undefined && m.source.kind === 'artifacts' && typeof m.source.folder === 'string'), { message: 'a wiki page needs source: {kind: artifacts, folder: <name>} — the folder its pages live in', path: ['source'] })
@@ -1046,7 +946,6 @@ export const PageManifestSchema = z.object({
   .refine(m => m.groupsAs !== 'tabs' || !!m.groupBy, { message: 'groupsAs: tabs needs groupBy — tabs are the groups', path: ['groupsAs'] })
   .refine(m => m.groupOrder === undefined || !!m.groupBy, { message: 'groupOrder orders groupBy\'s groups — it needs groupBy', path: ['groupOrder'] })
   .refine(m => m.layout === 'table' || m.fields === undefined || m.fields.every(f => !f.total), { message: 'a block layout has no column to total under', path: ['layout'] })
-  .refine(m => m.derive === undefined || m.archetype === 'list', { message: 'derive is for list pages, the ones with rows to derive from', path: ['derive'] })
   .refine(m => m.selectionPrompts === undefined || (m.archetype === 'list' && m.layout === 'table' && m.source?.kind === 'objects'), { message: 'selectionPrompts ask about ticked records: a list of records drawn as a table', path: ['selectionPrompts'] })
   .refine(
     m => m.feed === undefined
@@ -1054,7 +953,6 @@ export const PageManifestSchema = z.object({
     { message: 'feed names a field this page does not declare', path: ['feed'] },
   )
   .refine(m => m.feed === undefined || m.layout === 'feed', { message: 'feed configures layout: feed', path: ['feed'] })
-  .refine(m => m.recordPage === undefined || (m.archetype === 'list' && m.source?.kind === 'objects'), { message: 'recordPage is for a list of records, the page its rows open', path: ['recordPage'] })
   .refine(
     m => m.primary === undefined
       || [m.primary.field, ...m.primary.subtitle].every(k => (m.fields ?? []).some(f => f.key === k)),
@@ -1083,9 +981,7 @@ export type PageWindow = z.infer<typeof PageWindowSchema>;
 export type PageSeries = z.infer<typeof SeriesSchema>;
 export type PageWidget = z.infer<typeof WidgetSchema>;
 export type PageRowAction = z.infer<typeof RowActionSchema>;
-export type PageReport = z.infer<typeof ReportSchema>;
 export type PageFeed = NonNullable<z.infer<typeof PageManifestSchema>['feed']>;
-export type PageRecordPage = NonNullable<z.infer<typeof PageManifestSchema>['recordPage']>;
 
 // ---------------------------------------------------------------------------
 // Accessors + computation shared by the renderer
@@ -1190,7 +1086,7 @@ export function resolveRowActionHref(row: PageRow, hrefOrHrefs: string | string[
 
 /**
  * A `format: progress` value as one line. A worker's heartbeat carries
- * `progress` as its own JSON — the factory's workers send `{phase, note}` —
+ * `progress` as its own JSON — a worker sends `{phase, note}` —
  * so the phase and the note read as "phase · note"; any other object reads
  * as its primitive entries ("files: 12 · step: lint"); a string is itself.
  * Null when there is nothing to say, so the cell shows the dash.
@@ -1414,7 +1310,7 @@ export function activeQueryFilters(declared: Array<{ param: string; field: strin
   return (declared ?? []).flatMap((q) => {
     const raw = searchParams[q.param];
     // A DEFAULT is the filter a page opens with when the URL names none — a
-    // factory that builds one product opens on that product. `all` is the
+    // workspace with one product opens on that product. `all` is the
     // way out, and the only value that means "no filter" rather than a match.
     const given = (Array.isArray(raw) ? raw[0] : raw)?.trim();
     const value = given === undefined ? (q.default ?? '') : given;

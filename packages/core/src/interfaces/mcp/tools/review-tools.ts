@@ -46,7 +46,7 @@ export function reviewTools(config: McpConfig, identity?: { userId: string; prin
     {
       name: 'review_list',
       title: 'List what is waiting for review',
-      description: 'The Review queue for this workspace, one page: every proposal, paused workflow and mission gate waiting on a person, newest first, with the total. Narrow by kind, action_ids (card types such as git.merge), suggested_decision (what the agent recommended), or assigned_to (a user id, or "unassigned"). Same rows as GET /api/v1/reviews and the Review page.',
+      description: 'The Review queue for this workspace, one page: every proposal, paused workflow and mission gate waiting on a person, newest first, with the total. Narrow by kind, action_ids (card types such as gmail.send), suggested_decision (what the agent recommended), or assigned_to (a user id, or "unassigned"). Same rows as GET /api/v1/reviews and the Review page.',
       inputSchema: {
         kind: z.string().optional(),
         action_ids: z.array(z.string()).optional(),

@@ -27,7 +27,7 @@ export const trackerTransitionIssueAction: Action<typeof transitionInput> = {
   name: 'Move a tracker issue',
   description: 'Move an issue on the connected issue tracker to a status, through one of the transitions its workflow allows from where it stands (read them with tracker_read_issue). Undo moves it back to the status it left.',
   inputSchema: transitionInput,
-  grant: 'factory_write',
+  grant: 'engineering_write',
   external: true,
   // One move per issue and target status; a different target is a new move.
   dedupKeyFor: input => `${TRANSITION_ISSUE_ACTION_ID}:${input.key.trim().toUpperCase()}:${input.to.trim().toLowerCase()}`,

@@ -33,7 +33,7 @@ const InputSchema = z.object({
   named: z.array(z.string().min(1).max(80)).max(20).optional().describe('Connector slugs (from list_capabilities) of systems the person named in their own words, in their order — each one is shown to them as "You named it", so never a system you inferred. Leave out when they named none ("what should I connect?").'),
   title: z.string().min(3).max(90).optional().describe('The card\'s question, in your words for this person now ("Connect GitHub so I can read your repos?"). Compose it from the facts below; leave out only to use a plain default.'),
   why: z.string().min(3).max(240).optional().describe('One or two lines on why these systems matter to this person now, from the live facts (what is installed, what failed, what the team tried). Leave out to show none.'),
-  app: z.string().min(1).max(80).optional().describe('An app id, to walk only the systems that app reads ("connect the systems GTM uses", "set up my software factory"). Setting up an app always passes its id.'),
+  app: z.string().min(1).max(80).optional().describe('An app id, to walk only the systems that app reads ("connect the systems GTM uses", "set up my finance app"). Setting up an app always passes its id.'),
   steps: z.array(z.object({
     connector: z.string().min(1).max(80).describe('The connector slug of one system in the walk.'),
     why: z.string().min(3).max(240).describe('One line for that system\'s step, in your words for this person now: why it matters to them, from its facts (describe_setup lists each system\'s facts: what needs it, what agents tried and failed, what it unlocks).'),

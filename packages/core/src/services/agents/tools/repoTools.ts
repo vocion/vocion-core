@@ -139,7 +139,7 @@ function readDiffTool(ctx: RuntimeContext): StructuredToolInterface {
         let allowedPaths: string[] | null = null;
         let outsideAllowedPaths: string[] | null = null;
         if (args.task_id) {
-          const { readRecord } = await import('@/libs/actions/factory-dispatch');
+          const { readRecord } = await import('@/services/objects/recordMeta');
           const task = await readRecord(ctx.orgId, args.task_id);
           if (!task) {
             return JSON.stringify({ ok: false, error: `No record #${args.task_id} in this workspace.` });
@@ -275,7 +275,7 @@ function pipelineRunsTool(ctx: RuntimeContext): StructuredToolInterface {
         if ((await repoProviderFor(ctx.orgId, args.repo).catch(() => null))?.kind === 'gitlab') {
           return JSON.stringify({ ok: false, error: `${READ_PIPELINE_RUNS_TOOL} reads GitHub Actions runs; GitLab pipelines are not read by it yet. A merge request's pipeline jobs and their conclusions are in ${READ_PULL_TOOL} (checks), and run.failed / run.succeeded carry the deploy branch's pipelines.` });
         }
-        const gh = await import('@/services/factory/githubChecks');
+        const gh = await import('@/services/repo/github/checks');
         const runs = await gh.listWorkflowRuns(ctx.orgId, args.repo, { workflow: args.workflow ?? null, branch: args.branch ?? null, limit: args.limit ?? 5 });
         // Jobs for the newest few, so a failed deploy names its step without a second read.
         const withJobs = await Promise.all(runs.map(async (r, i) => (i < 3 ? { ...r, jobs: (await gh.runJobs(ctx.orgId, args.repo, r.id).catch(() => [])).map(j => ({ name: j.name, conclusion: j.conclusion, failedStep: j.failedStep, ran: j.steps.filter(st => st.conclusion === 'success').map(st => st.name) })) } : r)));
@@ -304,7 +304,7 @@ function checkLogsTool(ctx: RuntimeContext): StructuredToolInterface {
         if (/\/-\/(?:merge_requests|pipelines|jobs)\/\d+/.test(args.url)) {
           return JSON.stringify({ ok: false, error: `${READ_CHECK_LOGS_TOOL} reads GitHub's check logs; a GitLab job's log is not read by it yet. The failing jobs of a merge request are named in ${READ_PULL_TOOL} (checks); open the job on GitLab for its log.` });
         }
-        const { readCheckLogs, branchChecks } = await import('@/services/factory/githubChecks');
+        const { readCheckLogs, branchChecks } = await import('@/services/repo/github/checks');
         const logs = await readCheckLogs(ctx.orgId, args.url, { headSha: args.head_sha ?? null, maxChecks: 4 });
         const base = logs.baseBranch && logs.number !== null
           ? await branchChecks(ctx.orgId, logs.repo, logs.baseBranch).catch(() => null)

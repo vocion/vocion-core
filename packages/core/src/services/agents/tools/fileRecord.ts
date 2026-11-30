@@ -715,9 +715,9 @@ function fileRecordTool(ctx: RuntimeContext, spec: FilingType): StructuredToolIn
         return offJob;
       }
       // A RECORD THE PLUGIN SAYS SETUP PRODUCES WAITS FOR SETUP'S CONNECTOR.
-      // The DeliveryStack factory (2026-10-07) filed its product from a wiki
-      // page before GitHub was connected: no repository had been read, so
-      // the record said what the model remembered. A plugin's `setup:` names
+      // A workspace (2026-10-07) filed a record from a wiki page before
+      // GitHub was connected: no repository had been read, so the record
+      // said what the model remembered. A plugin's `setup:` names
       // the connectors its first records are read from; while one of those
       // is not connected, the record is not filed from here.
       // On the person's own word ("file the product anyway") it files, with

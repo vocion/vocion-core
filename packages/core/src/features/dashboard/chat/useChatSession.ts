@@ -4,9 +4,9 @@ import type { TurnOutcome } from './queueReducer';
 import type { AgentOption, AgentRun, ChatAttachment, ChatMessage, ChatMessageArtifact, ContextRef, ConversationAutonomy, DecisionAnswerReceipt, IndexedDocument, PendingUpload, RecommendedAction, SelfUpdateReceipt, StreamingPhase, TraceNode, TurnEffort, TurnModel } from './types';
 import type { VersionWritten } from '@/features/dashboard/versions/versionEvents';
 import type { ConversationTitleSource } from '@/libs/chat/threadTitle';
+import type { TurnRecord } from '@/libs/chat/turnRecord';
 import type { DecisionAnswer, DecisionView } from '@/libs/decisions/decision';
 import type { DoneReceipt } from '@/libs/decisions/receipt';
-import type { TurnRecord } from '@/libs/factory/liveStatus';
 import type { EffortLevel, ModelPrefs } from '@/libs/llm/modelPrefs';
 import type { RoutingDecision } from '@/services/agents/router';
 import type { PageContext, RecordRef } from '@/services/chat/pageContext';
@@ -2137,7 +2137,7 @@ export function useChatSession({
 
   /**
    * BUILD IT (Chris, 2026-10-04: "I should have a path to just push the idea
-   * into the software factory from chat … Simple. Magical. Fast."). A card a
+   * into the workspace from chat … Simple. Magical. Fast."). A card a
    * turn drew is built by a Decision the person takes with their press
    * (`decisions.build`): the workspace's intake owner hears a typed record —
    * build this card, its facts, its id — and files it through the intake's

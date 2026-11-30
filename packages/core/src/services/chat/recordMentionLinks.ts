@@ -43,18 +43,11 @@ export async function recordMentionLinks(orgId: string, text: string): Promise<R
       db.select({ slug: businessObjectTypeSchema.slug, label: businessObjectTypeSchema.label }).from(businessObjectTypeSchema).where(eq(businessObjectTypeSchema.orgId, orgId)),
       recordLinksForOrg(orgId),
     ]);
-    // What each type is called: its slug, its label, and the page that opens it
-    // ("feature" for a request on the factory's board).
+    // What each type is called: its slug and its label.
     const namesOf = new Map<string, Set<string>>();
     const norm = (w: string): string => w.trim().toLowerCase().replace(/[\s_-]+/g, ' ');
     for (const t of types) {
       namesOf.set(t.slug, new Set([norm(t.slug), norm(t.label)]));
-    }
-    for (const [slug, template] of links.pages) {
-      const page = /\/p\/([^/]+)\/\{id\}$/.exec(template)?.[1];
-      if (page) {
-        (namesOf.get(slug) ?? namesOf.set(slug, new Set()).get(slug)!).add(norm(page));
-      }
     }
     const words = [...namesOf.values()].flatMap(s => [...s]);
     // Codes too — FE-201, RUN-439 (`libs/codes.ts`): the type codes and core's.

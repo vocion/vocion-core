@@ -24,7 +24,6 @@
 
 import type { RuntimeContext } from '../types';
 import type { RecordRef } from '@/services/chat/pageContext';
-import { guardVisuals } from '@/libs/factory/mockup';
 import { ActionError, proposeAction } from '@/services/ActionService';
 
 /** Record-ref types whose id is a `business_object.id`. */
@@ -88,11 +87,10 @@ export type RecordWriteResult = Awaited<ReturnType<typeof proposeAction>> & {
  * @param input.reason - Why, in a sentence a person can check.
  * @param input.confidence - 0–1; decides done-for-you or Review under the trust rule.
  * @param input.label - The record as the person knows it, for the event ("request #214").
- * @param input.ownsVisualIds - The mockup tool's own write: `visuals` ids are its to set, so they are not guarded.
  * @param input.onPersonsWord
  */
-export async function writeRecordAsAgent(ctx: RuntimeContext, input: { objectType: string; id: number; set: Record<string, unknown>; reason: string; confidence: number; label?: string; ownsVisualIds?: boolean; onPersonsWord?: boolean }): Promise<RecordWriteResult> {
-  const set = input.ownsVisualIds || !('visuals' in input.set) ? input.set : await guardedVisualsSet(ctx, input.id, input.set);
+export async function writeRecordAsAgent(ctx: RuntimeContext, input: { objectType: string; id: number; set: Record<string, unknown>; reason: string; confidence: number; label?: string; onPersonsWord?: boolean }): Promise<RecordWriteResult> {
+  const set = input.set;
   // A CHANGE THE PERSON ASKED FOR IS THEIRS (Chris, 2026-09-29: "Delete the
   // 246 feature request" became a close pending in Review, held by the rule
   // that keeps request decisions at a person — he WAS the person). Written
@@ -135,31 +133,6 @@ export async function writeRecordAsAgent(ctx: RuntimeContext, input: { objectTyp
     });
   }
   return version ? { ...res, version } : res;
-}
-
-/**
- * A hand-written `visuals`, checked and completed (`guardVisuals`): the
- * screenshot and mockup ids are the mockup tool's to write, so a different
- * list is refused, and keys the write left out are carried over from the
- * record — `visuals` is written whole, and setting `surfaceUrl` once dropped
- * the pictures beside it. Request #224, 2026-09-29: the designer typed the
- * AFTER mockup's id into `beforeArtifactIds` by hand.
- * @param ctx - The turn.
- * @param id - The record.
- * @param set - The write.
- */
-async function guardedVisualsSet(ctx: RuntimeContext, id: number, set: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const { getBusinessObject } = await import('@/services/BusinessObjectService');
-  const row = await getBusinessObject(id, ctx.orgId);
-  const current = ((row?.metadata ?? {}) as Record<string, unknown>).visuals;
-  const checked = guardVisuals(current, set.visuals);
-  if (!checked.ok) {
-    throw new ActionError('VALIDATION_FAILED', checked.reason);
-  }
-  if (checked.value === null) {
-    return set;
-  }
-  return { ...set, visuals: checked.value };
 }
 
 /**

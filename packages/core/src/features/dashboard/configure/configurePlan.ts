@@ -1,6 +1,6 @@
 import type { ConfigureAsideKind, ConfigureBlocks, ConfigureTabKind } from '@/libs/workspace/pageFields';
 import { measureValue } from '@/features/dashboard/team-report/format';
-import { pausedSince } from '@/libs/factory/delivery';
+import { pausedSince } from '@/libs/time/pausedSince';
 import { ageLabel } from '@/libs/timeAgo';
 import { CONFIGURE_ASIDE_KINDS, CONFIGURE_TAB_KINDS } from '@/libs/workspace/pageFields';
 
@@ -28,7 +28,7 @@ export type ConfigureTone = 'ok' | 'warn' | 'bad' | 'info' | 'muted';
 export type ConfigureSeatInput = {
   slug: string;
   name: string;
-  /** The seat, in the plugin's words (`eyebrow`: "Software factory · QA"). */
+  /** The seat, in the plugin's words (`eyebrow`: "Production Watch · On call"). */
   seat: string | null;
   /** `lead` or `specialist`. */
   role: string;
@@ -72,7 +72,7 @@ export type ConfigureTrustInput = {
   key: string;
   /** The action's name from the registry, with the class a derived key narrows it to ("Merge a branch · docs"); the key when it has none. */
   name: string;
-  /** Set on a derived key (`git.merge.docs`) — the rule it refines. */
+  /** Set on a derived key (`objects.update_meta.incident`) — the rule it refines. */
   parent: string | null;
   /** Whether a proposal above the bar executes with no one asked. */
   runsOnItsOwn: boolean;
@@ -296,7 +296,7 @@ function note(parts: Array<string | null>): string | null {
 
 /**
  * The seat as a row says it: the plugin's own name is the page's, so an
- * eyebrow that opens with it ("Software factory · QA") reads as "QA", and a
+ * eyebrow that opens with it ("Production Watch · On call") reads as "On call", and a
  * seat that only repeats the agent's name says nothing.
  * @param seat - The agent's eyebrow.
  * @param pluginName - The plugin the page configures.

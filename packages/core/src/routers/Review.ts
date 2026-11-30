@@ -356,7 +356,6 @@ export const actionStatusRoute = os
     const { refOf } = await import('@/services/chat/autoPropose');
     const made = row.status === 'done' ? refOf({ actionId: row.actionId, input: (row.input ?? {}) as Record<string, unknown>, label: '' }, row.result as Record<string, unknown> | null) : null;
     const { recordHref } = await import('@/services/objects/recordHref');
-    const { openLabelFor } = await import('@/libs/workspace/recordHref');
     // A type is only a record type when the run named one; an action's own id is not.
     const recordLink = made && made.type !== row.actionId ? await recordHref(orgId, { objectType: made.type, id: made.id }).catch(() => null) : null;
     // What it did, from its own result — the words a done card reads.
@@ -378,7 +377,7 @@ export const actionStatusRoute = os
       status: row.status,
       summary,
       recordHref: recordLink,
-      recordHrefLabel: recordLink ? openLabelFor(recordLink) : null,
+      recordHrefLabel: recordLink ? 'Open record' : null,
       links,
       // A ruling's answer, for the card's settled line ("You chose X · Undo").
       choice: row.status === 'done' ? chosenOption({ actionId: row.actionId, result: row.result as Record<string, unknown> | null }) : null,

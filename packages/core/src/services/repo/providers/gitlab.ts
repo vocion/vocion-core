@@ -426,7 +426,7 @@ export function gitlabRepoProviderOn(instance: string): RepoProvider {
     if (judgedSha && !mr.sha.startsWith(judgedSha.slice(0, 7))) {
       throw new Error(`the branch moved after QA's verdict (judged ${judgedSha.slice(0, 12)}, head is ${mr.sha.slice(0, 12)}); QA must look at the new commit first`);
     }
-    const { checksAllowMerge } = await import('@/services/factory/githubMerge');
+    const { checksAllowMerge } = await import('@/services/repo/github/merge');
     const verdict = checksAllowMerge(checkRunsFromJobs(await headJobs(b, mr)).map(c => ({ name: c.name, status: c.status, conclusion: c.conclusion ?? null })));
     if (!verdict.ok) {
       throw new Error(`not merged: ${verdict.why}`);

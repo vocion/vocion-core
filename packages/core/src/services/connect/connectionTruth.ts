@@ -4,7 +4,7 @@
  * On 2026-10-29 a GitHub sign-in window closed before its callback reached
  * this deployment, and the connect card said so: "GitHub did not connect".
  * The person typed "It said it did connect". The reply ran Quick on the fast
- * model and answered "GitHub is now connected … the Software Factory can read
+ * model and answered "GitHub is now connected … the app can read
  * your repos" — false on both counts: no GitHub source existed, and that app
  * was not in the workspace.
  *

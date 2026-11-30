@@ -73,7 +73,7 @@ function subjectLabel(subject: GateSubject): string {
  */
 function subjectUrl(subject: GateSubject): string {
   return subject.kind === 'worker_run'
-    ? `/dashboard/p/runs/worker-${subject.id}`
+    ? `/dashboard/runs/${subject.id}`
     : subject.kind === 'mission_run'
       ? `/dashboard/inbox/mission-${subject.id}`
       : `/dashboard/schedules/${subject.slug}`;

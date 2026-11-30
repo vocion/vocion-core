@@ -21,16 +21,13 @@ outage that is already over.
 says something the watch did not.
 
 - **A deploy caused it** (it first appeared in the release that last went
-  out, soon after it went out): say so on the incident. When the software
-  factory is on, its Release engineer is woken by the incident itself and owns
-  the revert; do not ask for one twice.
-- **The code is wrong, and it is major** — people see it, on a primary flow
-  (signing in, the main page, saving or sending), and it keeps happening:
-  when you can file a `request` (the software factory is on), file one bug
-  with the stack, the failing request and the incident's link as evidence,
-  and write its id on the incident (`requestId`).
-- **Minor, or no factory**: write what you found and your recommended fix on
-  the incident. The person hears about the incident once, from the watch.
+  out, soon after it went out): say so on the incident, naming the release, so
+  the person who ships can roll it back.
+- **The code is wrong**: write what you found and your recommended fix on the
+  incident — the file, the line, the change. Say whether it is major (people
+  see it, on a primary flow such as signing in, the main page, saving or
+  sending, and it keeps happening). The person hears about the incident once,
+  from the watch.
 
 Answer in two or three lines: what broke (with the link), why, and what was
 done.

@@ -4,20 +4,20 @@
  * Chris, 2026-09-29, after approving a re-dispatch: "I also expected a path
  * to open #205, but didn't get that link in the action card, chat, or on the
  * review detail page after completed." An executed action's result already
- * names what it made — the request it planned, the task it created, the
- * engineering run it started, the ask it filed, the PR it opened — and every
+ * names what it made — the record it filed, the worker run it started, the
+ * ask it filed, the PR it opened — and every
  * surface that says "done" should let a person open it in one move
  * (principle 10: show your work).
  *
  * One reader for every action, over the result's top-level keys, so the next
- * action that returns a `taskId` or a `url` is linked with no code of its own
+ * action that returns an `objectId` or a `url` is linked with no code of its own
  * (principle 7: the next kind costs nothing). Nested keys (`previousTask`,
  * `supersededPlan`…) are what the run replaced, never what it made, so they
  * are not read. The chat card's settled state and the review receipt both
  * draw these (`review.actionStatus`, the inbox detail page).
  *
  * Pure and client-safe; the caller hands in the workspace's record linker so
- * a request opens on its feature page, not the generic record.
+ * a record's link carries its workspace.
  */
 
 import type { TypeCodes } from '@/libs/codes';
@@ -62,26 +62,6 @@ function recordRef(_type: string, id: number): NonNullable<ResultLink['ref']> {
   return { type: 'object', id: String(id) };
 }
 
-/** Result key → the object type its id names. First key present wins per type. */
-const RECORD_KEYS: ReadonlyArray<{ key: string; type: string; noun: string }> = [
-  { key: 'requestId', type: 'request', noun: 'request' },
-  { key: 'createdTaskId', type: 'engineering_task', noun: 'task' },
-  { key: 'taskId', type: 'engineering_task', noun: 'task' },
-  { key: 'planId', type: 'architecture_plan', noun: 'plan' },
-];
-
-/**
- * A record's name in words: the page the workspace opens it on names it
- * ("feature" for a request on `/p/feature/…`), else the plain noun. So the
- * words follow the workspace, and one thing has one name everywhere.
- * @param href - Where it opens.
- * @param fallback - The noun when no page names it.
- */
-function nounFor(href: string, fallback: string): string {
-  const page = /\/p\/([^/]+)\/[^/]+$/.exec(href)?.[1];
-  return page ? decodeURIComponent(page).replace(/[-_]+/g, ' ') : fallback;
-}
-
 /** Result keys that carry an external URL, in the order they are preferred. */
 const URL_KEYS: ReadonlyArray<{ key: string; label: string }> = [
   { key: 'prUrl', label: 'Pull request' },
@@ -99,7 +79,7 @@ const URL_KEYS: ReadonlyArray<{ key: string; label: string }> = [
  * @param run.input - What it was asked to do (names the object type for `objectId`).
  * @param run.result - What it returned.
  * @param link - Where a record opens in this workspace.
- * @param codes - The workspace's type codes, so a record reads FE-201; absent, it reads by its page's noun.
+ * @param codes - The workspace's type codes, so a record reads FE-201; absent, it reads by its type's noun.
  * @param opts - What the caller knows that the result may not say.
  * @param opts.openLabel - The label for an external link the result does not
  * name itself: the card's "Open in Gmail", for a run made before results
@@ -113,7 +93,7 @@ export function resultLinks(run: { actionId: string; input: Meta | null; result:
   const input = run.input ?? {};
   const out: ResultLink[] = [];
   const seen = new Set<string>();
-  const named = (href: string, type: string, noun: string, id: number) => (codes ? recordCode(codes, type, id) : `${nounFor(href, noun)} #${id}`);
+  const named = (type: string, noun: string, id: number) => (codes ? recordCode(codes, type, id) : `${noun} #${id}`);
   const push = (l: ResultLink) => {
     if (!seen.has(l.href)) {
       seen.add(l.href);
@@ -121,10 +101,10 @@ export function resultLinks(run: { actionId: string; input: Meta | null; result:
     }
   };
 
-  // The engineering run it started is what moves next: first.
+  // The worker run it started is what moves next: first.
   const workerRunId = positiveInt(result.workerRunId);
   if (workerRunId !== null) {
-    push({ label: nounCode('run', workerRunId), href: `/dashboard/p/runs/${workerRunId}`, ref: { type: 'worker_run', id: String(workerRunId) } });
+    push({ label: nounCode('run', workerRunId), href: `/dashboard/runs/${workerRunId}`, ref: { type: 'worker_run', id: String(workerRunId) } });
   }
 
   // The record it made or changed (`objects.*` return `objectId` / `id`).
@@ -137,17 +117,7 @@ export function resultLinks(run: { actionId: string; input: Meta | null; result:
   const objectType = typeof result.objectType === 'string' ? result.objectType : typeof input.objectType === 'string' ? input.objectType : null;
   if (objectId !== null && objectId <= WORKSPACE_ID_MAX && objectType && objectType !== run.actionId) {
     const href = link({ objectType, id: objectId });
-    push({ label: named(href, objectType, words(objectType), objectId), href, ref: recordRef(objectType, objectId) });
-  }
-
-  const types = new Set<string>();
-  for (const { key, type, noun } of RECORD_KEYS) {
-    const id = positiveInt(result[key]);
-    if (id !== null && !types.has(type)) {
-      types.add(type);
-      const href = link({ objectType: type, id });
-      push({ label: named(href, type, noun, id), href, ref: recordRef(type, id) });
-    }
+    push({ label: named(objectType, words(objectType), objectId), href, ref: recordRef(objectType, objectId) });
   }
 
   const askId = positiveInt(result.askId);

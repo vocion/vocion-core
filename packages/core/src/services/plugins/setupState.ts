@@ -5,7 +5,7 @@
  * logic).
  *
  * A plugin that is on but not set up is a distinct state the product has to
- * name: the software factory with no GitHub connected has seats, missions and
+ * name: an engineering app with no GitHub connected has seats, missions and
  * pages, and nothing it can read. Until this existed the first answer in an
  * unconfigured workspace was a chip asking "What should I do?" and an agent
  * discovering the gap for itself (DeliveryStack workspace, 2026-10-07). This

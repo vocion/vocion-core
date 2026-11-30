@@ -21,11 +21,6 @@ import { actionInSourceScope } from './availability';
 import { chatAddReactionAction } from './chat-add-reaction';
 import { chatReplyInThreadAction } from './chat-reply-in-thread';
 import { discoveryReviewProposalAction } from './discovery-review';
-import { factoryActions } from './factory';
-import { factoryApprovePlanAction } from './factory-approve-plan';
-import { factoryCheckLiveAgainAction } from './factory-check-live';
-import { factoryDispatchAction } from './factory-dispatch';
-import { factoryReadAttemptAction, factoryReadReleaseLiveAction, factoryStopRequestAction } from './factory-flow-steps';
 import { financeDraftInvoiceAction } from './finance-draft-invoice';
 import { financePostJournalEntryAction } from './finance-post-journal-entry';
 import { financeRecategorizeExpenseAction } from './finance-recategorize-expense';
@@ -170,26 +165,18 @@ registerAction(seoSaveProfileAction);
 registerAction(seoRecordSignoffAction);
 // Many open decisions on the Review queue declined in one move, on one card the person approves (`review-decline.ts`).
 registerAction(reviewDeclineAction);
-// Start the build: approve the plan, queue the engineer on the task contract.
-registerAction(factoryDispatchAction);
-registerAction(factoryApprovePlanAction);
-// A person asks QA to check a release on the live product again, a fresh round (`factory-check-live.ts`).
-registerAction(factoryCheckLiveAgainAction);
-registerAction(factoryReadAttemptAction);
-registerAction(factoryStopRequestAction);
-registerAction(factoryReadReleaseLiveAction);
 // Re-run a red CI's failed jobs once — changes no code, Undo cancels it while
-// it runs; done for you on the software factory's trust ladder (backlog 049).
+// it runs (backlog 049).
 registerAction(githubRerunFailedJobsAction);
 // The pipeline's owner opens its own fix — files as one commit on a
-// vocion/pipeline-… branch and its pull request, merged on green under
-// git.merge.pipeline; Undo closes it or reverts it (backlog 049).
+// vocion/pipeline-… branch and its pull request; Undo closes it or reverts it
+// (backlog 049).
 registerAction(githubOpenPullAction);
 // A deploy that should have run, or a redeploy of what is merged, started
 // with workflow_dispatch; Undo cancels the run while it runs (backlog 049).
 registerAction(githubDispatchWorkflowAction);
-// A release that took an environment down, reverted and merged on green
-// (git.merge.rollback); Undo puts it back (backlog 049).
+// A release that took an environment down, reverted on its own pull request;
+// Undo puts it back (backlog 049).
 registerAction(githubRevertPullAction);
 // A comment on a pull request — the run report, why a check is red — on the
 // connected code host; Undo deletes it (`libs/actions/repo-comment-pull.ts`).
@@ -289,12 +276,6 @@ for (const action of GOOGLE_ADS_ACTIONS) {
 // Kit / assembly verification decisions + the training-set loop (granted per workspace via trust + agents).
 for (const a of qcActions) {
   registerAction(a as Action);
-}
-// The software factory's hand-offs — merges, deploys, credentials,
-// announcements. Performed by a person or an outside system after approval;
-// core records the trail (`libs/actions/manual.ts`, `libs/actions/factory.ts`).
-for (const a of factoryActions) {
-  registerAction(a);
 }
 
 /**

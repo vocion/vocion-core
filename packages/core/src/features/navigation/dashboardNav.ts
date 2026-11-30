@@ -119,8 +119,7 @@ export type DashboardRoute = {
   /**
    * A plugin that ALSO lists this core route in its own section, under
    * "More ›", without owning it — the row stays where it is for every other
-   * workspace. Chris, 2026-09-24: the factory's reference sets "visible
-   * inside the SF UI — for now a menu item unpinned under More".
+   * workspace.
    */
   offeredBy?: string;
 };
@@ -181,7 +180,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
   { url: '/dashboard/skills', title: 'Skills & tools', tabTitle: 'Skills', tabI18nKey: 'skills', group: 'Build', icon: Zap, i18nKey: 'skills_tools', keywords: ['playbooks', 'skills'] },
   { url: '/dashboard/tools', title: 'Tools', group: 'Build', icon: Wrench, i18nKey: 'tools', tabOf: '/dashboard/skills', keywords: ['capabilities', 'web search', 'keys'] },
   { url: '/dashboard/models', title: 'Vision models', group: 'Build', icon: Cpu, i18nKey: 'vision_models', tabOf: '/dashboard/skills', keywords: ['rekognition', 'classifier', 'analyze'] },
-  { url: '/dashboard/evals', title: 'Evals', group: 'Build', icon: TestTube, i18nKey: 'evals', offeredBy: 'software-factory', keywords: ['tests', 'datasets', 'reference sets', 'gold standards'] },
+  { url: '/dashboard/evals', title: 'Evals', group: 'Build', icon: TestTube, i18nKey: 'evals', keywords: ['tests', 'datasets', 'reference sets', 'gold standards'] },
   // Where you go to ADD capability (Chris, 2026-10-08, from the rail's
   // "+ Add app"): one card per app, and each app's page with its features as
   // On/Off switches. It replaced the Marketplace's Plugins tab

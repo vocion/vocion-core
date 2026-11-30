@@ -14,7 +14,7 @@
 # of it worked is the step that quietly never happens, and without it a growth
 # team is a content queue with a budget.
 #
-# WHY A BRIEF IS ITS OWN NOUN, and not an `engineering_task` with different
+# WHY A BRIEF IS ITS OWN NOUN, and not a code task with different
 # fields — the question this plugin was made to answer honestly. The contract
 # half is the same and is spelled the same on purpose: objective,
 # acceptanceContract, decisionCost, and the estimate/actual/variance triple core
@@ -25,9 +25,7 @@
 # the second says whether the work was worth doing. `accepted` ends a task and
 # is a brief's halfway point. So: one contract grammar, two nouns — and
 # deliberately NO second intake noun, no second worker control plane, no second
-# cost pair and no second trust ladder. `request` stays the software factory's;
-# a brief links to one by id when a request asked for it, and the field is empty
-# when the demand map did.
+# cost pair and no second trust ladder.
 #
 # Core ships the MECHANISM (the object noun's storage and rollups, the artifact,
 # the ask, the measure sources, the trust ladder, `agent_budget`, the list

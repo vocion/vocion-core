@@ -1,18 +1,15 @@
 /**
  * `repo.submit_review` — QA'S VERDICT, WHERE THE ENGINEERS READ IT.
  *
- * The verdict lives on the task (`record_verdict`) and decides the merge
- * card; this mirrors it onto the pull request as a review on the host —
- * approve, request changes or comment — with each finding as an inline
- * comment on the line it is about, so a repository's own engineers see the
- * factory's judgement in the tool they already use, keyed to the acceptance
+ * A reviewer's verdict, mirrored onto the pull request as a review on the
+ * host — approve, request changes or comment — with each finding as an
+ * inline comment on the line it is about, so a repository's own engineers see
+ * the judgement in the tool they already use, keyed to the acceptance
  * criterion it fails. Nothing merges here; a review is an opinion on the
  * record. Undo dismisses an approval or a request for changes; a plain
  * comment review cannot be dismissed on GitHub, so its Undo says so.
  *
- * The reviewer's verdict mirror is proposed by `record_verdict` itself
- * (`services/agents/tools/recordVerdict.ts`), so a seat that holds no
- * `propose_action` still gets one; a seat that holds it may propose its own.
+ * A seat proposes it with `propose_action`.
  */
 
 import type { Action } from './types';
@@ -51,7 +48,7 @@ export const repoSubmitReviewAction: Action<typeof submitReviewInput> = {
   name: 'Review a pull request',
   description: 'Submit a review on a pull request on a connected code host — approve, request changes or comment — with each finding as an inline comment on its line, keyed to the acceptance criterion it fails. Merges nothing. Undo dismisses an approval or a request for changes.',
   inputSchema: submitReviewInput,
-  grant: 'factory_write',
+  grant: 'engineering_write',
   external: true,
   // One pending review of a kind per pull request; a review on a later head is a new card once this one is decided.
   dedupKeyFor: input => `${SUBMIT_REVIEW_ACTION_ID}:${input.url}:${input.event}`,
@@ -101,7 +98,7 @@ export const repoSubmitReviewAction: Action<typeof submitReviewInput> = {
     const submitted = await provider.submitReview(ctx.orgId, ref, { event: input.event, body: input.body, comments: input.comments });
     const line = `${EVENT_LABEL[input.event]} on ${ref.repo}#${ref.number}${input.comments?.length ? ` with ${input.comments.length} inline finding(s)` : ''}.`;
     if (input.recordId) {
-      const { noteOnRecord } = await import('@/services/factory/environments');
+      const { noteOnRecord } = await import('@/services/objects/recordMeta');
       await noteOnRecord(ctx.orgId, input.recordId, line, { runId: ctx.runId ?? null, url: submitted.url }).catch(() => undefined);
     }
     return { reviewed: true, repo: ref.repo, number: ref.number, reviewId: submitted.reviewId, url: submitted.url, event: input.event, ...(input.recordId ? { objectId: input.recordId } : {}), line };

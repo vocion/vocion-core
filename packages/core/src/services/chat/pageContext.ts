@@ -50,26 +50,11 @@ export const RECORD_TYPES = [
   /** A researched lead brief (`lead_brief`), the GTM review queue's unit. */
   'lead',
   /**
-   * An outcome on the Work queue — what the factory owes, is building, or
-   * shipped. Without it the Work page could hand chat only its path and
-   * title, so "deprioritise the admin panel one" had nothing to bind to and
-   * the composer's `@tag` could not name a row.
-   */
-  'request',
-  /**
    * A record's version history — its body artifact's versions, with who,
    * why and what changed (backlog 035). Opened in the preview panel from the
    * record page; the id is the record's own (`business_object.id`).
    */
   'record_history',
-  /**
-   * One part of a feature page opened in the preview pane —
-   * `<requestId>.<key>`: its plan, implementation, acceptance, release,
-   * activity, connected work, cost or delivery status
-   * (`services/factory/featureDrawer.ts`). A drawer is a place, so chat can
-   * name "this plan" while it is open.
-   */
-  'feature_section',
   /** A person's goal (`goal`, `libs/objectives/goal.ts`): its page declares it, so the rail is about it. */
   'goal',
   // The composer can tag the page itself (`@page`).
@@ -317,19 +302,14 @@ export function readContextRefs(raw: unknown): RecordRef[] {
  */
 /**
  * The record a dashboard path is about, when its shape says so:
- * `/dashboard/objects/<id>`, `/dashboard/p/<page>/<id>` (a report page's
- * record; `runs` pages are engineering runs), with or without the
- * `/w/<workspace>` and locale prefixes.
- *
- * The page slug is NOT the record's type: `feature` is the page a request
- * opens on. `pageType` maps a page slug to the object type the workspace's
- * manifest says that page opens (`recordTypeOfPage`); without it the ref
- * carries no `objectType` rather than an invented one.
+ * `/dashboard/objects/<id>`, a run page (`/dashboard/runs/<id>`,
+ * `/dashboard/runs/agent-<id>`), and the like, with or without the
+ * `/w/<workspace>` and locale prefixes. The ref carries no `objectType`: the
+ * row says what the record is (`services/chat/pageRecord.ts`).
  * @param path - The page path.
  * @param title - The page title, for the label.
- * @param pageType - Page slug → the object type its manifest opens, or null.
  */
-export function recordFromPath(path: string, title = '', pageType?: (pageSlug: string) => string | null): RecordRef | null {
+export function recordFromPath(path: string, title = ''): RecordRef | null {
   const p = path.split(/[?#]/)[0]!.replace(/^\/[a-z]{2}(?=\/)/, '').replace(/^\/w\/[\w-]+/, '');
   const object = /^\/dashboard\/objects\/(\d+)\/?$/.exec(p);
   if (object) {
@@ -339,9 +319,13 @@ export function recordFromPath(path: string, title = '', pageType?: (pageSlug: s
   if (project) {
     return { type: 'object', id: project[1]!, label: title || `Project #${project[1]}`, href: `/dashboard/projects/${project[1]}`, objectType: 'data_room' };
   }
-  const agentRun = /^\/dashboard\/p\/runs\/agent-(\d+)\/?$/.exec(p);
+  const agentRun = /^\/dashboard\/runs\/agent-(\d+)\/?$/.exec(p);
   if (agentRun) {
-    return { type: 'mission_run', id: agentRun[1]!, label: title || `Agent run #${agentRun[1]}`, href: `/dashboard/p/runs/agent-${agentRun[1]}` };
+    return { type: 'mission_run', id: agentRun[1]!, label: title || `Agent run #${agentRun[1]}`, href: `/dashboard/runs/agent-${agentRun[1]}` };
+  }
+  const workerRun = /^\/dashboard\/runs\/(\d+)\/?$/.exec(p);
+  if (workerRun) {
+    return { type: 'worker_run', id: workerRun[1]!, label: title || `Run #${workerRun[1]}`, href: `/dashboard/runs/${workerRun[1]}` };
   }
   const batch = /^\/dashboard\/(?:routines|automations)\/batches\/(\d+)\/?$/.exec(p);
   if (batch) {
@@ -350,15 +334,6 @@ export function recordFromPath(path: string, title = '', pageType?: (pageSlug: s
   const routine = /^\/dashboard\/(?:routines|automations)\/(\d+)\/?$/.exec(p);
   if (routine) {
     return { type: 'routine', id: routine[1]!, label: title || `Automation #${routine[1]}`, href: `/dashboard/automations/${routine[1]}` };
-  }
-  const page = /^\/dashboard\/p\/([\w-]+)\/(\d+)\/?$/.exec(p);
-  if (page) {
-    const [, slug, id] = page;
-    if (slug === 'runs') {
-      return { type: 'worker_run', id: id!, label: title || `Run #${id}`, href: `/dashboard/p/runs/${id}` };
-    }
-    const objectType = pageType?.(slug!) ?? null;
-    return { type: 'object', id: id!, label: title || `#${id}`, href: `/dashboard/p/${slug}/${id}`, ...(objectType ? { objectType } : {}) };
   }
   return null;
 }

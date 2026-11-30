@@ -677,18 +677,19 @@ export type Action<S extends z.ZodType = z.ZodType> = {
   holdForPerson?: (ctx: { orgId: string }, input: Record<string, unknown>) => Promise<string | null>;
   /**
    * The id the trust ladder keys on for THIS input, when one action id serves
-   * several ledgers. A merge is one action with a `riskClass`, and merging
-   * docs is not the decision merging a schema is — so the rule, the risk tier
-   * and the evidence live under `git.merge.<riskClass>` while the proposal
-   * still names `git.merge`. Absent, the action id is the key. Must return a
+   * several ledgers. An update is one action with an `objectType`, and
+   * updating an incident is not the decision updating an invoice is — so the
+   * rule, the risk tier and the evidence live under
+   * `objects.update_meta.<objectType>` while the proposal still names
+   * `objects.update_meta`. Absent, the action id is the key. Must return a
    * stable string for the same input; `libs/actions/policyKey.ts` applies it.
    */
   policyKeyFor?: (input: z.infer<S>) => string;
   /**
    * Whether a rule on THIS action's bare id governs a derived key that has
    * no rule of its own. Opt-in, because the two families want opposite
-   * defaults: `git.merge` wants one rule ("a merge is a person's") to cover
-   * every risk class until a class earns its own, while `objects.update_meta`
+   * defaults: a reply wants one rule ("a reply is a person's") to cover
+   * every kind until a kind earns its own, while `objects.update_meta`
    * wants each object type's ledger to stand alone, so a bare rule binds to
    * nothing there (2026-09-24).
    */
@@ -725,9 +726,9 @@ export type Action<S extends z.ZodType = z.ZodType> = {
    * `dedupKeyFor` names the ONE thing this action is about, so it wins over a
    * key the caller passed — a chat card's own `card:` key included. Without
    * it a card proposes under its label's hash, and two cards for the same
-   * record are two runs: request #224 got three `factory.dispatch_task` runs
-   * in 35 seconds (5015 from the intake, 5016 and 5018 from the PM's cards),
-   * two of which executed. With it, a second proposal for the same record
+   * record are two runs: one record got three runs of the same action in 35
+   * seconds (one from its intake, two from an agent's cards), two of which
+   * executed. With it, a second proposal for the same record
    * refreshes the open run instead, and that refreshed run is judged by the
    * trust ladder as the new proposal would have been.
    */

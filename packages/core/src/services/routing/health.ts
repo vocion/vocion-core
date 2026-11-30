@@ -1,9 +1,8 @@
 /**
- * IS JEV LIVE? (ADR 0006, "Health"). One read per decision Jev makes —
- * factory routing, an agent turn's model and effort, who answers a first
- * message, the duplicate check — from the records each already writes:
+ * IS JEV LIVE? (ADR 0006, "Health"). One read per decision Jev makes — an
+ * agent turn's model and effort, who answers a first message, the duplicate
+ * check — from the records each already writes:
  *
- *   - factory routing: `engine_run.route_detail`;
  *   - agent turns: `model_call.route_detail`, one per turn (by trace);
  *   - who answers: `conversation_message.routing_json -> 'jev'`;
  *   - duplicates: `record_duplicate_check` rows judged by Jev.
@@ -16,17 +15,16 @@
  * decisions logged before this file existed count too.
  *
  * Beside it, the outcomes the system already records (`jevOutcomes`): Undo on
- * duplicate links, another agent answering after a pick, and factory runs'
- * pull requests, QA verdicts, merges, reverts and reruns. Counts only: no
+ * duplicate links and another agent answering after a pick. Counts only: no
  * holdout, no calibration (paused, ADR 0006 roadmap).
  */
 
 import type { SpendScope } from '@/services/spend/spend';
 import { and, desc, eq, gte, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import { db } from '@/libs/DB';
-import { conversationMessageSchema, conversationSchema, engineRunSchema, modelCallSchema, projectSchema, recordDuplicateCheckSchema } from '@/models/Schema';
+import { conversationMessageSchema, conversationSchema, modelCallSchema, projectSchema, recordDuplicateCheckSchema } from '@/models/Schema';
 
-export type JevDecisionType = 'agent' | 'duplicate' | 'factory' | 'turn';
+export type JevDecisionType = 'agent' | 'duplicate' | 'turn';
 
 /** What happened to one decision. */
 export type JevOutcome
@@ -188,12 +186,6 @@ function sampleOf(at: Date, detail: unknown): JevSample {
   return { at, asked: d.asked === true, fallback: str(d.fallback), latencyMs: num(d.latencyMs), version: str(d.questionVersion) };
 }
 
-async function factorySamples(w: Window): Promise<JevSample[]> {
-  const e = engineRunSchema;
-  const rows = await db.select({ at: e.createdAt, detail: e.routeDetail }).from(e).where(and(inArray(e.orgId, w.workspaces), isNotNull(e.routeDetail), gte(e.createdAt, w.from), lt(e.createdAt, w.to))).orderBy(desc(e.createdAt)).limit(JEV_HEALTH_SAMPLE + 1);
-  return rows.map(r => sampleOf(r.at, r.detail));
-}
-
 async function turnSamples(w: Window): Promise<JevSample[]> {
   const m = modelCallSchema;
   // Every model call of a routed turn carries the same decision: one per trace.
@@ -244,7 +236,7 @@ async function workspacesOf(scope: SpendScope): Promise<string[]> {
 export async function jevHealth(input: { scope: SpendScope; from: Date; to: Date }): Promise<JevDecisionHealth[]> {
   const workspaces = await workspacesOf(input.scope);
   const w = { workspaces, from: input.from, to: input.to };
-  const readers: Array<[JevDecisionType, (w: Window) => Promise<JevSample[]>]> = [['factory', factorySamples], ['turn', turnSamples], ['agent', agentSamples], ['duplicate', duplicateSamples]];
+  const readers: Array<[JevDecisionType, (w: Window) => Promise<JevSample[]>]> = [['turn', turnSamples], ['agent', agentSamples], ['duplicate', duplicateSamples]];
   return Promise.all(readers.map(async ([type, read]) => {
     const samples = workspaces.length === 0 ? [] : await read(w);
     return healthOf(type, samples.slice(0, JEV_HEALTH_SAMPLE), samples.length > JEV_HEALTH_SAMPLE);
@@ -253,8 +245,6 @@ export async function jevHealth(input: { scope: SpendScope; from: Date; to: Date
 
 /** The outcomes already on record, split by who decided. */
 export type JevOutcomes = {
-  /** Factory runs Jev was asked about, by whose route ran. */
-  factory: Array<{ selector: string; runs: number; prs: number; qaJudged: number; qaApproved: number; merged: number; reverted: number; reruns: number }>;
   /** First messages Jev was asked about: Jev picked, or the model read did. */
   agent: Array<{ decidedBy: 'jev' | 'model'; firstMessages: number; anotherAgentLater: number }>;
   /** Duplicate links written, by the judge that wrote them, and how many a person undid. */
@@ -271,24 +261,13 @@ export type JevOutcomes = {
 export async function jevOutcomes(input: { scope: SpendScope; from: Date; to: Date }): Promise<JevOutcomes> {
   const workspaces = await workspacesOf(input.scope);
   if (workspaces.length === 0) {
-    return { factory: [], agent: [], duplicate: [] };
+    return { agent: [], duplicate: [] };
   }
-  const e = engineRunSchema;
   const msg = conversationMessageSchema;
   const c = conversationSchema;
   const r = recordDuplicateCheckSchema;
   const count = (cond: ReturnType<typeof sql>) => sql<number>`count(*) filter (where ${cond})::int`;
-  const [factory, agent, duplicate] = await Promise.all([
-    db.select({
-      selector: sql<string>`coalesce(${e.routeSelector}, 'static')`,
-      runs: sql<number>`count(*)::int`,
-      prs: count(sql`${e.prUrl} is not null`),
-      qaJudged: count(sql`${e.qaVerdict} is not null`),
-      qaApproved: count(sql`${e.qaVerdict} = 'approve'`),
-      merged: count(sql`${e.merged}`),
-      reverted: count(sql`${e.reverted}`),
-      reruns: count(sql`${e.attempt} > 1`),
-    }).from(e).where(and(inArray(e.orgId, workspaces), isNotNull(e.routeDetail), gte(e.createdAt, input.from), lt(e.createdAt, input.to))).groupBy(sql`1`),
+  const [agent, duplicate] = await Promise.all([
     db.select({
       decidedBy: sql<'jev' | 'model'>`case when ${msg.routingJson} ->> 'decidedBy' = 'jev' then 'jev' else 'model' end`,
       firstMessages: sql<number>`count(*)::int`,
@@ -301,7 +280,6 @@ export async function jevOutcomes(input: { scope: SpendScope; from: Date; to: Da
     }).from(r).where(and(inArray(r.orgId, workspaces), eq(r.linked, true), gte(r.createdAt, input.from), lt(r.createdAt, input.to))).groupBy(r.judge),
   ]);
   return {
-    factory: factory.map(x => ({ selector: x.selector, runs: Number(x.runs), prs: Number(x.prs), qaJudged: Number(x.qaJudged), qaApproved: Number(x.qaApproved), merged: Number(x.merged), reverted: Number(x.reverted), reruns: Number(x.reruns) })),
     agent: agent.map(x => ({ decidedBy: x.decidedBy, firstMessages: Number(x.firstMessages), anotherAgentLater: Number(x.anotherAgentLater) })),
     duplicate: duplicate.map(x => ({ judge: x.judge, linked: Number(x.linked), undone: Number(x.undone) })),
   };

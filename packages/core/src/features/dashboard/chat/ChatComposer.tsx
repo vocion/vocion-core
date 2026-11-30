@@ -131,7 +131,7 @@ export type ChatComposerProps = {
   /**
    * One quiet line held above everything stacked over the box, outside its
    * phone cap so it never scrolls away: what the conversation is in the
-   * middle of ("Setting up Software Factory · 2 of 3 · Stop",
+   * middle of ("Setting up GTM · 2 of 3 · Stop",
    * `objectives/ObjectiveStrip`).
    */
   pinned?: React.ReactNode;

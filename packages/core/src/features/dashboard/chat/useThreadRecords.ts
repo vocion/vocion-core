@@ -1,6 +1,6 @@
 'use client';
 
-import type { TurnRecord } from '@/libs/factory/liveStatus';
+import type { TurnRecord } from '@/libs/chat/turnRecord';
 import { useEffect, useState } from 'react';
 
 /**

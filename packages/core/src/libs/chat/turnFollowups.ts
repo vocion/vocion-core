@@ -30,7 +30,7 @@ export type TurnToolStep = { type: string; name?: string; input?: Record<string,
 export type TurnFollowup = ResultLink & { ref: NonNullable<ResultLink['ref']> };
 
 /** Keys a `propose_action` result carries that name what it made (the tool cuts the JSON at 400 chars). */
-const ID_KEYS = ['workerRunId', 'objectId', 'requestId', 'createdTaskId', 'taskId', 'planId', 'askId', 'artifactId'] as const;
+const ID_KEYS = ['workerRunId', 'objectId', 'askId', 'artifactId'] as const;
 
 /**
  * The action result a done `propose_action` step reported, as far as it

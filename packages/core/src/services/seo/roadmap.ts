@@ -113,7 +113,7 @@ async function recordsFor(orgId: string, projectId: number, ids?: number[]) {
   const rows = await db.select({ id: businessObjectSchema.id, title: businessObjectSchema.title, status: businessObjectSchema.status, typeSlug: businessObjectTypeSchema.slug, metadata: businessObjectSchema.metadata })
     .from(businessObjectSchema)
     .innerJoin(businessObjectTypeSchema, eq(businessObjectTypeSchema.id, businessObjectSchema.typeId))
-    .where(and(eq(businessObjectSchema.orgId, orgId), eq(businessObjectTypeSchema.orgId, orgId), inArray(businessObjectTypeSchema.slug, ['seo_page', 'seo_batch', 'seo_audit', 'seo_prompt', 'engineering_task']), sql`${businessObjectSchema.metadata}->>'projectId' = ${String(projectId)}`, ...(ids ? [inArray(businessObjectSchema.id, ids)] : [])));
+    .where(and(eq(businessObjectSchema.orgId, orgId), eq(businessObjectTypeSchema.orgId, orgId), inArray(businessObjectTypeSchema.slug, ['seo_page', 'seo_batch', 'seo_audit', 'seo_prompt']), sql`${businessObjectSchema.metadata}->>'projectId' = ${String(projectId)}`, ...(ids ? [inArray(businessObjectSchema.id, ids)] : [])));
   const batchPages = rows.some(r => r.typeSlug === 'seo_batch') ? await projectRecords(orgId, projectId, 'seo_page') : [];
   return rows.filter(r => Number((r.metadata as Record<string, unknown> | null)?.projectId) === projectId)
     .map((r) => {

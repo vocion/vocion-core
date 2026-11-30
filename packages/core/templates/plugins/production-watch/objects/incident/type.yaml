@@ -12,8 +12,6 @@ code: INC
 schema:
   type: object
   x-moderation: none
-  x-related:
-    - {key: product, label: Product, from: links, field: product, type: product, match: slug}
   properties:
     shortId:
       x-display: {label: Issue, format: mono, group: The error}
@@ -29,7 +27,7 @@ schema:
       x-display: {label: Environment, format: badge, group: The error}
       type: string
     product:
-      x-display: {label: Product, format: link, to: product, group: The error}
+      x-display: {label: Product, group: The error}
       type: string
       description: The slug of the product it hurts, from the watch list.
     release:
@@ -83,8 +81,4 @@ schema:
     action:
       x-display: {label: What was done, role: prose}
       type: string
-      description: The move the on-call engineer (or the factory) made, in one line with its link — a revert, a filed request, or why none.
-    requestId:
-      x-display: {label: Factory request, format: link, to: request}
-      type: integer
-      description: The factory request filed for the fix, when there is one.
+      description: The move the on-call engineer made, in one line with its link — the recommended fix, or why none.

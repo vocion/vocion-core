@@ -27,7 +27,7 @@ export const RUN_LABEL_KEY = 'runLabel';
 export const RUN_LABEL_MAX = 160;
 
 /**
- * Whether a name is only a slug: `seo-continue`, `software-factory/request`.
+ * Whether a name is only a slug: `seo-continue`, `seo/page`.
  * @param name - The name a person would read.
  */
 export function isSlugName(name: string | null | undefined): boolean {

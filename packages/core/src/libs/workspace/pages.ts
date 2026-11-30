@@ -115,7 +115,7 @@ export function readWorkspacePages(opts: ReadPagesOptions = {}): { pages: Loaded
         // The workspace reads first, so a same-slug plugin page is the one that yields.
         if (seen.has(result.data.slug)) {
           // A workspace page shadowing this plugin's page keeps the plugin's
-          // place in the nav (Work stays under Software factory).
+          // place in the nav (a plugin page stays under its plugin).
           const shadow = pages.find(p => p.slug === result.data.slug);
           if (shadow && shadow.origin === 'workspace' && origin !== 'workspace' && !shadow.overrides) {
             shadow.overrides = origin;

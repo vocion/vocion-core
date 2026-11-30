@@ -11,7 +11,7 @@ import { FlowSchema } from './flow';
  * `templates/plugins/<plugin>/workflows/<name>.yaml`, validated. Read at start
  * (as plugin pages are read from the plugin at runtime) and snapshotted into
  * the run, so a run keeps the definition it started with across deploys.
- * @param ref - `<plugin>/<name>`, e.g. `software-factory/request`.
+ * @param ref - `<plugin>/<name>`, e.g. `seo/page`.
  */
 export function loadFlow(ref: string): Flow {
   const [plugin, name] = ref.split('/');

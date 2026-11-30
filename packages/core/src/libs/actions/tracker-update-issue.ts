@@ -26,7 +26,7 @@ export const trackerUpdateIssueAction: Action<typeof updateInput> = {
   name: 'Update a tracker issue',
   description: 'Set an issue\'s priority, labels or fix version, or add a remote issue link, on the connected issue tracker. Undo restores the previous values and removes the link.',
   inputSchema: updateInput,
-  grant: 'factory_write',
+  grant: 'engineering_write',
   external: true,
   dedupKeyFor: input => `${UPDATE_ISSUE_ACTION_ID}:${input.key.trim().toUpperCase()}:${['priority', 'labels', 'fixVersion', 'remoteLink'].filter(f => (input as Record<string, unknown>)[f] !== undefined).join(',')}`,
   ownsDedupKey: true,

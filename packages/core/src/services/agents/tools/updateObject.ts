@@ -71,7 +71,6 @@ export function updateObjectTool(ctx: RuntimeContext) {
         return notWritableMessage(ctx, object_type, id);
       }
       try {
-        const writtenAt = new Date(Date.now() - 1_000);
         // On the person's word (the turn's intent read) the change is theirs and runs, with undo.
         const intent = ctx.userId && !ctx.missionRunId ? await (ctx.turnIntent ?? Promise.resolve(null)).catch(() => null) : null;
         const onPersonsWord = intent?.asks === 'change' || intent?.asks === 'decide';
@@ -94,13 +93,7 @@ export function updateObjectTool(ctx: RuntimeContext) {
           return `Update to ${name} did not land (${act} is ${res.status}${res.error ? `: ${res.error}` : ''}).`;
         }
         const r = (res.result ?? {}) as { title?: string; previous?: Record<string, unknown> };
-        // A request's contract changed: say what the factory started from it,
-        // so the answer does not offer to do what already happened.
-        const { contractChangeHeard, contractChangeReceipt } = await import('@/services/factory/carry');
-        const started = await contractChangeHeard(ctx.orgId, object_type, Object.keys(set)).catch(() => false)
-          ? await contractChangeReceipt(ctx.orgId, id, writtenAt).catch(() => null)
-          : null;
-        return `${name}${r.title ? ` "${r.title}"` : ''} updated — ${fields} written (${act}, confidence ${confidence})${res.version ? `, now version ${res.version.to} of its history` : ''}. Done for you; the previous values are on the run and a person can undo it from Review › Decided.${started ? `\n\n${started}` : ''}`;
+        return `${name}${r.title ? ` "${r.title}"` : ''} updated — ${fields} written (${act}, confidence ${confidence})${res.version ? `, now version ${res.version.to} of its history` : ''}. Done for you; the previous values are on the run and a person can undo it from Review › Decided.`;
       } catch (err) {
         if (err instanceof ActionError) {
           return `Update refused (${err.code}): ${err.message}`;

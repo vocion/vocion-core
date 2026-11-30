@@ -3,12 +3,11 @@
  * ITS OWN FIX (backlog 049). Opened by the repository's own host through the
  * repo family's provider: a pull request on GitHub, a merge request on GitLab.
  * A red default branch or a pipeline that cannot run is often fixed in files
- * no engineer's worker may touch: `.github/workflows/*`, the runner's setup,
- * the checks' own config. The Release engineer writes the fix itself: the
+ * no engineer's worker may touch: `.github/workflows/*`, the CI's setup,
+ * the checks' own config. The seat that owns the pipeline writes the fix itself: the
  * files' whole new contents as one commit on a `vocion/pipeline-…` branch, and
- * a pull request from it (`services/factory/githubChange.ts`). The pull
- * request merges itself on green under `git.merge.pipeline`
- * (`services/factory/pipelineChange.ts`), and Undo closes it and deletes the
+ * a pull request from it (`services/repo/github/change.ts`). A person (or the
+ * repository's own automation) merges it; Undo closes it and deletes the
  * branch, or opens the revert once it merged.
  *
  * WHO MAY OPEN ONE. A person, in their own words; or an agent whose harness
@@ -94,7 +93,7 @@ export async function mayActOnPipeline(orgId: string, invokedBy: string | undefi
 }
 
 async function stampChange(orgId: string, recordId: number, change: Record<string, unknown>): Promise<void> {
-  const { readRecord, writeMeta } = await import('./factory-dispatch');
+  const { readRecord, writeMeta } = await import('@/services/objects/recordMeta');
   const record = await readRecord(orgId, recordId);
   if (!record) {
     return;
@@ -108,9 +107,9 @@ export const githubOpenPullAction: Action<typeof openPullInput> = {
   id: OPEN_PULL_ACTION_ID,
   aliases: ['github.open_pull'],
   name: 'Open a pipeline change',
-  description: 'Write files as one commit on a vocion/pipeline-… branch and open its pull request (a merge request on GitLab), with the workspace\'s own credential for the repository — for the seat that owns CI to fix the pipeline itself (a workflow under .github/workflows or .gitlab-ci.yml, the runner\'s setup, a check\'s config). Give each file\'s whole new content. The pull request merges itself when its checks are green (git.merge.pipeline); Undo closes it and deletes the branch, or opens the revert once it merged.',
+  description: 'Write files as one commit on a vocion/pipeline-… branch and open its pull request (a merge request on GitLab), with the workspace\'s own credential for the repository — for the seat that owns CI to fix the pipeline itself (a workflow under .github/workflows or .gitlab-ci.yml, the runner\'s setup, a check\'s config). Give each file\'s whole new content. Undo closes it and deletes the branch, or opens the revert once it merged.',
   inputSchema: openPullInput,
-  grant: 'factory_write',
+  grant: 'engineering_write',
   external: true,
   // One open change per branch; a new change per title and set of paths.
   dedupKeyFor: input => `${OPEN_PULL_ACTION_ID}:${input.repo}:${input.branch ?? `${input.title}:${input.files.map(f => f.path).sort().join(',')}`}`.slice(0, 400),
@@ -120,7 +119,7 @@ export const githubOpenPullAction: Action<typeof openPullInput> = {
     if (!may.ok) {
       return may.why;
     }
-    const { cleanPath, PIPELINE_BRANCH_PREFIX } = await import('@/services/factory/githubChange');
+    const { cleanPath, PIPELINE_BRANCH_PREFIX } = await import('@/services/repo/github/change');
     const bad = input.files.find(f => !cleanPath(f.path) || (!f.delete && typeof f.content !== 'string'));
     if (bad) {
       return `${bad.path}: ${cleanPath(bad.path) ? 'give its whole new content, or delete: true' : 'not a path inside the repository'}.`;
@@ -139,7 +138,7 @@ export const githubOpenPullAction: Action<typeof openPullInput> = {
     return {
       title: `Open a pipeline change on ${input.repo}: ${input.title}`,
       system: host,
-      headline: 'Open a pull request with these files; it merges itself when its checks are green.',
+      headline: 'Open a pull request with these files.',
       badges: [{ label: host }, { label: 'Undo closes it, or reverts it' }],
       fields: [
         { label: 'Repository', value: input.repo, ...(home ? { href: home } : {}) },
@@ -147,7 +146,7 @@ export const githubOpenPullAction: Action<typeof openPullInput> = {
         ...(input.branch ? [{ label: 'Adds to', value: input.branch }] : []),
       ],
       summary: input.body.slice(0, 1200),
-      nextAction: 'Approving opens the pull request now; it merges on green under the pipeline\'s merge rule.',
+      nextAction: 'Approving opens the pull request now.',
       verbs: { approve: 'Open it', reject: 'Leave it' },
     };
   },
@@ -165,8 +164,8 @@ export const githubOpenPullAction: Action<typeof openPullInput> = {
     const recordId = input.recordId ?? await repositoryRecordId(ctx.orgId, opened.repo);
     const short = opened.url.replace(/^https:\/\/[^/]+\//, '');
     const line = recordId
-      ? `${opened.created ? 'Opened' : 'Added a commit to'} ${short} (${opened.paths.join(', ')}): ${input.title}. It merges itself when its checks are green.`
-      : `${opened.created ? 'Opened' : 'Added a commit to'} ${short} (${opened.paths.join(', ')}): ${input.title}. No record tracks it (name the request or environment it answers), so it will not merge itself.`;
+      ? `${opened.created ? 'Opened' : 'Added a commit to'} ${short} (${opened.paths.join(', ')}): ${input.title}.`
+      : `${opened.created ? 'Opened' : 'Added a commit to'} ${short} (${opened.paths.join(', ')}): ${input.title}. No record tracks it (name the record it answers to keep its trail there).`;
     if (recordId) {
       await stampChange(ctx.orgId, recordId, {
         url: opened.url,
@@ -183,8 +182,8 @@ export const githubOpenPullAction: Action<typeof openPullInput> = {
         by: ctx.invokedBy ?? null,
         actionRunId: ctx.runId ?? null,
       });
-      const { noteOnRequest } = await import('@/services/factory/carry');
-      await noteOnRequest(ctx.orgId, recordId, line, ctx.runId ?? null).catch(() => undefined);
+      const { noteOnRecord } = await import('@/services/objects/recordMeta');
+      await noteOnRecord(ctx.orgId, recordId, line, { runId: ctx.runId ?? null }).catch(() => undefined);
     }
     return { opened: true, ...opened, ...(recordId ? { objectId: recordId } : {}), line };
   },

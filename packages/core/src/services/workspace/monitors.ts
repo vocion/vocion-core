@@ -4,8 +4,8 @@ import { and, count, desc, eq, gte, inArray, notInArray, sql } from 'drizzle-orm
 import { cronToText } from '@/features/dashboard/TriggerBadge';
 import { checkLine, readCheckResult } from '@/libs/automations/checkResult';
 import { db } from '@/libs/DB';
-import { pausedSince } from '@/libs/factory/delivery';
 import { nextCronRun } from '@/libs/schedule/nextCronRun';
+import { pausedSince } from '@/libs/time/pausedSince';
 import { listPluginSlugs, loadPlugin, pluginContents } from '@/libs/workspace/plugins';
 import { automationRunSchema, automationSchema } from '@/models/Schema';
 import { CONTROL_RUN_KIND, pausesFor, SKIPPED_RUN_KIND } from '@/services/AutomationService';

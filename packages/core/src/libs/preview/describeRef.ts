@@ -18,24 +18,10 @@ import { parseWorkRefId } from './workRef';
  */
 
 export type RefDescription = {
-  /** "Agent run #5974", "Plan for #126". Never a bare id. */
+  /** "Agent run #5974", "Automation #12". Never a bare id. */
   label: string;
   /** The in-app page that holds the whole thing, when the ref alone determines it. */
   href: string | null;
-};
-
-/** How each part of a feature page reads, as "<part> for #<request>". */
-const FEATURE_PART: Record<string, string> = {
-  status: 'Delivery status of',
-  plan: 'Plan for',
-  implementation: 'Implementation of',
-  acceptance: 'Acceptance for',
-  release: 'Release of',
-  timeline: 'Timeline of',
-  activity: 'Timeline of',
-  work: 'Timeline of',
-  cost: 'Cost of',
-  details: 'The records of',
 };
 
 /**
@@ -54,7 +40,7 @@ function describe(type: RecordRef['type'], rawId: string): RefDescription {
   const n = /^\d+$/.test(id) ? id : null;
   switch (type) {
     case 'mission_run':
-      return n ? { label: nounCode('run', n), href: `/dashboard/p/runs/agent-${n}` } : { label: 'Agent run', href: null };
+      return n ? { label: nounCode('run', n), href: `/dashboard/runs/agent-${n}` } : { label: 'Agent run', href: null };
     case 'browser_run':
       return n ? { label: `Browser run ${n}`, href: `/dashboard/browser/${n}` } : { label: 'Browser run', href: null };
     case 'routine':
@@ -62,17 +48,7 @@ function describe(type: RecordRef['type'], rawId: string): RefDescription {
     case 'routine_batch':
       return n ? { label: `Automation run ${n}`, href: `/dashboard/automations/batches/${n}` } : { label: 'Automation run', href: null };
     case 'worker_run':
-      return n ? { label: nounCode('run', n), href: `/dashboard/p/runs/${n}` } : { label: 'Run', href: null };
-    case 'feature_section': {
-      const m = /^(\d+)\.([\w-]+)$/.exec(id);
-      if (!m) {
-        return { label: 'Part of a feature page', href: null };
-      }
-      const [, request, key] = m as unknown as [string, string, string];
-      const criterion = /^criterion-(\d+)$/.exec(key);
-      const part = criterion ? `Criterion ${Number(criterion[1]) + 1} of` : FEATURE_PART[key] ?? 'Part of';
-      return { label: `${part} #${request}`, href: `/dashboard/p/feature/${request}` };
-    }
+      return n ? { label: nounCode('run', n), href: `/dashboard/runs/${n}` } : { label: 'Run', href: null };
     case 'artifact':
       return n ? { label: nounCode('artifact', n), href: `/dashboard/artifacts/${n}` } : { label: 'Artifact', href: null };
     case 'briefing':
@@ -92,8 +68,6 @@ function describe(type: RecordRef['type'], rawId: string): RefDescription {
     }
     case 'record_history':
       return n ? { label: `History of record #${n}`, href: `/dashboard/objects/${n}` } : { label: 'Record history', href: null };
-    case 'request':
-      return n ? { label: `Request #${n}`, href: `/dashboard/p/feature/${n}` } : { label: 'Request', href: null };
     case 'ask':
       return n ? { label: nounCode('ask', n), href: `/dashboard/inbox/${encodeURIComponent(`ask:${n}`)}` } : { label: 'Ask', href: null };
     case 'object':

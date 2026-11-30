@@ -1,12 +1,12 @@
 /**
- * `tracker.create_issue` — a request becomes an issue on the client's board.
+ * `tracker.create_issue` — a piece of work becomes an issue on the client's board.
  *
- * The factory files a request in Vocion, but the client reads their own
- * tracker. The PM proposes the issue in the asker's words, with a line that
- * names the Vocion request it mirrors, and the issue is the board's record of
- * the same work. Undo deletes the issue. Dedup is on the request when one is
- * named, so a second proposal for the same request refreshes the card rather
- * than filing twice.
+ * The work is recorded in Vocion, but the client reads their own tracker. An
+ * agent proposes the issue in the asker's words, with a line that names the
+ * Vocion record it mirrors, and the issue is the board's record of the same
+ * work. Undo deletes the issue. Dedup is on the record when one is named, so a
+ * second proposal for the same record refreshes the card rather than filing
+ * twice.
  *
  * `external: true`, `medium`: an issue on a client's board is read by people
  * who did not ask for it, but it is deleted in one move.
@@ -24,7 +24,7 @@ const createIssueInput = z.object({
   description: z.string().min(1).max(30_000).describe('What was asked, who asked and where, the acceptance when there is one. Plain text; paragraphs separated by a blank line.'),
   labels: z.array(z.string().min(1).max(60)).max(20).optional(),
   priority: z.string().min(1).max(40).optional().describe('The priority as the tracker names it (Highest, High, Medium, Low).'),
-  requestId: z.coerce.number().int().positive().optional().describe('The Vocion request this issue mirrors; its link is added to the description.'),
+  recordId: z.coerce.number().int().positive().optional().describe('The Vocion record this issue mirrors; its link is added to the description.'),
 });
 
 type Input = z.infer<typeof createIssueInput>;
@@ -32,11 +32,11 @@ type Input = z.infer<typeof createIssueInput>;
 export const trackerCreateIssueAction: Action<typeof createIssueInput> = {
   id: CREATE_ISSUE_ACTION_ID,
   name: 'Create a tracker issue',
-  description: 'File an issue on the connected issue tracker (Jira today) from a request, in the asker\'s words, with the Vocion request linked in its description. Undo deletes the issue.',
+  description: 'File an issue on the connected issue tracker (Jira today) in the asker\'s words, with the Vocion record it mirrors linked in its description. Undo deletes the issue.',
   inputSchema: createIssueInput,
-  grant: 'factory_write',
+  grant: 'engineering_write',
   external: true,
-  dedupKeyFor: input => `${CREATE_ISSUE_ACTION_ID}:${input.requestId ? `request:${input.requestId}` : `summary:${input.summary.trim().toLowerCase()}`}`.slice(0, 400),
+  dedupKeyFor: input => `${CREATE_ISSUE_ACTION_ID}:${input.recordId ? `record:${input.recordId}` : `summary:${input.summary.trim().toLowerCase()}`}`.slice(0, 400),
   ownsDedupKey: true,
   async precheck(ctx, input) {
     const { trackerProviderFor } = await import('@/services/tracker/provider');
@@ -67,7 +67,7 @@ export const trackerCreateIssueAction: Action<typeof createIssueInput> = {
         { label: 'Type', value: input.issueType },
         ...(input.priority ? [{ label: 'Priority', value: input.priority }] : []),
         ...(input.labels?.length ? [{ label: 'Labels', value: input.labels.join(', ') }] : []),
-        ...(input.requestId ? [{ label: 'Mirrors request', value: `#${input.requestId}` }] : []),
+        ...(input.recordId ? [{ label: 'Mirrors record', value: `#${input.recordId}` }] : []),
       ],
       nextAction: 'Approving files the issue now.',
       verbs: { approve: 'File it', reject: 'Leave it' },
@@ -82,19 +82,21 @@ export const trackerCreateIssueAction: Action<typeof createIssueInput> = {
     const provider = await trackerProviderFor(ctx.orgId);
     const projectKey = (input.projectKey ?? provider.projectKeys[0] ?? '').toUpperCase();
     let description = input.description;
-    if (input.requestId) {
+    if (input.recordId) {
       const { recordHref } = await import('@/services/objects/recordHref');
+      const { readRecord } = await import('@/services/objects/recordMeta');
       const { appBaseUrl } = await import('@/libs/links');
-      const href = await recordHref(ctx.orgId, { objectType: 'request', id: input.requestId }).catch(() => `/dashboard/objects/${input.requestId}`);
-      description = `${description.trimEnd()}\n\nVocion request #${input.requestId}: ${appBaseUrl()}${href}`;
+      const record = await readRecord(ctx.orgId, input.recordId).catch(() => null);
+      const href = record ? await recordHref(ctx.orgId, { objectType: record.typeSlug, id: input.recordId }).catch(() => null) : null;
+      description = `${description.trimEnd()}\n\nVocion record #${input.recordId}: ${appBaseUrl()}${href ?? `/dashboard/objects/${input.recordId}`}`;
     }
     const created = await provider.createIssue({ projectKey, issueType: input.issueType, summary: input.summary, description, labels: input.labels, priority: input.priority });
     const line = `Filed ${created.key} on the tracker: ${input.summary}`;
-    if (input.requestId) {
-      const { noteOnRequest } = await import('@/services/factory/carry');
-      await noteOnRequest(ctx.orgId, input.requestId, `${line} (${created.url})`, ctx.runId ?? null).catch(() => undefined);
+    if (input.recordId) {
+      const { noteOnRecord } = await import('@/services/objects/recordMeta');
+      await noteOnRecord(ctx.orgId, input.recordId, line, { runId: ctx.runId ?? null, url: created.url }).catch(() => undefined);
     }
-    return { created: true, key: created.key, url: created.url, sourceSlug: provider.sourceSlug, ...(input.requestId ? { objectId: input.requestId } : {}), line };
+    return { created: true, key: created.key, url: created.url, sourceSlug: provider.sourceSlug, ...(input.recordId ? { objectId: input.recordId } : {}), line };
   },
   async undo(ctx, _input, result) {
     const key = typeof result?.key === 'string' ? result.key : null;

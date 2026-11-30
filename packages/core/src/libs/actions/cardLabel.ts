@@ -2,35 +2,17 @@
  * A CARD NAMES A RECORD BY THE ID ITS ACTION RESOLVED, never by a number the
  * model typed into its label.
  *
- * Matrix run s1 (2026-09-29): "File as a feature request: Approve link-expiry
- * feature (request 207) for build". Record 207 is an environment; the model
- * had typed its id into a build card, the backstop turned the unbuildable
- * build into a filing, and the label carried the wrong reference onto the
- * person's screen and into the new request's title.
+ * Matrix run s1 (2026-09-29): a card's label carried "(record 207)" where
+ * 207 was a different record; the label put the wrong reference on the
+ * person's screen and into the new record's title.
  *
- * The rule is mechanical. A reference in the label — `request 207`, `task
- * #12`, `(plan 134)` — is kept when it is the card's own record, rewritten to
- * the card's own id when the card has a record of that kind, and removed
- * otherwise. What the card is about comes from its payload (`requestId`,
- * `taskId`, `planId`, `objectType` + `id`), which the action validates.
+ * The rule is mechanical. A reference in the label — `record 207`,
+ * `incident #12`, `(record 134)` — is kept when it is the card's own record,
+ * rewritten to the card's own id when the card has a record of that kind,
+ * and removed otherwise. The kinds are `record` and the card's own type
+ * (`incident` for `objectType: incident`). What the card is about comes from
+ * its payload (`objectType` + `id`), which the action validates.
  */
-
-/** The record kinds a label names, and the type each means. */
-const NOUN_TYPES: Record<string, string> = {
-  request: 'request',
-  feature: 'request',
-  idea: 'request',
-  bug: 'request',
-  task: 'engineering_task',
-  plan: 'architecture_plan',
-  record: '*',
-};
-
-const NOUNS = Object.keys(NOUN_TYPES).join('|');
-/** `(request 207)` / `(task #12)` — a parenthesised reference, removed whole when it is not the card's. */
-const PAREN_REF = new RegExp(`\\s*\\(\\s*(${NOUNS})(?:\\s*#\\s*|\\s+)(\\d+)\\s*\\)`, 'gi');
-/** `request 207` / `request #207` / `task#12` in running text. */
-const BARE_REF = new RegExp(`\\b(${NOUNS})(\\s*#\\s*|\\s+)(\\d+)\\b`, 'gi');
 
 function num(v: unknown): number | null {
   const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v) : Number.NaN;
@@ -43,31 +25,34 @@ function num(v: unknown): number | null {
  */
 export function ownRecordsOf(input: Record<string, unknown> | null | undefined): Map<string, number> {
   const own = new Map<string, number>();
-  if (!input) {
-    return own;
-  }
-  if (typeof input.objectType === 'string' && input.objectType && num(input.id) !== null) {
+  if (input && typeof input.objectType === 'string' && input.objectType && num(input.id) !== null) {
     own.set(input.objectType, num(input.id)!);
-  }
-  if (num(input.requestId) !== null) {
-    own.set('request', num(input.requestId)!);
-  }
-  if (num(input.taskId) !== null) {
-    own.set('engineering_task', num(input.taskId)!);
-  }
-  if (num(input.planId) !== null) {
-    own.set('architecture_plan', num(input.planId)!);
   }
   return own;
 }
 
-function ownIdFor(noun: string, own: Map<string, number>): number | null {
-  const type = NOUN_TYPES[noun.toLowerCase()];
+/**
+ * The words a label may name a record by, and the type each means: `record`
+ * for whichever one the card has, and each of the card's own types.
+ * @param own - The card's records.
+ */
+function nounTypes(own: Map<string, number>): Record<string, string> {
+  const out: Record<string, string> = { record: '*' };
+  for (const type of own.keys()) {
+    out[type.replace(/_/g, ' ').toLowerCase()] = type;
+  }
+  return out;
+}
+
+function ownIdFor(noun: string, nouns: Record<string, string>, own: Map<string, number>): number | null {
+  const type = nouns[noun.toLowerCase()];
   if (type === '*') {
     return own.size === 1 ? [...own.values()][0]! : null;
   }
   return type ? own.get(type) ?? null : null;
 }
+
+const escape = (w: string): string => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * The label with every record reference resolved against the card's own
@@ -77,16 +62,22 @@ function ownIdFor(noun: string, own: Map<string, number>): number | null {
  */
 export function labelWithResolvedRefs(label: string, input: Record<string, unknown> | null | undefined): string {
   const own = ownRecordsOf(input);
+  const nouns = nounTypes(own);
+  const words = Object.keys(nouns).map(escape).join('|');
+  /** `(record 207)` / `(incident #12)` — a parenthesised reference, removed whole when it is not the card's. */
+  const parenRef = new RegExp(`\\s*\\(\\s*(${words})(?:\\s*#\\s*|\\s+)(\\d+)\\s*\\)`, 'gi');
+  /** `record 207` / `incident #207` in running text. */
+  const bareRef = new RegExp(`\\b(${words})(\\s*#\\s*|\\s+)(\\d+)\\b`, 'gi');
   const out = label
-    .replace(PAREN_REF, (whole, noun: string, n: string) => {
-      const id = ownIdFor(noun, own);
+    .replace(parenRef, (whole, noun: string, n: string) => {
+      const id = ownIdFor(noun, nouns, own);
       if (id === null) {
         return '';
       }
       return Number(n) === id ? whole : whole.replace(n, String(id));
     })
-    .replace(BARE_REF, (whole, noun: string, sep: string, n: string) => {
-      const id = ownIdFor(noun, own);
+    .replace(bareRef, (whole, noun: string, sep: string, n: string) => {
+      const id = ownIdFor(noun, nouns, own);
       if (id === null) {
         return noun;
       }

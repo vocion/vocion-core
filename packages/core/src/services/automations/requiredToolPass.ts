@@ -1,9 +1,9 @@
 /**
  * The required tool, forced: one focused pass over work already written.
  *
- * WHY (red team, 2026-09-26, fire 7040): the reviewer wrote a sound verdict
+ * WHY (red team, 2026-09-26, fire 7040): a reviewer wrote a sound verdict
  * in prose — "changes, 0 of 6 frozen criteria proven" — and ended without
- * calling `record_verdict`, which it held. A second full pass with "end with
+ * calling its required tool, which it held. A second full pass with "end with
  * it" in the brief re-read the same PR and did the same thing. Asking again is
  * a prompt lever; this is the backstop lever (the pattern of
  * `recommendActionBackstop`): the finished report goes to the model with the
@@ -73,11 +73,10 @@ export async function forceRequiredTool(opts: {
   const { runtimeContextForAgent } = await import('@/services/agents/runtimeContext');
   const ctx = await runtimeContextForAgent(opts.orgId, agent, {
     missionRunId: opts.missionRunId,
-    // THE PASS ACTS FOR WHOEVER THE RUN ACTED FOR (prod 2026-09-29: the
-    // planner's plans for #130 and #224 were refused "13 of 10" five times
-    // over). Without the run's actor the pass read as the agent's own
-    // initiative, so a factory step (`isFactoryStep`) was charged the weekly
-    // idea cap the run itself is exempt from.
+    // THE PASS ACTS FOR WHOEVER THE RUN ACTED FOR (prod 2026-09-29: two
+    // filings were refused "13 of 10" five times over). Without the run's
+    // actor the pass read as the agent's own initiative, and was charged a
+    // weekly idea cap the run itself was not.
     ...(opts.invokedBy ? { userId: opts.invokedBy } : {}),
   });
   const { buildDomainTools } = await import('@/services/agents/tools/registry');
@@ -87,14 +86,11 @@ export async function forceRequiredTool(opts: {
   }
   // THE PASS LOOKS, IN CODE. Review run 5638 was refused twice for judging
   // fifteen screenshots it never opened — the refusal listed every link — and
-  // it called record_verdict again instead of opening one (2026-09-27). When
+  // it called the tool again instead of opening one (2026-09-27). When
   // the run's last refusal lists screenshots, this pass fetches them
   // server-side, records each as opened, and puts the pictures in front of the
   // model beside its report, so the verdict is taken looking at the evidence.
   const shots = await openShots(ctx, listedShots(await lastRefusal(ctx, toolName)));
-  if (shots.length > 0) {
-    ctx.evidenceOpened = true;
-  }
   console.warn('[automation] recording pass', { missionRunId: opts.missionRunId, tool: opts.toolName, shotsAttached: shots.length });
   const { buildChatModelForOrg } = await import('@/libs/llm');
   const { HumanMessage, SystemMessage, ToolMessage } = await import('@langchain/core/messages');
@@ -147,7 +143,6 @@ export async function forceRequiredTool(opts: {
     if (shots.length === 0) {
       const opened = await openShots(ctx, listedShots(answer));
       if (opened.length > 0) {
-        ctx.evidenceOpened = true;
         shots.push(...opened);
         tries = 3;
         messages.push(new HumanMessage({ content: [{ type: 'text', text: 'The screenshots, opened for you. Judge each criterion by what these show, and cite the link of the one that proves it:' }, ...opened.flatMap(shot => [{ type: 'text' as const, text: `${shot.title}: ${shot.link}` }, { type: 'image_url' as const, image_url: { url: shot.dataUri } }])] }));
