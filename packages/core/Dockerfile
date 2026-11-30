@@ -55,6 +55,11 @@ ENV SKIP_ENV_VALIDATION=1
 # NEXT_PUBLIC_* values are inlined into the client JS bundle at build
 # time — they CANNOT be overridden by runtime env. Pass real values
 # via --build-arg when building for production (update.sh does this).
+# Server code that reads process.env as a whole (not a literal
+# process.env.NEXT_PUBLIC_X) sees the runtime value instead: sign-in takes
+# its address from the container's NEXT_PUBLIC_APP_URL
+# (src/libs/authUrlFallback.ts), so set it at runtime too (.env.production
+# does).
 # Defaults below are safe stubs for local image builds without prod env.
 ARG NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_Y2xlcmsuYWNjb3VudHMuZGV2JA
 ARG NEXT_PUBLIC_APP_URL=http://localhost:3000
