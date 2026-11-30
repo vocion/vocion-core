@@ -220,6 +220,9 @@ test.describe('the platform selector decides which controls exist', () => {
       'App sign-in',
       // A Zendesk account, through an OAuth client (docs/guides/zendesk.md).
       'Zendesk',
+      // An app on each store (docs/guides/app-stores.md).
+      'App Store Connect',
+      'Google Play',
       // The login apps (#1080): one per vendor a connector can log in to,
       // holding the app's own client id and secret for this deployment.
       'Google login app',
