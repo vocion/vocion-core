@@ -5,7 +5,7 @@ import { page } from 'vitest/browser';
 import '@/styles/global.css';
 
 /**
- * The Factory floor's rows, in a real browser, at the two widths the owner
+ * A wide task list's rows, in a real browser, at the two widths the owner
  * actually looks at them (#522).
  *
  * The bug: fourteen columns at 1440px wrapped the task title to four lines
@@ -33,7 +33,7 @@ function field(over: Partial<PageField> & Pick<PageField, 'key'>): PageField {
   return { label: over.key, format: 'text', total: false, priority: 1, hideWhenConstant: false, detail: false, hideWhenEmpty: true, ...over };
 }
 
-/** The floor's fields, as templates/plugins/software-factory declares them. */
+/** A task list's fields: thirteen columns, two of them constant, one a record link. Fictional rows. */
 const FIELDS: PageField[] = [
   field({ key: 'title', label: 'Task' }),
   field({ key: 'repo', label: 'Repository', from: 'meta.repoSlug', format: 'mono', hideWhenConstant: true }),
@@ -42,7 +42,7 @@ const FIELDS: PageField[] = [
   field({ key: 'risk', label: 'Risk', from: 'meta.riskClass', format: 'badge', tones: { auth: 'bad', ui: 'info' } }),
   field({ key: 'status', label: 'Status', from: 'status', format: 'badge', tones: { accepted: 'ok', running: 'info' } }),
   field({ key: 'attempt', label: 'Attempt', from: 'meta.attempt', format: 'mono' }),
-  field({ key: 'request', label: 'Asked by', from: 'meta.requestId', format: 'link', to: 'request' }),
+  field({ key: 'ticket', label: 'Asked by', from: 'meta.ticketId', format: 'link', to: 'ticket' }),
   field({ key: 'verified', label: 'Verified', from: 'meta.verification.0.passed', format: 'badge', tones: { true: 'ok', false: 'bad' } }),
   field({ key: 'estimate', label: 'Estimated', from: 'meta.estimateCents', format: 'money', total: true, priority: 2 }),
   field({ key: 'actual', label: 'Actual', from: 'meta.actualCents', format: 'money', total: true, priority: 2 }),
@@ -50,7 +50,7 @@ const FIELDS: PageField[] = [
   field({ key: 'created', label: 'Opened', from: 'createdAt', format: 'date', priority: 2 }),
 ];
 
-const PRIMARY = { field: 'title', subtitle: ['repo', 'size', 'risk', 'attempt', 'request'] };
+const PRIMARY = { field: 'title', subtitle: ['repo', 'size', 'risk', 'attempt', 'ticket'] };
 
 const LONG_TITLE = 'Stop the Safari sign-in loop by setting SameSite=None on the session cookie';
 
@@ -61,40 +61,40 @@ const ROWS: PageRow[] = [
     status: 'accepted',
     createdAt: new Date('2026-09-12T10:00:00Z'),
     meta: {
-      repoSlug: 'squatch-core',
-      productSlug: 'send',
+      repoSlug: 'northwind-portal',
+      productSlug: 'portal',
       sizeClass: 'patch',
       riskClass: 'auth',
       attempt: 2,
-      requestId: 41,
+      ticketId: 41,
       estimateCents: 400,
       actualCents: 512,
-      prUrl: 'https://github.com/squatch/squatch-core/pull/318',
+      prUrl: 'https://github.com/example/northwind-portal/pull/318',
       verification: [{ passed: true }],
     },
   },
   {
     id: 84,
-    title: 'Rename the Send tile on the dashboard',
+    title: 'Rename the Billing tile on the dashboard',
     status: 'running',
     createdAt: new Date('2026-09-13T10:00:00Z'),
     meta: {
-      repoSlug: 'squatch-core',
-      productSlug: 'send',
+      repoSlug: 'northwind-portal',
+      productSlug: 'portal',
       riskClass: 'ui',
       attempt: 1,
-      requestId: 42,
+      ticketId: 42,
       estimateCents: 100,
     },
   },
 ];
 
 const LINKS = {
-  'request:41': { href: '/dashboard/objects/41', label: 'Signing in on my iPhone loops forever' },
-  'request:42': { href: '/dashboard/objects/42', label: '"Send" is not a clear name' },
+  'ticket:41': { href: '/dashboard/objects/41', label: 'Signing in on my iPhone loops forever' },
+  'ticket:42': { href: '/dashboard/objects/42', label: '"Billing" is not a clear name' },
 };
 
-async function floor() {
+async function taskList() {
   const screen = render(
     <div className="mx-auto max-w-[1200px] p-6">
       <PageTable rows={ROWS} fields={FIELDS} primary={PRIMARY} rowLink="/dashboard/objects/{id}" now={Date.parse('2026-09-14T00:00:00Z')} links={LINKS} />
@@ -106,10 +106,10 @@ async function floor() {
   return screen;
 }
 
-describe('the factory floor at 1440', () => {
+describe('the task list at 1440', () => {
   it('leads with the task on one line, not four', async () => {
     await page.viewport(1440, 900);
-    await floor();
+    await taskList();
 
     const cell = [...document.querySelectorAll('td')].find(td => td.textContent?.includes(LONG_TITLE))!;
     const title = cell.firstElementChild as HTMLElement;
@@ -122,23 +122,23 @@ describe('the factory floor at 1440', () => {
 
   it('says the repository and the product once, above the table, instead of once per row', async () => {
     await page.viewport(1440, 900);
-    await floor();
+    await taskList();
 
     const line = document.querySelector('[data-testid="constant-line"]')!;
 
     expect(line.textContent).toContain('Repository');
-    expect(line.textContent).toContain('squatch-core');
+    expect(line.textContent).toContain('northwind-portal');
     expect(line.textContent).toContain('Product');
-    expect(line.textContent).toContain('send');
+    expect(line.textContent).toContain('portal');
     // And the columns they were are gone.
     expect([...document.querySelectorAll('th')].map(th => th.textContent?.trim())).not.toContain('Repository');
     // Not once per row: no cell is the repository any more.
-    expect([...document.querySelectorAll('td')].filter(td => td.textContent?.trim() === 'squatch-core')).toHaveLength(0);
+    expect([...document.querySelectorAll('td')].filter(td => td.textContent?.trim() === 'northwind-portal')).toHaveLength(0);
   });
 
-  it('reads the request by its title, as a link, not as the number 41', async () => {
+  it('reads the ticket a task serves by its title, as a link, not as the number 41', async () => {
     await page.viewport(1440, 900);
-    await floor();
+    await taskList();
 
     const link = document.querySelector('a[href="/dashboard/objects/41"]')!;
 
@@ -148,7 +148,7 @@ describe('the factory floor at 1440', () => {
 
   it('says "not recorded" for a task with no verification, and never the red word false', async () => {
     await page.viewport(1440, 900);
-    await floor();
+    await taskList();
 
     expect(document.body.textContent).toContain('not recorded');
     expect(document.body.textContent).not.toMatch(/\bfalse\b/);
@@ -156,7 +156,7 @@ describe('the factory floor at 1440', () => {
 
   it('puts the money against a right edge, with its header', async () => {
     await page.viewport(1440, 900);
-    await floor();
+    await taskList();
 
     const headers = [...document.querySelectorAll('th')];
     const actual = headers.find(th => th.textContent?.trim() === 'Actual')!;
@@ -168,7 +168,7 @@ describe('the factory floor at 1440', () => {
 
   it('draws every column it has room for — the pull request and the date are not cut off', async () => {
     await page.viewport(1440, 900);
-    await floor();
+    await taskList();
 
     const shown = [...document.querySelectorAll('th')].filter(th => th.getBoundingClientRect().width > 0).map(th => th.textContent?.trim()).filter(Boolean);
 
@@ -181,10 +181,10 @@ describe('the factory floor at 1440', () => {
   });
 });
 
-describe('the factory floor at 390', () => {
+describe('the task list at 390', () => {
   it('drops the low-priority columns rather than clipping the row', async () => {
     await page.viewport(390, 844);
-    await floor();
+    await taskList();
 
     const shown = [...document.querySelectorAll('th')].filter(th => th.getBoundingClientRect().width > 0).map(th => th.textContent?.trim()).filter(Boolean);
 
@@ -197,7 +197,7 @@ describe('the factory floor at 390', () => {
 
   it('keeps the whole task readable — the title still leads, and the page itself does not scroll sideways', async () => {
     await page.viewport(390, 844);
-    await floor();
+    await taskList();
 
     const cell = [...document.querySelectorAll('td')].find(td => td.textContent?.includes(LONG_TITLE))!;
 
@@ -211,7 +211,7 @@ describe('the factory floor at 390', () => {
 
   it('pins the task column while the rest of the table scrolls under it', async () => {
     await page.viewport(390, 844);
-    await floor();
+    await taskList();
 
     const lead = [...document.querySelectorAll('td')].find(td => td.textContent?.includes(LONG_TITLE))!;
 
@@ -221,7 +221,7 @@ describe('the factory floor at 390', () => {
 });
 
 describe('row actions', () => {
-  it('reach the feature report from a task row, through the request it serves', async () => {
+  it('reach the ticket a task row serves, filled from the row', async () => {
     await page.viewport(1440, 900);
     render(
       <div className="mx-auto max-w-[1200px] p-6">
@@ -230,7 +230,7 @@ describe('row actions', () => {
           fields={FIELDS}
           primary={PRIMARY}
           rowLink="/dashboard/objects/{id}"
-          rowActions={[{ label: 'Report', href: '/dashboard/p/feature/{meta.requestId}' }]}
+          rowActions={[{ label: 'Ticket', href: '/dashboard/p/tickets?ticket={meta.ticketId}' }]}
           now={Date.parse('2026-09-14T00:00:00Z')}
           links={LINKS}
         />
@@ -241,21 +241,21 @@ describe('row actions', () => {
 
     const hrefs = [...document.querySelectorAll('tbody a')]
       .map(a => a.getAttribute('href'))
-      .filter(h => h?.includes('/p/feature/'));
+      .filter(h => h?.includes('/p/tickets'));
 
-    expect(hrefs).toEqual(['/dashboard/p/feature/41', '/dashboard/p/feature/42']);
+    expect(hrefs).toEqual(['/dashboard/p/tickets?ticket=41', '/dashboard/p/tickets?ticket=42']);
   });
 
   it('draw a dash, not a link to nowhere, when the row cannot fill the token', async () => {
     await page.viewport(1440, 900);
-    const orphan: PageRow = { ...ROWS[1]!, id: 99, meta: { ...ROWS[1]!.meta, requestId: undefined } };
+    const orphan: PageRow = { ...ROWS[1]!, id: 99, meta: { ...ROWS[1]!.meta, ticketId: undefined } };
     render(
       <div className="mx-auto max-w-[1200px] p-6">
         <PageTable
           rows={[orphan]}
           fields={FIELDS}
           primary={PRIMARY}
-          rowActions={[{ label: 'Report', href: '/dashboard/p/feature/{meta.requestId}' }]}
+          rowActions={[{ label: 'Ticket', href: '/dashboard/p/tickets?ticket={meta.ticketId}' }]}
           now={Date.parse('2026-09-14T00:00:00Z')}
         />
       </div>,
@@ -263,22 +263,21 @@ describe('row actions', () => {
 
     await expect.element(page.getByRole('table')).toBeInTheDocument();
 
-    expect([...document.querySelectorAll('tbody a')].some(a => a.getAttribute('href')?.includes('/p/feature/'))).toBe(false);
+    expect([...document.querySelectorAll('tbody a')].some(a => a.getAttribute('href')?.includes('/p/tickets'))).toBe(false);
   });
 
-  it('falls back to the task record when the row named a task but no request of its own', async () => {
+  it('falls back to the next href when the row cannot fill the first', async () => {
     await page.viewport(1440, 900);
-    // A probe or a smoke test: the run has an engineering_task, but that
-    // task serves no request. The Outcome action lands on the task record
-    // instead of drawing no link at all.
-    const probe: PageRow = { ...ROWS[1]!, id: 100, meta: { ...ROWS[1]!.meta, requestId: undefined, taskRecordId: 100 } };
+    // A task that serves no ticket: the Outcome action lands on the task's
+    // own record instead of drawing no link at all.
+    const probe: PageRow = { ...ROWS[1]!, id: 100, meta: { ...ROWS[1]!.meta, ticketId: undefined, taskRecordId: 100 } };
     render(
       <div className="mx-auto max-w-[1200px] p-6">
         <PageTable
           rows={[probe]}
           fields={FIELDS}
           primary={PRIMARY}
-          rowActions={[{ label: 'Outcome', href: ['/dashboard/p/feature/{meta.requestId}', '/dashboard/objects/{meta.taskRecordId}'] }]}
+          rowActions={[{ label: 'Outcome', href: ['/dashboard/p/tickets?ticket={meta.ticketId}', '/dashboard/objects/{meta.taskRecordId}'] }]}
           now={Date.parse('2026-09-14T00:00:00Z')}
         />
       </div>,
@@ -289,21 +288,19 @@ describe('row actions', () => {
     const hrefs = [...document.querySelectorAll('tbody a')].map(a => a.getAttribute('href'));
 
     expect(hrefs).toContain('/dashboard/objects/100');
-    expect(hrefs.some(h => h?.includes('/p/feature/'))).toBe(false);
+    expect(hrefs.some(h => h?.includes('/p/tickets'))).toBe(false);
   });
 
-  it('draws nothing when neither the request nor the task can be named, the way run 349 could not', async () => {
+  it('draws nothing when no href in the list can be filled', async () => {
     await page.viewport(1440, 900);
-    // The exact shape that reached production: no requestId, no
-    // taskRecordId (the run named no `input.record` at all).
-    const unresolvable: PageRow = { ...ROWS[1]!, id: 101, meta: { ...ROWS[1]!.meta, requestId: undefined, taskRecordId: undefined } };
+    const unresolvable: PageRow = { ...ROWS[1]!, id: 101, meta: { ...ROWS[1]!.meta, ticketId: undefined, taskRecordId: undefined } };
     render(
       <div className="mx-auto max-w-[1200px] p-6">
         <PageTable
           rows={[unresolvable]}
           fields={FIELDS}
           primary={PRIMARY}
-          rowActions={[{ label: 'Outcome', href: ['/dashboard/p/feature/{meta.requestId}', '/dashboard/objects/{meta.taskRecordId}'] }]}
+          rowActions={[{ label: 'Outcome', href: ['/dashboard/p/tickets?ticket={meta.ticketId}', '/dashboard/objects/{meta.taskRecordId}'] }]}
           now={Date.parse('2026-09-14T00:00:00Z')}
         />
       </div>,
@@ -316,10 +313,10 @@ describe('row actions', () => {
 });
 
 /**
- * Activity's rows, which are the reason `detail` exists. The page carries
- * twenty six declared fields and the row shows eleven of them; the other
- * fifteen are evidence and read inside the row, where an investigator opens
- * them without leaving the timeline.
+ * A run log's rows, which are the reason `detail` exists. A page like it can
+ * declare many fields and show few in the row; the rest are evidence and read
+ * inside the row, where an investigator opens them without leaving the
+ * timeline.
  */
 const ACTIVITY_FIELDS: PageField[] = [
   field({ key: 'headline', label: 'What happened' }),
@@ -352,7 +349,7 @@ const ACTIVITY_ROWS: PageRow[] = [
       recoveryNote: 'retried as attempt 2, accepted 2m later',
       cents: 11,
       durationSeconds: 185,
-      agentSlug: 'send-engineer',
+      agentSlug: 'portal-engineer',
       tokens: 373_613,
       summary: 'Task T-kept-work-smoke (docs): changed 1 file(s) inside allowed_paths, 0/1 checks passed.',
     },
@@ -369,7 +366,7 @@ const ACTIVITY_ROWS: PageRow[] = [
       output: 'pull_request',
       cents: 5,
       durationSeconds: 20,
-      agentSlug: 'send-engineer',
+      agentSlug: 'portal-engineer',
       tokens: 12_004,
       summary: 'Task T-kept-work-smoke (docs): changed 1 file(s), 1/1 checks passed.',
     },

@@ -79,9 +79,9 @@ describe('the dial inside decideExecution', () => {
   });
 
   it('leaves a kind that is not self-improving on the platform bar', () => {
-    // The software-factory plugin's kinds, the wiki's, the connector writes:
-    // none declares `selfImproving`, so the dial cannot loosen any of them.
-    const other = { ...facts, actionId: 'git.push_branch', selfImproving: false };
+    // The tracker's kinds, the wiki's, the connector writes: none declares
+    // `selfImproving`, so the dial cannot loosen any of them.
+    const other = { ...facts, actionId: 'tracker.comment', selfImproving: false };
 
     expect(decideExecution({ ...other, confidence: 0.75, learningEagerness: 10 })).toMatchObject({ mode: 'ask', threshold: 0.8 });
   });

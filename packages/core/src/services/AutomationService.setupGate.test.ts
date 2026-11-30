@@ -15,18 +15,18 @@ vi.mock('@/services/WorkflowService', () => ({
 }));
 
 const state = vi.hoisted(() => ({
-  enabled: ['software-factory'] as string[],
+  enabled: ['finance'] as string[],
   complete: false,
 }));
 vi.mock('@/services/PluginService', () => ({ enabledPluginsForOrg: async () => state.enabled }));
 vi.mock('@/services/plugins/setupState', () => ({
   setupStateForOrg: async () => [{
-    plugin: 'software-factory',
-    name: 'Software factory',
+    plugin: 'finance',
+    name: 'Finance',
     complete: state.complete,
     steps: [
-      { key: 'connector:github', kind: 'connector', slug: 'github', label: 'Connect github', done: state.complete },
-      { key: 'records:product', kind: 'records', slug: 'product', label: 'Create the first product record', done: state.complete },
+      { key: 'connector:finance', kind: 'connector', slug: 'finance', label: 'Connect your finance system', done: state.complete },
+      { key: 'records:finance_entity', kind: 'records', slug: 'finance_entity', label: 'Create the first finance entity record', done: state.complete },
     ],
   }],
 }));
@@ -38,8 +38,8 @@ const { fireAutomation } = await import('@/services/AutomationService');
 const { pluginOfAutomation, PluginSetupIncompleteError } = await import('@/services/plugins/setupGate');
 
 const ORG = 'org_setup_gate';
-// A schedule the software factory ships: the two-hourly reply pass.
-const PLUGIN_SLUG = 'tell-the-requester-check';
+// A schedule the finance plugin ships: the month-end close.
+const PLUGIN_SLUG = 'month-end-close';
 const OWN_SLUG = 'northwind-nightly';
 
 async function seed(slug: string) {
@@ -53,15 +53,15 @@ async function runs(slug: string) {
 beforeEach(async () => {
   await db.delete(automationRunSchema);
   await db.delete(automationSchema);
-  state.enabled = ['software-factory'];
+  state.enabled = ['finance'];
   state.complete = false;
 });
 
 describe('pluginOfAutomation', () => {
   it('names the plugin an automation ships with, among the plugins that are on', () => {
-    expect(pluginOfAutomation(PLUGIN_SLUG, ['software-factory'])).toBe('software-factory');
+    expect(pluginOfAutomation(PLUGIN_SLUG, ['finance'])).toBe('finance');
     expect(pluginOfAutomation(PLUGIN_SLUG, [])).toBeNull();
-    expect(pluginOfAutomation(OWN_SLUG, ['software-factory'])).toBeNull();
+    expect(pluginOfAutomation(OWN_SLUG, ['finance'])).toBeNull();
   });
 });
 
@@ -76,7 +76,7 @@ describe('a plugin schedule before its setup is done', () => {
     // Held like a paused workspace: a `skipped` row, status ok — nothing failed, the rule held.
     expect(row!.kind).toBe('skipped');
     expect(row!.status).toBe('ok');
-    expect(row!.result).toMatchObject({ kind: 'skipped', reason: 'setup_incomplete', detail: expect.stringContaining('Connect github') });
+    expect(row!.result).toMatchObject({ kind: 'skipped', reason: 'setup_incomplete', detail: expect.stringContaining('Connect your finance system') });
   });
 
   it('runs on an event, and on a person\'s Run now', async () => {

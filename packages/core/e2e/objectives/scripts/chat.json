@@ -40,7 +40,7 @@
       "reply": ""
     },
     {
-      "match": "The person, latest message: help me finish setting up software factory",
+      "match": "The person, latest message: help me finish setting up finance",
       "steps": [
         {
           "tool": "report_consent",
@@ -66,37 +66,37 @@
       "reply": ""
     },
     {
-      "match": "help me finish setting up software factory",
+      "match": "help me finish setting up finance",
       "steps": [
         {
           "tool": "describe_setup",
           "args": {
-            "plugin": "software-factory"
+            "plugin": "finance"
           }
         },
         {
           "tool": "file_ask",
-          "say": "Software factory still needs GitHub, then a product and the repositories it builds. One question first, so I file the right ones.",
+          "say": "Finance still needs your finance system connected, then an entity and an account rule on file. One question first, so I file the right ones.",
           "args": {
-            "title": "Which repositories should the factory include?",
-            "body": "GitHub grants two repositories. The factory builds only the ones you name.",
+            "title": "Which entities should Finance keep the books for?",
+            "body": "Two Northwind companies share this workspace. Finance keeps the books only for the ones you name.",
             "kind": "ruling",
             "options": [
               {
-                "id": "api",
-                "label": "Northwind API",
-                "description": "Requests land as changes to northwind/api.",
+                "id": "trading",
+                "label": "Northwind Trading LLC",
+                "description": "The operating company: its bank feeds and payroll run here.",
                 "recommended": true
               },
               {
-                "id": "portal",
-                "label": "Northwind Portal",
-                "description": "Requests land as changes to the customer portal."
+                "id": "holdings",
+                "label": "Northwind Holdings Inc.",
+                "description": "The parent: it owns the operating company."
               },
               {
                 "id": "both",
                 "label": "Both",
-                "description": "One product, two repositories."
+                "description": "Two entities, one consolidated close."
               }
             ],
             "confidence": 0.9
@@ -114,18 +114,18 @@
         },
         {
           "tool": "connect_system",
-          "say": "GitHub is the one system this workspace still needs: the factory reads its pull requests and checks.",
+          "say": "Your ledger is the one system this workspace still needs: Finance reads the books from it.",
           "args": {
-            "app": "software-factory",
-            "title": "Connect GitHub so the factory can read your repos?",
-            "why": "Software factory is installed and can do nothing until it reads your repositories."
+            "app": "finance",
+            "title": "Connect your ledger so Finance can read the books?",
+            "why": "Finance is installed and can do nothing until it reads your books."
           }
         }
       ],
       "reply": ""
     },
     {
-      "match": "The person, latest message: setup my software factory",
+      "match": "The person, latest message: set up my finance app",
       "steps": [
         {
           "tool": "report_consent",
@@ -138,36 +138,36 @@
       "reply": ""
     },
     {
-      "match": "answered] which repositories should the factory include?",
+      "match": "answered] which entities should finance keep the books for?",
       "steps": [],
-      "reply": "Including the Northwind API."
+      "reply": "Filing Northwind Trading LLC first."
     },
     {
-      "match": "setup my software factory",
+      "match": "set up my finance app",
       "steps": [
         {
           "tool": "describe_setup",
           "args": {
-            "plugin": "software-factory"
+            "plugin": "finance"
           }
         },
         {
           "tool": "file_ask",
           "args": {
-            "title": "Which repositories should the factory include?",
-            "body": "GitHub grants two repositories. The factory builds only the ones you name.",
+            "title": "Which entities should Finance keep the books for?",
+            "body": "Two Northwind companies share this workspace. Finance keeps the books only for the ones you name.",
             "kind": "ruling",
             "options": [
               {
-                "id": "api",
-                "label": "Northwind API",
-                "description": "Requests land as changes to northwind/api.",
+                "id": "trading",
+                "label": "Northwind Trading LLC",
+                "description": "The operating company: its bank feeds and payroll run here.",
                 "recommended": true
               },
               {
-                "id": "portal",
-                "label": "Northwind Portal",
-                "description": "Requests land as changes to the customer portal."
+                "id": "holdings",
+                "label": "Northwind Holdings Inc.",
+                "description": "The parent: it owns the operating company."
               }
             ],
             "confidence": 0.9

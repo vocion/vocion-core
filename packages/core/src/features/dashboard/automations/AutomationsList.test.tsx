@@ -25,14 +25,14 @@ vi.mock('@/libs/I18nNavigation', () => ({
   Link: ({ children, ...props }: React.ComponentProps<'a'>) => <a {...props}>{children}</a>,
 }));
 
-const app = { app: 'Software Factory', appKey: 'software-factory', system: false };
+const app = { app: 'Production Watch', appKey: 'production-watch', system: false };
 const rows = [
   { slug: 'deploy-answer', name: 'A failed deploy is an incident', ...app, trigger: 'On run failed', owner: 'Release engineer', last: 'Ran 3 minutes ago', lastFailed: false, state: 'on' as const, pause: null },
   { slug: 'daily-plan', name: 'Plan the day', ...app, trigger: 'Every day at 09:00 (UTC)', owner: 'Product manager', last: 'Never ran', lastFailed: false, state: 'paused' as const, pause: { byName: 'Dana Reyes', when: '21 Sep 13:01 UTC', note: 'Hold the ideas' } },
   { slug: 'weekly-review', name: 'Weekly review', ...app, trigger: 'Every Monday', owner: null, last: 'Never ran', lastFailed: false, state: 'off' as const, pause: null },
 ];
 const filter = {
-  apps: [{ key: 'software-factory', label: 'Software Factory', count: 3 }, { key: 'seo', label: 'Search Engine Optimization', count: 1 }],
+  apps: [{ key: 'production-watch', label: 'Production Watch', count: 3 }, { key: 'seo', label: 'Search Engine Optimization', count: 1 }],
   selected: '',
   systemHidden: 1,
   canShowSystem: true,
@@ -82,7 +82,7 @@ describe('AutomationsList', () => {
     await expect.element(page.getByRole('button', { name: 'Show system schedules (1)' })).toBeInTheDocument();
 
     // Each row names its app on the register.
-    await expect.element(page.getByTestId('automation-row-deploy-answer')).toHaveTextContent('Software Factory');
+    await expect.element(page.getByTestId('automation-row-deploy-answer')).toHaveTextContent('Production Watch');
 
     await page.getByRole('button', { name: /^Search Engine Optimization/ }).click();
 
@@ -96,7 +96,7 @@ describe('AutomationsList', () => {
   it('inside an app\'s own panel the rows do not repeat the app\'s name, and there is no filter', async () => {
     render(<AutomationsList rows={rows} showApp={false} />);
 
-    await expect.element(page.getByTestId('automation-row-deploy-answer')).not.toHaveTextContent('Software Factory');
+    await expect.element(page.getByTestId('automation-row-deploy-answer')).not.toHaveTextContent('Production Watch');
     await expect.element(page.getByTestId('automations-show-system')).not.toBeInTheDocument();
   });
 });

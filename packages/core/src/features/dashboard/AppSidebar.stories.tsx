@@ -24,31 +24,44 @@ import en from '@/locales/en.json';
  * rows both come from `features/navigation/dashboardNav.ts`.
  */
 /**
- * The app rail (Vocion 5.0) for a workspace with the Software Factory on:
- * Workforce, the core app, then the factory with its own sections. In the
+ * The app rail (Vocion 5.0) for a workspace with Finance and Production Watch
+ * on: Workforce, the core app, then each app with its own sections. In the
  * story runner the directory RPC is absent, so the rail shows this
  * workspace's apps only and every picker lists nothing.
  */
 const APPS: AppNav[] = [
   { id: 'workforce', name: 'Workforce', icon: 'users', tint: 'sky', order: 0, core: true, entry: '/dashboard/chat', href: '/dashboard/chat', sections: [], owns: [] },
   {
-    id: 'software-factory',
-    name: 'Software Factory',
-    icon: 'git-branch',
-    tint: 'mint',
+    id: 'production-watch',
+    name: 'Production Watch',
+    icon: 'siren',
+    tint: 'rose',
     order: 2,
     core: false,
-    entry: '/dashboard/p/products',
-    href: '/dashboard/p/products',
-    owns: ['/dashboard/p/products', '/dashboard/p/work', '/dashboard/p/releases', '/dashboard/p/incidents'],
+    entry: '/dashboard/p/incidents',
+    href: '/dashboard/p/incidents',
+    owns: ['/dashboard/p/incidents'],
     sections: [
-      { label: 'Software factory', items: [
-        { title: 'Products', url: '/dashboard/p/products', icon: 'layout-dashboard' },
-        { title: 'Work', url: '/dashboard/p/work', icon: 'list-checks' },
-        { title: 'Releases', url: '/dashboard/p/releases', icon: 'rocket' },
-        { title: 'Evals', url: '/dashboard/evals', icon: 'test-tube', secondary: true },
-      ] },
       { label: 'Production Watch', items: [{ title: 'Incidents', url: '/dashboard/p/incidents', icon: 'siren' }] },
+    ],
+  },
+  {
+    id: 'finance',
+    name: 'Finance',
+    icon: 'calculator',
+    tint: 'sky',
+    order: 5,
+    core: false,
+    entry: '/dashboard/p/account-rules',
+    href: '/dashboard/p/account-rules',
+    owns: ['/dashboard/p/finance-metrics', '/dashboard/p/account-rules', '/dashboard/p/entities', '/dashboard/p/configure'],
+    sections: [
+      { label: 'Finance', items: [
+        { title: 'Metrics', url: '/dashboard/p/finance-metrics', icon: 'line-chart' },
+        { title: 'Account rules', url: '/dashboard/p/account-rules', icon: 'tags' },
+        { title: 'Entities', url: '/dashboard/p/entities', icon: 'building-2' },
+        { title: 'Configure', url: '/dashboard/p/configure', icon: 'settings', secondary: true },
+      ] },
     ],
   },
 ];
@@ -130,10 +143,10 @@ export const ManageView: Story = { args: { defaultOpen: true, needsYouCount: 3, 
 /** The manage view in the icon rail — tooltips carry every label, exits included. */
 export const ManageViewIconRail: Story = { args: { defaultOpen: false, needsYouCount: 3, manage: true } };
 
-/** The Software Factory picked in the rail: Chat and Review, then only the factory's sections. */
-export const SoftwareFactoryApp: Story = {
+/** Finance picked in the rail: Chat and Review, then only Finance's sections. */
+export const FinanceApp: Story = {
   args: { defaultOpen: true, needsYouCount: 3 },
-  parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/dashboard/p/products' } } },
+  parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/dashboard/p/account-rules' } } },
 };
 
 /** No app catalogue: no rail, the brand at the head of the nav, as before 3.0. */

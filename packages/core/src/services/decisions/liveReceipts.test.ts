@@ -21,7 +21,7 @@ describe('withLiveReceipts', () => {
     const [undone] = await db.insert(actionRunSchema).values({ orgId: ORG, actionId: 'apps.install', input: {}, status: 'undone' }).returning();
     const [done] = await db.insert(actionRunSchema).values({ orgId: ORG, actionId: 'team.hire_agent', input: {}, status: 'done' }).returning();
     const rows = [
-      { id: 1, runsJson: [{ type: 'text', text: 'Added.' }, { type: 'receipt', receipt: { runId: undone!.id, actionId: 'apps.install', label: 'Add Software Factory', undoable: true } }] },
+      { id: 1, runsJson: [{ type: 'text', text: 'Added.' }, { type: 'receipt', receipt: { runId: undone!.id, actionId: 'apps.install', label: 'Add Production Watch', undoable: true } }] },
       { id: 2, runsJson: [{ type: 'receipt', receipt: { runId: done!.id, actionId: 'team.hire_agent', label: 'Hire Reporting Analyst', undoable: true } }] },
       { id: 3, runsJson: null },
     ];

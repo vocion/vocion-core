@@ -19,72 +19,72 @@ const { currentObjective, keepForLater, setObjectiveState, setupScopeOf, started
 const { eq } = await import('drizzle-orm');
 
 const ACCT = 'acct-obj-northwind';
-const FACTORY = 'proj-obj-factory';
+const BOOKS = 'proj-obj-books';
 const OTHER = 'proj-obj-other';
 const DANA = 'usr-obj-dana';
 const PAT = 'usr-obj-pat';
 
-function factory(done: boolean[]): Setup {
+function finance(done: boolean[]): Setup {
   const steps = [
-    { key: 'connector:github', kind: 'connector' as const, slug: 'github', label: 'Connect GitHub' },
-    { key: 'records:product', kind: 'records' as const, slug: 'product', label: 'Create the first product record' },
-    { key: 'records:repo', kind: 'records' as const, slug: 'repo', label: 'Create the first repo record' },
+    { key: 'connector:quickbooks', kind: 'connector' as const, slug: 'quickbooks', label: 'Connect QuickBooks' },
+    { key: 'records:finance_entity', kind: 'records' as const, slug: 'finance_entity', label: 'Create the first finance entity record' },
+    { key: 'records:account_rule', kind: 'records' as const, slug: 'account_rule', label: 'Create the first account rule record' },
   ].map((s, i) => ({ ...s, done: done[i] ?? false }));
-  return { plugin: 'software-factory', name: 'Software Factory', complete: steps.every(s => s.done), steps };
+  return { plugin: 'finance', name: 'Finance', complete: steps.every(s => s.done), steps };
 }
 
 async function conversation(orgId: string, createdBy: string): Promise<number> {
-  const [row] = await db.insert(conversationSchema).values({ orgId, projectId: orgId, agentSlug: 'lead', title: 'setup my software factory', createdBy }).returning({ id: conversationSchema.id });
+  const [row] = await db.insert(conversationSchema).values({ orgId, projectId: orgId, agentSlug: 'lead', title: 'set up finance', createdBy }).returning({ id: conversationSchema.id });
   return row!.id;
 }
 
 beforeAll(async () => {
   await db.insert(tenantAccountSchema).values({ id: ACCT, name: 'Northwind', slug: 'northwind-obj' });
   await db.insert(projectSchema).values([
-    { id: FACTORY, accountId: ACCT, slug: 'factory', name: 'Factory' },
+    { id: BOOKS, accountId: ACCT, slug: 'books', name: 'Books' },
     { id: OTHER, accountId: ACCT, slug: 'other', name: 'Other' },
   ]);
 });
 
 beforeEach(() => {
-  setups = [factory([true, false, false])];
+  setups = [finance([true, false, false])];
 });
 
 describe('a setup objective', () => {
   it('starts when a turn reads the setup, and reads live against the plugin\'s steps', async () => {
-    const id = await conversation(FACTORY, DANA);
+    const id = await conversation(BOOKS, DANA);
 
-    expect(await currentObjective(FACTORY, id)).toBeNull();
-    expect(await startSetupObjective({ orgId: FACTORY, conversationId: id, plugin: 'software-factory' })).toBe('software-factory');
+    expect(await currentObjective(BOOKS, id)).toBeNull();
+    expect(await startSetupObjective({ orgId: BOOKS, conversationId: id, plugin: 'finance' })).toBe('finance');
 
-    const view = await currentObjective(FACTORY, id);
+    const view = await currentObjective(BOOKS, id);
 
-    expect(view).toMatchObject({ plugin: 'software-factory', name: 'Software Factory', state: 'running', done: 1, total: 3, current: 1 });
+    expect(view).toMatchObject({ plugin: 'finance', name: 'Finance', state: 'running', done: 1, total: 3, current: 1 });
 
     // A step done anywhere else is done here too: nothing about progress is stored.
-    setups = [factory([true, true, false])];
+    setups = [finance([true, true, false])];
 
-    expect((await currentObjective(FACTORY, id))!.current).toBe(2);
+    expect((await currentObjective(BOOKS, id))!.current).toBe(2);
   });
 
   it('starts nothing when two plugins are left and none was named', async () => {
-    const id = await conversation(FACTORY, DANA);
-    setups = [factory([false]), { ...factory([false]), plugin: 'growth-loop', name: 'Growth Loop' }];
+    const id = await conversation(BOOKS, DANA);
+    setups = [finance([false]), { ...finance([false]), plugin: 'growth-loop', name: 'Growth Loop' }];
 
-    expect(await startSetupObjective({ orgId: FACTORY, conversationId: id })).toBeNull();
-    expect(await currentObjective(FACTORY, id)).toBeNull();
+    expect(await startSetupObjective({ orgId: BOOKS, conversationId: id })).toBeNull();
+    expect(await currentObjective(BOOKS, id)).toBeNull();
   });
 
   it('keeps when it began when started again, and starting again resumes a stopped one', async () => {
-    const id = await conversation(FACTORY, DANA);
-    await startSetupObjective({ orgId: FACTORY, conversationId: id });
+    const id = await conversation(BOOKS, DANA);
+    await startSetupObjective({ orgId: BOOKS, conversationId: id });
     const [first] = await db.select({ o: conversationSchema.objective }).from(conversationSchema).where(eq(conversationSchema.id, id));
 
-    await setObjectiveState(FACTORY, id, 'stopped');
+    await setObjectiveState(BOOKS, id, 'stopped');
 
-    expect((await currentObjective(FACTORY, id))!.state).toBe('stopped');
+    expect((await currentObjective(BOOKS, id))!.state).toBe('stopped');
 
-    await startSetupObjective({ orgId: FACTORY, conversationId: id });
+    await startSetupObjective({ orgId: BOOKS, conversationId: id });
     const [again] = await db.select({ o: conversationSchema.objective }).from(conversationSchema).where(eq(conversationSchema.id, id));
 
     expect(again!.o!.state).toBe('running');
@@ -92,54 +92,54 @@ describe('a setup objective', () => {
   });
 
   it('is stopped and resumed by the person, and Resume undoes Stop', async () => {
-    const id = await conversation(FACTORY, DANA);
-    await startSetupObjective({ orgId: FACTORY, conversationId: id });
+    const id = await conversation(BOOKS, DANA);
+    await startSetupObjective({ orgId: BOOKS, conversationId: id });
 
-    expect((await setObjectiveState(FACTORY, id, 'stopped'))!.state).toBe('stopped');
-    expect((await setObjectiveState(FACTORY, id, 'running'))!.state).toBe('running');
+    expect((await setObjectiveState(BOOKS, id, 'stopped'))!.state).toBe('stopped');
+    expect((await setObjectiveState(BOOKS, id, 'running'))!.state).toBe('running');
   });
 
   it('never reads or writes another workspace\'s conversation', async () => {
-    const id = await conversation(FACTORY, DANA);
-    await startSetupObjective({ orgId: FACTORY, conversationId: id });
+    const id = await conversation(BOOKS, DANA);
+    await startSetupObjective({ orgId: BOOKS, conversationId: id });
 
     expect(await currentObjective(OTHER, id)).toBeNull();
     expect(await setObjectiveState(OTHER, id, 'stopped')).toBeNull();
     expect(await startSetupObjective({ orgId: OTHER, conversationId: id })).toBeNull();
-    expect((await currentObjective(FACTORY, id))!.state).toBe('running');
+    expect((await currentObjective(BOOKS, id))!.state).toBe('running');
   });
 });
 
 describe('the next visit', () => {
   it('knows the setups this person started here, by plugin — not another person\'s, not another workspace\'s', async () => {
-    const mine = await conversation(FACTORY, PAT);
-    await startSetupObjective({ orgId: FACTORY, conversationId: mine });
-    await setObjectiveState(FACTORY, mine, 'stopped');
-    const theirs = await conversation(FACTORY, DANA);
-    await startSetupObjective({ orgId: FACTORY, conversationId: theirs });
+    const mine = await conversation(BOOKS, PAT);
+    await startSetupObjective({ orgId: BOOKS, conversationId: mine });
+    await setObjectiveState(BOOKS, mine, 'stopped');
+    const theirs = await conversation(BOOKS, DANA);
+    await startSetupObjective({ orgId: BOOKS, conversationId: theirs });
 
-    expect(Object.fromEntries(await startedSetups(FACTORY, PAT))).toEqual({ 'software-factory': mine });
+    expect(Object.fromEntries(await startedSetups(BOOKS, PAT))).toEqual({ finance: mine });
     expect((await startedSetups(OTHER, PAT)).size).toBe(0);
   });
 });
 
 describe('what a running setup needs', () => {
   it('names the plugin\'s required connectors while it runs, and keeps extras for later', async () => {
-    const id = await conversation(FACTORY, DANA);
+    const id = await conversation(BOOKS, DANA);
 
-    expect(await setupScopeOf(FACTORY, id)).toBeNull();
+    expect(await setupScopeOf(BOOKS, id)).toBeNull();
 
-    await startSetupObjective({ orgId: FACTORY, conversationId: id });
+    await startSetupObjective({ orgId: BOOKS, conversationId: id });
 
-    expect(await setupScopeOf(FACTORY, id)).toEqual({ plugin: 'software-factory', name: 'Software Factory', connectors: ['github'] });
+    expect(await setupScopeOf(BOOKS, id)).toEqual({ plugin: 'finance', name: 'Finance', connectors: ['quickbooks'] });
 
-    await keepForLater(FACTORY, id, [{ key: 'plugin:wiki', label: 'Turn on Wiki' }]);
+    await keepForLater(BOOKS, id, [{ key: 'plugin:wiki', label: 'Turn on Wiki' }]);
 
-    expect((await currentObjective(FACTORY, id))!.later).toEqual([{ key: 'plugin:wiki', label: 'Turn on Wiki' }]);
+    expect((await currentObjective(BOOKS, id))!.later).toEqual([{ key: 'plugin:wiki', label: 'Turn on Wiki' }]);
 
-    await setObjectiveState(FACTORY, id, 'stopped');
+    await setObjectiveState(BOOKS, id, 'stopped');
 
-    expect(await setupScopeOf(FACTORY, id)).toBeNull();
+    expect(await setupScopeOf(BOOKS, id)).toBeNull();
     expect(await setupScopeOf(OTHER, id)).toBeNull();
   });
 });

@@ -8,9 +8,8 @@ import '@/styles/global.css';
  * The picture on a Work card, in a real browser.
  *
  * What is asserted is where the picture sits and what happens to the card
- * that has none — the two things the grid is read by. The drawing itself is
- * argued with in `libs/factory/proposalVisual.test.ts`; what it looks like is
- * not this file's business.
+ * that has none — the two things the grid is read by. What the drawing looks
+ * like is not this file's business.
  */
 
 vi.mock('next/navigation', () => ({

@@ -304,7 +304,6 @@ describe('the shipped apps over the shipped plugins', () => {
   const plugins = listPlugins();
   const manifests = (slugs: string[]): PluginManifest[] => plugins.filter(p => slugs.includes(p.manifest.slug)).map(p => p.manifest);
   const pages = [
-    { slug: 'products', title: 'Products', nav: { section: 'Software factory', order: 1, hidden: false }, origin: 'plugin:software-factory' },
     { slug: 'incidents', title: 'Incidents', nav: { section: 'Production Watch', order: 1, hidden: false }, origin: 'plugin:production-watch' },
     { slug: 'wiki', title: 'Wiki', nav: { section: 'Workspace', order: 5, hidden: false }, origin: 'plugin:wiki' },
   ];
@@ -319,17 +318,17 @@ describe('the shipped apps over the shipped plugins', () => {
     }
   });
 
-  it('a factory workspace with the wiki: the factory\'s rows in its app, the wiki with Workforce', () => {
-    const enabled = ['software-factory', 'production-watch', 'wiki'];
+  it('a Production Watch workspace with the wiki: the watch\'s rows in its app, the wiki with Workforce', () => {
+    const enabled = ['production-watch', 'wiki'];
     const installed = installedApps(enabled, [], apps);
     const split = splitNavByApp({ apps: installed, nav: pluginNav({ plugins: manifests(enabled), pages, routes: DASHBOARD_ROUTES }), surfaces: [], pages: [], coreRoutes: DASHBOARD_ROUTES });
-    const factoryApp = split.apps.find(a => !a.core)!;
+    const watchApp = split.apps.find(a => !a.core)!;
 
-    expect(installed.filter(a => !a.core)).toHaveLength(1);
-    expect(factoryApp.sections.flatMap(s => s.items.map(i => i.url))).toEqual(expect.arrayContaining(['/dashboard/p/products', '/dashboard/p/incidents']));
+    expect(installed.filter(a => !a.core).map(a => a.id)).toEqual(['production-watch']);
+    expect(watchApp.sections.flatMap(s => s.items.map(i => i.url))).toEqual(['/dashboard/p/incidents']);
     expect(split.core.nav.sections.flatMap(s => s.items.map(i => i.url))).toEqual(['/dashboard/p/wiki']);
-    expect(appOwningPath('/dashboard/p/incidents', split.apps)).toBe(factoryApp.id);
-    // Evals is offered by the factory, not owned: the route stays Workforce's.
+    expect(appOwningPath('/dashboard/p/incidents', split.apps)).toBe(watchApp.id);
+    // A core route no plugin offers stays Workforce's.
     expect(appOwningPath('/dashboard/evals', split.apps)).toBeUndefined();
   });
 

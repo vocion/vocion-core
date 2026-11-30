@@ -7,7 +7,7 @@ const invoked: Array<Record<string, unknown>> = [];
 // 'late': the first refusal lists nothing, the second lists the screenshots.
 const refusals = { late: false, third: false };
 const verdictTool = {
-  name: 'record_verdict',
+  name: 'record_review',
   invoke: vi.fn(async (args: Record<string, unknown>) => {
     invoked.push(args);
     // 'third': shots listed on the first try, then a citation refusal on the second.
@@ -41,7 +41,7 @@ vi.mock('@/libs/llm', () => ({
     bindTools: () => ({
       invoke: async (messages: unknown[]) => {
         seen.push([...messages]);
-        return { tool_calls: [{ name: 'record_verdict', id: `c${seen.length}`, args: { pr_url: 'https://github.com/acme/app/pull/71', value: 'changes' } }] };
+        return { tool_calls: [{ name: 'record_review', id: `c${seen.length}`, args: { pr_url: 'https://github.com/acme/app/pull/71', value: 'changes' } }] };
       },
     }),
   }),
@@ -76,7 +76,7 @@ describe('forceRequiredTool', () => {
   });
 
   it('opens the screenshots its own refusal lists and lands the verdict on the second try (review 5715)', async () => {
-    const res = await forceRequiredTool({ orgId: 'org_pass', agentSlug: 'change-reviewer', toolName: 'record_verdict', missionRunId: 999_001, report: 'changes: the empty state is not shown.' });
+    const res = await forceRequiredTool({ orgId: 'org_pass', agentSlug: 'change-reviewer', toolName: 'record_review', missionRunId: 999_001, report: 'changes: the empty state is not shown.' });
 
     expect(res).toEqual({ called: true, answer: 'Verdict recorded on task #177: changes, 1 of 2 criteria proven.' });
     expect(invoked).toHaveLength(2);
@@ -91,7 +91,7 @@ describe('forceRequiredTool', () => {
     invoked.length = 0;
     seen.length = 0;
     refusals.late = true;
-    const res = await forceRequiredTool({ orgId: 'org_pass', agentSlug: 'change-reviewer', toolName: 'record_verdict', missionRunId: 999_002, report: 'changes.' });
+    const res = await forceRequiredTool({ orgId: 'org_pass', agentSlug: 'change-reviewer', toolName: 'record_review', missionRunId: 999_002, report: 'changes.' });
     refusals.late = false;
 
     expect(res.called).toBe(true);
@@ -102,25 +102,23 @@ describe('forceRequiredTool', () => {
     invoked.length = 0;
     seen.length = 0;
     refusals.third = true;
-    const res = await forceRequiredTool({ orgId: 'org_pass', agentSlug: 'change-reviewer', toolName: 'record_verdict', missionRunId: 999_003, report: 'changes.' });
+    const res = await forceRequiredTool({ orgId: 'org_pass', agentSlug: 'change-reviewer', toolName: 'record_review', missionRunId: 999_003, report: 'changes.' });
     refusals.third = false;
 
     expect(res.called).toBe(true);
     expect(invoked).toHaveLength(3);
   });
 
-  it('acts for whoever the run acted for, so a factory step is not charged the weekly idea cap (#130, #224)', async () => {
+  it('acts for whoever the run acted for, and as the agent when the run named nobody (#130, #224)', async () => {
     invoked.length = 0;
     ctxs.length = 0;
-    const { isFactoryStep } = await import('@/services/proposals/ProposalBudgetService');
-    await forceRequiredTool({ orgId: 'org_pass', agentSlug: 'change-reviewer', toolName: 'record_verdict', missionRunId: 999_004, report: 'changes.', invokedBy: 'factory:product-manager' });
+    await forceRequiredTool({ orgId: 'org_pass', agentSlug: 'change-reviewer', toolName: 'record_review', missionRunId: 999_004, report: 'changes.', invokedBy: 'usr_owner' });
 
-    expect(ctxs[0]?.userId).toBe('factory:product-manager');
-    expect(isFactoryStep(ctxs[0]!)).toBe(true);
+    expect(ctxs[0]?.userId).toBe('usr_owner');
 
     ctxs.length = 0;
     invoked.length = 0;
-    await forceRequiredTool({ orgId: 'org_pass', agentSlug: 'change-reviewer', toolName: 'record_verdict', missionRunId: 999_005, report: 'changes.' });
+    await forceRequiredTool({ orgId: 'org_pass', agentSlug: 'change-reviewer', toolName: 'record_review', missionRunId: 999_005, report: 'changes.' });
 
     expect(ctxs[0]?.userId).toBeUndefined();
   });

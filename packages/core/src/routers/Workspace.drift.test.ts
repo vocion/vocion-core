@@ -9,7 +9,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
  * The drift banner's facts, per project. A deployment hosts several projects
  * on one mounted `WORKSPACE_PATH`; before this the check compared that
  * folder's sha against EVERY project's applied sha, so a project applied
- * from its own repo (squatch-factory under a metacto-revenue mount) read as
+ * from its own repo (larkfield-ops under a metacto-revenue mount) read as
  * permanently stale, and its Apply button would have written revenue's
  * workspace over it. Now the folder is compared only against the project it
  * belongs to, git-managed projects are never offered Apply, an apply in
@@ -31,7 +31,7 @@ const { applyNow, driftDiff, driftStatus } = await import('./Workspace');
 const { invalidateCurrentContextShaCache } = await import('@/libs/workspace/current-version');
 
 const REVENUE = 'proj_drift_revenue';
-const FACTORY = 'proj_drift_factory';
+const LARKFIELD = 'proj_drift_larkfield';
 const PERSONAL = 'proj_drift_personal';
 const MADE_IN_APP = 'proj_drift_in_app';
 const dirs: string[] = [];
@@ -74,7 +74,7 @@ beforeAll(async () => {
   await db.insert(tenantAccountSchema).values({ id: 'acct-drift', name: 'MetaCTO', slug: 'metacto-drift' });
   await db.insert(projectSchema).values([
     { id: REVENUE, accountId: 'acct-drift', slug: 'metacto-revenue', name: 'Metacto Revenue' },
-    { id: FACTORY, accountId: 'acct-drift', slug: 'squatch-factory', name: 'Squatch', enabledPlugins: ['software-factory'] },
+    { id: LARKFIELD, accountId: 'acct-drift', slug: 'larkfield-ops', name: 'Larkfield Systems', enabledPlugins: ['production-watch'] },
     { id: PERSONAL, accountId: 'acct-drift', slug: 'avery-personal', name: 'Personal', kind: 'personal' },
     { id: MADE_IN_APP, accountId: 'acct-drift', slug: 'made-in-app', name: 'Made in the app' },
   ]);
@@ -123,7 +123,7 @@ describe('driftStatus', () => {
     expect(await call<Status>(driftStatus)).toMatchObject({ own: true });
 
     // The folder changes hands; the banner's reading is the one from a moment ago.
-    writeFileSync(join(dir, 'workspace.yaml'), `version: 1\norgId: ${FACTORY}\nname: ${FACTORY}\n`);
+    writeFileSync(join(dir, 'workspace.yaml'), `version: 1\norgId: ${LARKFIELD}\nname: ${LARKFIELD}\n`);
 
     expect(await call<Status>(driftStatus)).toMatchObject({ own: true });
     await expect(call(driftDiff)).rejects.toThrow(/not this project's/);
@@ -150,11 +150,11 @@ describe('driftStatus', () => {
   it('another project under the same mount: not drifted, not ours, and the owner is named', async () => {
     const dir = mount(REVENUE);
     await applied(REVENUE, { sourcePath: dir });
-    await applied(FACTORY, { sourcePath: '/srv/squatch/workspace', sha: 'squatch000001' });
-    signedInAs(FACTORY);
+    await applied(LARKFIELD, { sourcePath: '/srv/larkfield/workspace', sha: 'larkfield0001' });
+    signedInAs(LARKFIELD);
     const s = await call<Status>(driftStatus);
 
-    expect(s).toMatchObject({ own: false, drifted: false, projectId: FACTORY });
+    expect(s).toMatchObject({ own: false, drifted: false, projectId: LARKFIELD });
     expect(s.owner).toMatchObject({ id: REVENUE, slug: 'metacto-revenue', name: 'Metacto Revenue' });
   });
 
@@ -193,9 +193,9 @@ describe('driftStatus', () => {
 
   it('a folder the map names for the project is the project\'s, whatever the manifest says', async () => {
     const dir = mount('proj_placeholder');
-    process.env.VOCION_WORKSPACE_MAP = `squatch-factory:${dir}`;
-    await applied(FACTORY, { sourcePath: '/srv/elsewhere' });
-    signedInAs(FACTORY);
+    process.env.VOCION_WORKSPACE_MAP = `larkfield-ops:${dir}`;
+    await applied(LARKFIELD, { sourcePath: '/srv/elsewhere' });
+    signedInAs(LARKFIELD);
 
     expect(await call<Status>(driftStatus)).toMatchObject({ own: true, drifted: true });
   });
@@ -212,7 +212,7 @@ describe('driftDiff', () => {
     expect(diff.changes).toBe(0);
     expect(await versionsOf(REVENUE)).toHaveLength(1);
 
-    signedInAs(FACTORY);
+    signedInAs(LARKFIELD);
 
     await expect(call(driftDiff)).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
@@ -222,12 +222,12 @@ describe('applyNow', () => {
   it('refuses to apply the mounted folder to a project it does not belong to, and writes nothing', async () => {
     const dir = mount(REVENUE);
     await applied(REVENUE, { sourcePath: dir });
-    await applied(FACTORY, { sourcePath: '/srv/squatch/workspace', sha: 'squatch000001' });
-    signedInAs(FACTORY);
+    await applied(LARKFIELD, { sourcePath: '/srv/larkfield/workspace', sha: 'larkfield0001' });
+    signedInAs(LARKFIELD);
     const status = await call<Status>(driftStatus);
 
-    await expect(call(applyNow, { sha: status.currentSha })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('/srv/squatch/workspace') });
-    expect(await versionsOf(FACTORY)).toHaveLength(1);
+    await expect(call(applyNow, { sha: status.currentSha })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('/srv/larkfield/workspace') });
+    expect(await versionsOf(LARKFIELD)).toHaveLength(1);
   });
 
   it('refuses when git applies this project', async () => {

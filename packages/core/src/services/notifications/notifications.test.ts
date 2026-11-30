@@ -60,7 +60,7 @@ beforeEach(async () => {
   await db.insert(tenantAccountSchema).values({ id: ACCOUNT, name: 'Northwind', slug: 'northwind-notify' });
   await db.insert(userSchema).values([{ id: RILEY, email: 'riley@northwind.example', name: 'Riley' }, { id: SAM, email: 'sam@northwind.example', name: 'Sam' }]);
   await db.insert(accountMembershipSchema).values([{ accountId: ACCOUNT, userId: RILEY, role: 'admin' }, { accountId: ACCOUNT, userId: SAM, role: 'member' }]);
-  await db.insert(projectSchema).values({ id: ORG, accountId: ACCOUNT, slug: 'northwind', name: 'Northwind Factory', accountableUserId: RILEY });
+  await db.insert(projectSchema).values({ id: ORG, accountId: ACCOUNT, slug: 'northwind', name: 'Northwind Ops', accountableUserId: RILEY });
 });
 
 afterEach(() => {
@@ -108,11 +108,11 @@ describe('planDeliveries', () => {
 
 describe('notify', () => {
   it('writes one notification per person, once per dedupe key', async () => {
-    const first = await notify({ orgId: ORG, kind: 'needs-person', userIds: [RILEY, SAM, RILEY], title: 'Open alerts needs you', dedupeKey: 'needs-person:request:12:ask:40' }, { deliver: 'none' });
+    const first = await notify({ orgId: ORG, kind: 'needs-person', userIds: [RILEY, SAM, RILEY], title: 'Open alerts needs you', dedupeKey: 'needs-person:incident:12:ask:40' }, { deliver: 'none' });
 
     expect(first.created).toHaveLength(2);
 
-    const again = await notify({ orgId: ORG, kind: 'needs-person', userIds: [RILEY], title: 'Open alerts needs you', dedupeKey: 'needs-person:request:12:ask:40' }, { deliver: 'none' });
+    const again = await notify({ orgId: ORG, kind: 'needs-person', userIds: [RILEY], title: 'Open alerts needs you', dedupeKey: 'needs-person:incident:12:ask:40' }, { deliver: 'none' });
 
     expect(again).toEqual({ created: [], deduped: 1 });
     expect(await unreadCount(RILEY, ORG)).toBe(1);
@@ -221,7 +221,7 @@ describe('the delivery queue', () => {
     await db.insert(notificationPreferenceSchema).values({ userId: RILEY, orgId: ORG, channels: { 'released': { email: true, ios: false, web: false }, 'needs-person': { email: true } } });
     const now = new Date('2026-09-30T18:00:00Z');
     await notify({ orgId: ORG, kind: 'released', userIds: [RILEY], title: 'Released: A', dedupeKey: 'released:release:1' }, { deliver: 'none', now });
-    await notify({ orgId: ORG, kind: 'needs-person', userIds: [RILEY], title: 'B needs you', dedupeKey: 'needs-person:request:2:ask:3' }, { deliver: 'none', now: new Date(now.getTime() + 20_000) });
+    await notify({ orgId: ORG, kind: 'needs-person', userIds: [RILEY], title: 'B needs you', dedupeKey: 'needs-person:incident:2:ask:3' }, { deliver: 'none', now: new Date(now.getTime() + 20_000) });
     const email = vi.fn(async () => ({ status: 'sent' as const }));
 
     // Nothing is due inside the minute.
@@ -255,35 +255,35 @@ describe('declared, never implicit: the event bus', () => {
   const RULE = {
     kind: 'needs-person',
     label: 'Needs a person',
-    event: 'factory.stopped',
+    event: 'incident.stuck',
     who: 'accountable' as const,
     title: '{title} needs you',
     body: '{why}. What would unblock it: {unblock}.',
-    record: { type: 'request', id: '{requestId}' },
-    dedupe: 'request:{requestId}:ask:{askId}',
+    record: { type: 'incident', id: '{incidentId}' },
+    dedupe: 'incident:{incidentId}:ask:{askId}',
   };
-  const STOP = { requestId: 12, title: 'Open alerts', askId: 40, why: 'the last attempt made no changes', unblock: 'press Build with a note', line: 'x', attempts: 3, failure: 'no_changes' };
+  const STOP = { incidentId: 12, title: 'Open alerts', askId: 40, why: 'the last answer changed nothing', unblock: 'answer the on-call question with a note', line: 'x', attempts: 3, failure: 'no_changes' };
 
   it('renders a rule\'s templates from the payload', () => {
     expect(renderNotification(RULE, STOP, '1')).toEqual({
       title: 'Open alerts needs you',
-      body: 'the last attempt made no changes. What would unblock it: press Build with a note.',
-      record: { type: 'request', id: '12' },
+      body: 'the last answer changed nothing. What would unblock it: answer the on-call question with a note.',
+      record: { type: 'incident', id: '12' },
       path: null,
-      dedupeKey: 'needs-person:request:12:ask:40',
+      dedupeKey: 'needs-person:incident:12:ask:40',
     });
-    expect(renderNotification({ ...RULE, dedupe: undefined, title: '{missing}' }, STOP, '1')).toMatchObject({ title: 'Needs a person', dedupeKey: 'needs-person:request:12' });
+    expect(renderNotification({ ...RULE, dedupe: undefined, title: '{missing}' }, STOP, '1')).toMatchObject({ title: 'Needs a person', dedupeKey: 'needs-person:incident:12' });
   });
 
   it('a declared event notifies the accountable person once, opening the record', async () => {
-    await db.insert(notificationRuleSchema).values({ orgId: ORG, kind: RULE.kind, label: RULE.label, event: RULE.event, source: 'plugin:software-factory', config: RULE });
-    await emitEvent({ orgId: ORG, type: 'factory.stopped', payload: STOP, dedupeKey: 'factory.stopped:12:40' });
+    await db.insert(notificationRuleSchema).values({ orgId: ORG, kind: RULE.kind, label: RULE.label, event: RULE.event, source: 'plugin:production-watch', config: RULE });
+    await emitEvent({ orgId: ORG, type: 'incident.stuck', payload: STOP, dedupeKey: 'incident.stuck:12:40' });
     // The sweep re-raising the same stop under another key is still one notification.
-    await emitEvent({ orgId: ORG, type: 'factory.stopped', payload: STOP, dedupeKey: 'factory.stopped:12:40:again' });
+    await emitEvent({ orgId: ORG, type: 'incident.stuck', payload: STOP, dedupeKey: 'incident.stuck:12:40:again' });
     const rows = await db.select().from(notificationSchema).where(eq(notificationSchema.orgId, ORG));
 
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ userId: RILEY, kind: 'needs-person', title: 'Open alerts needs you', recordType: 'request', recordId: '12', eventType: 'factory.stopped' });
+    expect(rows[0]).toMatchObject({ userId: RILEY, kind: 'needs-person', title: 'Open alerts needs you', recordType: 'incident', recordId: '12', eventType: 'incident.stuck' });
     expect(rows[0]!.link).toMatch(/^\/w\/northwind\/dashboard\//);
 
     const [rule] = await db.select().from(notificationRuleSchema).where(eq(notificationRuleSchema.orgId, ORG));
@@ -291,29 +291,29 @@ describe('declared, never implicit: the event bus', () => {
     expect(rule!.lastNote).toBe('raised again for a record already notified — nobody was notified twice');
     expect(rule!.lastFiredAt).not.toBeNull();
 
-    // A later stop on the same request is a new ask, and a new notification.
-    await emitEvent({ orgId: ORG, type: 'factory.stopped', payload: { ...STOP, askId: 41 }, dedupeKey: 'factory.stopped:12:41' });
+    // A later stop on the same incident is a new ask, and a new notification.
+    await emitEvent({ orgId: ORG, type: 'incident.stuck', payload: { ...STOP, askId: 41 }, dedupeKey: 'incident.stuck:12:41' });
 
     expect(await db.select().from(notificationSchema).where(eq(notificationSchema.orgId, ORG))).toHaveLength(2);
   });
 
   it('an event nobody declared, or one the filter refuses, notifies nobody', async () => {
-    await db.insert(notificationRuleSchema).values({ orgId: ORG, kind: 'released', label: 'Released', event: 'release.linked', config: { kind: 'released', label: 'Released', event: 'release.linked', filter: { userFacing: true }, who: 'accountable', title: 'Released: {headline} {liveVerb}' } });
+    await db.insert(notificationRuleSchema).values({ orgId: ORG, kind: 'incident', label: 'Production incident', event: 'incident.opened', config: { kind: 'incident', label: 'Production incident', event: 'incident.opened', filter: { cause: 'deploy' }, who: 'accountable', title: 'Incident: {title} ({cause})' } });
     await emitEvent({ orgId: ORG, type: 'worker_run.completed', payload: { workerRunId: 1 } });
-    await emitEvent({ orgId: ORG, type: 'release.linked', payload: { releaseId: 3, userFacing: false, headline: null, liveVerb: 'is live' } });
+    await emitEvent({ orgId: ORG, type: 'incident.opened', payload: { incidentId: 3, cause: 'code', title: 'Checkout 500s' } });
 
     expect(await db.select().from(notificationSchema).where(eq(notificationSchema.orgId, ORG))).toHaveLength(0);
 
-    await emitEvent({ orgId: ORG, type: 'release.linked', payload: { releaseId: 4, userFacing: true, headline: 'Light theme toggle', liveVerb: 'is live' } });
+    await emitEvent({ orgId: ORG, type: 'incident.opened', payload: { incidentId: 4, cause: 'deploy', title: 'Sign-in 500s' } });
     const [n] = await db.select().from(notificationSchema).where(eq(notificationSchema.orgId, ORG));
 
-    expect(n).toMatchObject({ userId: RILEY, title: 'Released: Light theme toggle is live' });
+    expect(n).toMatchObject({ userId: RILEY, title: 'Incident: Sign-in 500s (deploy)' });
   });
 
   it('with no accountable person, the admins hear it and the rule says so', async () => {
     await db.update(projectSchema).set({ accountableUserId: null }).where(eq(projectSchema.id, ORG));
     await db.insert(notificationRuleSchema).values({ orgId: ORG, kind: RULE.kind, label: RULE.label, event: RULE.event, config: RULE });
-    await emitEvent({ orgId: ORG, type: 'factory.stopped', payload: STOP, dedupeKey: 'factory.stopped:12:40' });
+    await emitEvent({ orgId: ORG, type: 'incident.stuck', payload: STOP, dedupeKey: 'incident.stuck:12:40' });
     const rows = await db.select().from(notificationSchema).where(eq(notificationSchema.orgId, ORG));
 
     expect(rows.map(r => r.userId)).toEqual([RILEY]);

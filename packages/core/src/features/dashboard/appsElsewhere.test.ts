@@ -12,7 +12,7 @@ describe('appsElsewhere', () => {
     const missing = appsElsewhere([], []);
     const ids = missing.map(a => a.id);
 
-    expect(ids).toEqual(expect.arrayContaining(['finance', 'software-factory', 'routines']));
+    expect(ids).toEqual(expect.arrayContaining(['finance', 'production-watch', 'routines']));
     expect(ids).not.toContain('workforce');
     expect(missing.every(a => !a.core)).toBe(true);
   });

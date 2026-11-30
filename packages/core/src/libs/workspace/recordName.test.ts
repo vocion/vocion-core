@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { assembleFeatureReport } from '@/services/factory/featureReport';
 import { resolveField } from './pageFields';
+import { NAME_MAX, recordName, wantsName } from './recordName';
 
 /**
- * Every surface that shows a request reads its short name before its title
- * (Chris, 2026-10-03): a Work row through the `name` accessor, the feature
- * page header through the report. Fictional fixture (Northwind).
+ * Every surface that shows a record reads its short name before its title
+ * (Chris, 2026-10-03): a page row through the `name` accessor, anything else
+ * through `recordName`. Fictional fixture (Northwind).
  */
 
 const ASK = 'On the Northwind library list, let me sort the documents by name, upload date or last opened, newest first by default, and remember my choice next time I open the library';
@@ -19,24 +19,21 @@ describe('a record\'s name on a page row', () => {
   });
 });
 
-describe('a feature page\'s heading', () => {
-  const report = (meta: Record<string, unknown>) => assembleFeatureReport({
-    request: { id: 402, title: ASK, status: 'open', createdAt: new Date('2026-10-02T07:12:00Z'), meta },
-    tasks: [],
-    plans: [],
-    workerRuns: [],
-    asks: [],
-    actionRuns: [],
-    releases: [],
-    artifacts: [],
-    now: new Date('2026-10-02T12:00:00Z'),
+describe('recordName', () => {
+  it('is the short name when one is stored, tidied; a blank one is no name, and the title stands', () => {
+    expect(recordName(ASK, { name: '  Sort the library\n by name ' })).toBe('Sort the library by name');
+    expect(recordName(ASK, { name: '   ' })).toBe(ASK);
+    expect(recordName(ASK, null)).toBe(ASK);
   });
+});
 
-  it('is the short name when one is stored, and the ask stays the ask', () => {
-    const named = report({ name: 'Sort the library by name, date or last opened' });
-
-    expect(named.title).toBe('Sort the library by name, date or last opened');
-    expect(named.asked).toBe(ASK);
-    expect(report({}).title).toBe(ASK);
+describe('wantsName', () => {
+  it('asks for a name only for a title longer than a name, with none stored', () => {
+    expect(wantsName(ASK, {})).toBe(true);
+    expect(wantsName(ASK, { name: 'Sort the library' })).toBe(false);
+    expect(wantsName('Sort the library', {})).toBe(false);
+    expect(wantsName('x'.repeat(NAME_MAX), {})).toBe(false);
+    // A type may set its own limit.
+    expect(wantsName('Sort the library by upload date', null, 20)).toBe(true);
   });
 });

@@ -19,14 +19,14 @@ function input(over: Partial<HintInput> = {}): HintInput {
   };
 }
 
-const factory = {
-  slug: 'software-factory',
-  name: 'Software Factory',
+const finance = {
+  slug: 'finance',
+  name: 'Finance',
   installedAt: new Date(now.getTime() - 2 * DAY),
   installedByPerson: true,
-  steps: [{ label: 'Connect GitHub', done: false, adminOnly: true }, { label: 'Add a product', done: false, adminOnly: false }, { label: 'Pick a repo', done: true, adminOnly: false }],
+  steps: [{ label: 'Connect the books', done: false, adminOnly: true }, { label: 'Add an entity', done: false, adminOnly: false }, { label: 'Add an account rule', done: true, adminOnly: false }],
   blocksAgents: true,
-  href: '/dashboard/chat?objective=connect-systems&app=software-factory',
+  href: '/dashboard/chat?objective=connect-systems&app=finance',
 };
 
 describe('the opening hint (founder, 2026-10-09)', () => {
@@ -35,11 +35,11 @@ describe('the opening hint (founder, 2026-10-09)', () => {
   });
 
   it('leads with finishing setup, naming the steps left and the next one', () => {
-    const [top] = openingHints(input({ apps: [factory], waiting: [{ kind: 'fyi', ageHours: 2, blocksRun: false }] }));
+    const [top] = openingHints(input({ apps: [finance], waiting: [{ kind: 'fyi', ageHours: 2, blocksRun: false }] }));
 
     // Action first, short enough to read whole at 390px; a prompt in the
     // person's voice, never a shortcut to a card (founder, 2026-10-09).
-    expect(top).toMatchObject({ type: 'setup', label: 'Finish Software Factory setup · 2 steps →', action: { kind: 'send', prompt: 'Help me finish setting up Software Factory' } });
+    expect(top).toMatchObject({ type: 'setup', label: 'Finish Finance setup · 2 steps →', action: { kind: 'send', prompt: 'Help me finish setting up Finance' } });
     expect(top!.reason).toMatch(/agents can't run/);
   });
 
@@ -83,7 +83,7 @@ describe('the opening hint (founder, 2026-10-09)', () => {
     expect(three.map(h => h.type)).toEqual(['connector', 'attention', 'next']);
     expect(three.every(h => h.score >= three[0]!.score * 0.85)).toBe(true);
     // One far ahead stands alone.
-    expect(openingHints(input({ apps: [factory] }))).toHaveLength(1);
+    expect(openingHints(input({ apps: [finance] }))).toHaveLength(1);
   });
 
   it('offers several starters at once, fitted to the workspace, in place of the generic tour', () => {
@@ -131,14 +131,14 @@ describe('the opening hint (founder, 2026-10-09)', () => {
 
     expect(close.map(h => h.type)).toEqual(['connector', 'capability']);
 
-    const far = openingHints(input({ apps: [factory], waiting: [{ kind: 'fyi', ageHours: 1, blocksRun: false }] }));
+    const far = openingHints(input({ apps: [finance], waiting: [{ kind: 'fyi', ageHours: 1, blocksRun: false }] }));
 
     expect(far).toHaveLength(1);
   });
 
   it('never shows more than two', () => {
     const many = openingHints(input({
-      apps: [{ ...factory, installedAt: null, installedByPerson: false, blocksAgents: false }],
+      apps: [{ ...finance, installedAt: null, installedByPerson: false, blocksAgents: false }],
       connectors: [{ slug: 'crm', name: 'HubSpot', state: 'incomplete', recentTouches: 0, href: '/x' }],
       waiting: Array.from({ length: 8 }, () => ({ kind: 'approval' as const, ageHours: 40, blocksRun: true })),
       next: { key: 'coverage', label: 'Pipeline coverage is under target — ask the team why', prompt: 'Why is pipeline coverage under target?', reason: 'Coverage is under target.' },
@@ -160,11 +160,11 @@ describe('the opening hint (founder, 2026-10-09)', () => {
 
   it('offers a member only what they can do: "ask an admin", and only when it blocks them', () => {
     const member = { isAdmin: false, sessions: 8, messagesSent: 40 };
-    const blocked = openingHints(input({ person: member, apps: [factory] }))[0]!;
+    const blocked = openingHints(input({ person: member, apps: [finance] }))[0]!;
 
-    expect(blocked.label).toBe('Ask an admin to finish Software Factory →');
+    expect(blocked.label).toBe('Ask an admin to finish Finance →');
     expect(blocked.action.kind).toBe('send');
-    expect(openingHints(input({ person: member, apps: [{ ...factory, blocksAgents: false }] }))).toEqual([]);
+    expect(openingHints(input({ person: member, apps: [{ ...finance, blocksAgents: false }] }))).toEqual([]);
     expect(openingHints(input({ person: member, connectors: [{ slug: 'crm', name: 'HubSpot', state: 'broken', recentTouches: 0, href: '/x' }] }))).toEqual([]);
     expect(openingHints(input({ person: member, connectors: [{ slug: 'crm', name: 'HubSpot', state: 'broken', recentTouches: 2, href: '/x' }] }))[0]!.label).toBe('Ask an admin to reconnect HubSpot →');
   });
@@ -184,42 +184,42 @@ describe('the opening hint (founder, 2026-10-09)', () => {
 
 describe('a setup the person started and left (its objective)', () => {
   it('offers to resume it where it stands, in its conversation, over starting one', () => {
-    const [top] = openingHints(input({ apps: [{ ...factory, resume: { conversationId: 12 } }] }));
+    const [top] = openingHints(input({ apps: [{ ...finance, resume: { conversationId: 12 } }] }));
 
     expect(top).toMatchObject({
-      key: 'setup:software-factory',
+      key: 'setup:finance',
       type: 'setup',
-      label: 'Resume Software Factory setup →',
-      reason: '2 steps left; next: Connect GitHub.',
+      label: 'Resume Finance setup →',
+      reason: '2 steps left; next: Connect the books.',
       action: { kind: 'open', href: '/dashboard/chat?conversation=12' },
       resumes: 12,
     });
 
-    const fresh = openingHints(input({ apps: [factory] }))[0]!;
+    const fresh = openingHints(input({ apps: [finance] }))[0]!;
 
     expect(top!.score).toBeGreaterThan(fresh.score);
   });
 
   it('is hidden by the same dismissal as the setup hint it replaces', () => {
-    const hints = openingHints(input({ apps: [{ ...factory, resume: { conversationId: 12 } }], dismissed: [{ key: 'setup:software-factory', type: 'setup', at: new Date(now.getTime() - DAY) }] }));
+    const hints = openingHints(input({ apps: [{ ...finance, resume: { conversationId: 12 } }], dismissed: [{ key: 'setup:finance', type: 'setup', at: new Date(now.getTime() - DAY) }] }));
 
     expect(hints.some(h => h.type === 'setup')).toBe(false);
   });
 
   it('says nothing once it is set up', () => {
-    expect(openingHints(input({ apps: [{ ...factory, steps: factory.steps.map(s => ({ ...s, done: true })), resume: { conversationId: 12 } }] })).some(h => h.type === 'setup')).toBe(false);
+    expect(openingHints(input({ apps: [{ ...finance, steps: finance.steps.map(s => ({ ...s, done: true })), resume: { conversationId: 12 } }] })).some(h => h.type === 'setup')).toBe(false);
   });
 });
 
 describe('every hint is a prompt or a page, never a card', () => {
   it('sends the person\'s own words for anything that would raise a card; only an existing thread or a page opens', () => {
     const hints = openingHints(input({
-      apps: [factory, { ...factory, slug: 'gtm', name: 'GTM', resume: { conversationId: 9 } }],
+      apps: [finance, { ...finance, slug: 'gtm', name: 'GTM', resume: { conversationId: 9 } }],
       connectors: [{ slug: 'hubspot', name: 'HubSpot', state: 'broken', recentTouches: 3, href: '/x' }],
       waiting: [{ kind: 'approval', ageHours: 30, blocksRun: true }],
       dismissed: [],
     }));
-    const all = [...hints, ...openingHints(input({ apps: [factory] })), ...openingHints(input({ connectors: [{ slug: 'hubspot', name: 'HubSpot', state: 'broken', recentTouches: 3, href: '/x' }] }))];
+    const all = [...hints, ...openingHints(input({ apps: [finance] })), ...openingHints(input({ connectors: [{ slug: 'hubspot', name: 'HubSpot', state: 'broken', recentTouches: 3, href: '/x' }] }))];
 
     for (const h of all) {
       if (h.action.kind === 'open') {

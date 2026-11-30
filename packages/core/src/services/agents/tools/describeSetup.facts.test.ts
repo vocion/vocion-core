@@ -8,12 +8,12 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/services/plugins/setupState', () => ({
   setupStateForOrg: async () => [{
-    plugin: 'software-factory',
-    name: 'Software Factory',
+    plugin: 'production-watch',
+    name: 'Production Watch',
     complete: false,
     steps: [
-      { kind: 'connector', slug: 'github', label: 'Connect GitHub', done: false, sources: [] },
-      { kind: 'connector', slug: 'jira', label: 'Connect Jira', done: true, sources: ['jira'] },
+      { kind: 'connector', slug: 'sentry', label: 'Connect Sentry', done: false, sources: [] },
+      { kind: 'connector', slug: 'github', label: 'Connect GitHub', done: true, sources: ['github'] },
     ],
   }],
 }));
@@ -21,13 +21,13 @@ vi.mock('@/services/objectives/ObjectiveService', () => ({ startSetupObjective: 
 vi.mock('@/services/connect/recommendations', () => ({
   recommendConnections: async () => ({
     candidates: [{
-      connector: 'github',
-      name: 'GitHub',
+      connector: 'sentry',
+      name: 'Sentry',
       score: 90,
       recommended: true,
-      evidence: [{ kind: 'app', app: 'software-factory', appName: 'Software Factory', needed: true }, { kind: 'tried', times: 2 }],
+      evidence: [{ kind: 'app', app: 'production-watch', appName: 'Production Watch', needed: true }, { kind: 'tried', times: 2 }],
       method: { kind: 'page', href: '/x' },
-      unlocks: [{ app: 'software-factory', appName: 'Software Factory', href: '/x', added: true, features: ['Pull request review'] }],
+      unlocks: [{ app: 'production-watch', appName: 'Production Watch', href: '/x', added: true, features: ['Incidents with a cause'] }],
     }],
     connected: [],
     question: null,
@@ -41,10 +41,10 @@ const { describeSetupTool } = await import('./describeSetup');
 describe('describe_setup', () => {
   it('lists each unconnected system\'s facts under its step', async () => {
     const ctx = { orgId: 'proj-setup-northwind', userId: 'usr-dana', agentSlug: 'lead', emit: () => {} } as unknown as RuntimeContext;
-    const out = await describeSetupTool(ctx).invoke({ plugin: 'software-factory' });
+    const out = await describeSetupTool(ctx).invoke({ plugin: 'production-watch' });
 
-    expect(out).toContain('facts (github): Software Factory needs it; Agents tried to use it 2 times this week and couldn\'t; unlocks Software Factory: Pull request review');
+    expect(out).toContain('facts (sentry): Production Watch needs it; Agents tried to use it 2 times this week and couldn\'t; unlocks Production Watch: Incidents with a cause');
     // A done step needs no facts.
-    expect(out).not.toContain('facts (jira)');
+    expect(out).not.toContain('facts (github)');
   });
 });

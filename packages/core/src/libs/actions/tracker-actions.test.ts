@@ -30,9 +30,12 @@ vi.mock('@/services/tracker/provider', () => ({ trackerProviderFor: async (_org:
 vi.mock('@/services/objects/recordHref', () => ({ recordHref: async () => '/w/acme/dashboard/work/12' }));
 vi.mock('@/libs/links', () => ({ appBaseUrl: () => 'https://vocion.example' }));
 const notes = vi.hoisted(() => ({ lines: [] as string[] }));
-vi.mock('@/services/factory/carry', () => ({ noteOnRequest: async (_o: string, _id: number, line: string) => {
-  notes.lines.push(line);
-} }));
+vi.mock('@/services/objects/recordMeta', () => ({
+  readRecord: async (_o: string, id: number) => ({ id, title: 'Totals', typeId: 1, status: null, meta: {}, typeSlug: 'work_item' }),
+  noteOnRecord: async (_o: string, _id: number, line: string) => {
+    notes.lines.push(line);
+  },
+}));
 vi.mock('@/libs/tools/artifacts/url', () => ({ isStoredArtifactUrl: (url: string) => url.startsWith('/api/artifacts/') }));
 vi.mock('@/libs/tools/artifacts/ingest', () => ({ readStoredArtifact: async () => Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) }));
 vi.mock('@/libs/tools/image/inspect', () => ({ sniffImage: (bytes: Buffer) => (bytes[0] === 0x89 ? 'png' : null), CONTENT_TYPES: { png: 'image/png' } }));
@@ -54,10 +57,10 @@ beforeEach(() => {
 describe('tracker.create_issue', () => {
   const parse = (i: Record<string, unknown>) => trackerCreateIssueAction.inputSchema.parse(i);
 
-  it('files the issue in the asker\'s words with the Vocion request linked, and Undo deletes it', async () => {
-    const out = await trackerCreateIssueAction.execute(ctx, parse({ issueType: 'Bug', summary: 'Totals are off', description: 'Seen on the October report.', requestId: 12 }));
+  it('files the issue in the asker\'s words with the Vocion record linked, and Undo deletes it', async () => {
+    const out = await trackerCreateIssueAction.execute(ctx, parse({ issueType: 'Bug', summary: 'Totals are off', description: 'Seen on the October report.', recordId: 12 }));
 
-    expect(provider.createIssue).toHaveBeenCalledWith({ projectKey: 'NW', issueType: 'Bug', summary: 'Totals are off', description: 'Seen on the October report.\n\nVocion request #12: https://vocion.example/w/acme/dashboard/work/12', labels: undefined, priority: undefined });
+    expect(provider.createIssue).toHaveBeenCalledWith({ projectKey: 'NW', issueType: 'Bug', summary: 'Totals are off', description: 'Seen on the October report.\n\nVocion record #12: https://vocion.example/w/acme/dashboard/work/12', labels: undefined, priority: undefined });
     expect(out).toMatchObject({ created: true, key: 'NW-20', objectId: 12 });
     expect(notes.lines[0]).toMatch(/Filed NW-20/);
 
@@ -70,8 +73,8 @@ describe('tracker.create_issue', () => {
     await expect(trackerCreateIssueAction.precheck!(ctx, parse({ issueType: 'Bug', summary: 'Totals', description: 'd' }))).resolves.toBeUndefined();
   });
 
-  it('dedups on the request, else on the summary', () => {
-    expect(trackerCreateIssueAction.dedupKeyFor!(parse({ issueType: 'Bug', summary: 'Totals are off', description: 'd', requestId: 12 }))).toBe(trackerCreateIssueAction.dedupKeyFor!(parse({ issueType: 'Task', summary: 'Report totals', description: 'e', requestId: 12 })));
+  it('dedups on the record, else on the summary', () => {
+    expect(trackerCreateIssueAction.dedupKeyFor!(parse({ issueType: 'Bug', summary: 'Totals are off', description: 'd', recordId: 12 }))).toBe(trackerCreateIssueAction.dedupKeyFor!(parse({ issueType: 'Task', summary: 'Report totals', description: 'e', recordId: 12 })));
     expect(trackerCreateIssueAction.dedupKeyFor!(parse({ issueType: 'Bug', summary: 'Totals are off', description: 'd' }))).toBe(trackerCreateIssueAction.dedupKeyFor!(parse({ issueType: 'Bug', summary: 'totals are off ', description: 'e' })));
   });
 });
@@ -109,10 +112,10 @@ describe('tracker.update_issue', () => {
   });
 
   it('writes the fields, keeps what was there, and Undo restores it and removes the link it added', async () => {
-    const input = parse({ key: 'NW-7', priority: 'High', labels: ['a', 'factory'], remoteLink: { url: 'https://vocion.example/w/acme/dashboard/work/12', title: 'Request #12' } });
+    const input = parse({ key: 'NW-7', priority: 'High', labels: ['a', 'intake'], remoteLink: { url: 'https://vocion.example/w/acme/dashboard/work/12', title: 'Request #12' } });
     const out = await trackerUpdateIssueAction.execute(ctx, input);
 
-    expect(provider.updateIssue).toHaveBeenCalledWith('NW-7', { priority: 'High', labels: ['a', 'factory'], fixVersion: undefined, remoteLink: { url: 'https://vocion.example/w/acme/dashboard/work/12', title: 'Request #12' } });
+    expect(provider.updateIssue).toHaveBeenCalledWith('NW-7', { priority: 'High', labels: ['a', 'intake'], fixVersion: undefined, remoteLink: { url: 'https://vocion.example/w/acme/dashboard/work/12', title: 'Request #12' } });
     expect(out).toMatchObject({ updated: true, previous: { priority: 'Low', labels: ['a'], remoteLinkId: '9001' } });
 
     await expect(trackerUpdateIssueAction.undo!(ctx, input, out)).resolves.toMatchObject({ restored: true });

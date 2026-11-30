@@ -24,7 +24,7 @@ function field(over: Partial<PageField> & Pick<PageField, 'key'>): PageField {
   return { label: over.key, format: 'text', total: false, priority: 1, hideWhenConstant: false, hideWhenEmpty: true, detail: false, ...over } as PageField;
 }
 
-/** As templates/plugins/software-factory/pages/work.yaml declares them. */
+/** A work card's fields: a picture, a state, a live line, two sentences and two chips. Fictional row. */
 const FIELDS: PageField[] = [
   field({ key: 'title', from: 'name' }),
   field({ key: 'visual', from: 'meta.visual', format: 'image' }),
@@ -54,14 +54,14 @@ const ROW: PageRow = {
     problem: 'Select several documents in the library and star, archive or copy all their share links in one move, with Undo.',
     workLine: 'QA is reviewing the pull request. No action needed from you · today',
     costLine: '$6.16 so far',
-    product: 'StampSend',
+    product: 'Ledger',
   },
 } as PageRow;
 
 function mount(width: number) {
   return render(
     <div style={{ width }}>
-      <PageBlocks rows={[ROW]} fields={FIELDS} primary={PRIMARY} now={NOW.getTime()} rowLink="/dashboard/p/feature/{id}" />
+      <PageBlocks rows={[ROW]} fields={FIELDS} primary={PRIMARY} now={NOW.getTime()} rowLink="/dashboard/objects/{id}" />
     </div>,
   );
 }
@@ -106,7 +106,7 @@ describe('the Work card on a phone', () => {
       expect(p.textContent?.trim().endsWith('·')).toBe(false);
     }
 
-    expect(lines[0]).toContain('$6.16 so far · StampSend');
+    expect(lines[0]).toContain('$6.16 so far · Ledger');
   });
 });
 

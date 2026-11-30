@@ -121,7 +121,7 @@ describe('the stall clock and the next steps', () => {
 describe('objectives gain a kind', () => {
   it('reads a goal objective, and a setup exactly as before', () => {
     const goal = { kind: 'goal', goalId: 12, state: 'running', startedAt: NOW.toISOString() };
-    const setup = { kind: 'setup', plugin: 'software-factory', state: 'running', startedAt: NOW.toISOString() };
+    const setup = { kind: 'setup', plugin: 'finance', state: 'running', startedAt: NOW.toISOString() };
 
     expect(readObjective(goal)).toEqual(goal);
     expect(readObjective({ ...goal, goalId: 'twelve' })).toBeNull();

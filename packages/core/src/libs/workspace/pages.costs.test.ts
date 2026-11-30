@@ -2,8 +2,8 @@ import type { PageRow } from './pages';
 import { describe, expect, it } from 'vitest';
 import { applyFilter, computeSeries, computeStat, computeTotals, formatMoney, groupRows, PageManifestSchema, sinceStart } from './pages';
 
-// What the software factory's cost pages needed from the list archetype, and
-// nothing a workspace could not use for a sales pipeline: a `sum` stat that
+// What a cost page needs from the list archetype, and nothing a workspace
+// could not use for a sales pipeline: a `sum` stat that
 // renders as money, a `since` window on a filter, a total under a column,
 // a group per tag when the field is a list, and a strip of figures by week.
 
@@ -32,7 +32,7 @@ describe('money', () => {
   });
 
   it('the manifest accepts sum and money on a stat, and refuses a since with no window', () => {
-    const base = { slug: 'costs', title: 'Costs', archetype: 'list', source: { kind: 'objects', objectType: 'request' } };
+    const base = { slug: 'costs', title: 'Costs', archetype: 'list', source: { kind: 'objects', objectType: 'deal' } };
 
     expect(PageManifestSchema.safeParse({ ...base, stats: [{ label: 'Spent', kind: 'sum', field: 'meta.actualCents', format: 'money', hideWhenZero: false }] }).success).toBe(true);
     expect(PageManifestSchema.safeParse({ ...base, stats: [{ label: 'Spent', kind: 'sum', field: 'meta.actualCents', where: { field: 'meta.at', op: 'since', value: 'month' }, hideWhenZero: false }] }).success).toBe(true);
@@ -214,7 +214,7 @@ describe('series', () => {
   });
 
   it('is part of the manifest, bounded', () => {
-    const base = { slug: 'floor', title: 'Floor', archetype: 'list', source: { kind: 'objects', objectType: 'engineering_task' } };
+    const base = { slug: 'floor', title: 'Floor', archetype: 'list', source: { kind: 'objects', objectType: 'work_order' } };
     const ok = PageManifestSchema.safeParse({ ...base, series: [{ label: 'Per week', dateField: 'meta.costUpdatedAt', measures: [{ label: 'Actual', field: 'meta.actualCents' }] }] });
 
     expect(ok.success).toBe(true);

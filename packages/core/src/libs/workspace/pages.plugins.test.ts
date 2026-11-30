@@ -117,122 +117,8 @@ describe('plugin pages', () => {
     expect(readWorkspacePageContent(guide!)).toContain('# How the wiki works');
   });
 
-  it('Work is one queue over the request noun, read as four lanes', () => {
-    workspace('plugins: [software-factory]\n');
-    const { pages, issues } = readWorkspacePages();
-    const work = pages.find(p => p.slug === 'work');
-
-    // Work replaced the Backlog, Recommendations and the Factory floor. Those
-    // were three views of one thing. The outcome is the row, and the seven
-    // internal states are read as the four lanes a person manages, by the
-    // named derivation rather than by the manifest.
-    expect(issues).toEqual([]);
-    expect(work?.origin).toBe('plugin:software-factory');
-    expect(work?.archetype).toBe('list');
-    expect(work?.source).toEqual({ kind: 'objects', objectType: 'request' });
-    expect(work?.derive).toBe('workQueue');
-    expect(work?.groupBy).toBe('meta.lane');
-    expect(work?.sort).toEqual({ field: 'meta.order', dir: 'asc' });
-    // The row IS the drill-down; the "Report" affordance beside it is gone.
-    expect(work?.rowLink).toBe('/dashboard/p/feature/{id}');
-    expect(work?.rowActions).toEqual([]);
-  });
-
-  it('Work carries no figures on top, because each tab counts itself', () => {
-    workspace('plugins: [software-factory]\n');
-    const { pages } = readWorkspacePages();
-    const work = pages.find(p => p.slug === 'work');
-
-    // The four-figure top line was three of the same numbers the tabs now
-    // carry, said twice, over a queue two of them had already summarised.
-    expect(work?.stats ?? []).toEqual([]);
-    expect(work?.groupsAs).toBe('tabs');
-    expect(work?.groupBy).toBe('meta.lane');
-    // Blocks, not a table: sixteen columns on a phone was a sideways scroll.
-    expect(work?.layout).toBe('block');
-  });
-
-  it('a Work row is about five things, and says why in words', () => {
-    workspace('plugins: [software-factory]\n');
-    const { pages } = readWorkspacePages();
-    const work = pages.find(p => p.slug === 'work');
-    const keys = work?.fields?.map(f => f.key) ?? [];
-
-    // The outcome, why it is here, what is happening to it, which product,
-    // what it costs. Plus the rank and the conditional facts, both of which
-    // draw nothing when there is nothing to say — and the picture, which is
-    // drawn rather than said.
-    // No fact row of internals under the card: every field is on the row's one line, or it is not on the page (Chris, 2026-09-25).
-    // `now` is what is running for it this minute, in progress only (2026-09-30).
-    expect(keys).toEqual(['title', 'visual', 'status', 'blocked', 'unmet', 'now', 'summary', 'detail', 'why', 'cost', 'product']);
-    // Every field sits in the subtitle so the uppercase fact list never
-    // draws: five labels a person reads past to reach five values. The
-    // picture is the one exception, and it is not in the fact list either —
-    // it leads the block, because "PREVIEW" over a thumbnail is a caption
-    // saying what a person can already see.
-    // What it is, the user problem, and what it needs — nothing else on the row (Chris, 2026-09-25).
-    expect(work?.primary).toEqual({ field: 'title', thumb: 'visual', subtitle: ['status', 'blocked', 'now', 'unmet', 'summary', 'detail', 'why', 'cost', 'product'] });
-
-    // Sixteen fields became these. The record's own vocabulary is gone.
-    // `status` is the derived badge — "Blocked", "Decide" — never the
-    // record's own `state`, which is where `triaged` and `in_scope` live.
-    for (const gone of ['state', 'decision', 'proposed', 'kind', 'severity', 'size', 'channel', 'tasks', 'estimate', 'actual', 'asked', 'decided', 'reason']) {
-      expect(keys).not.toContain(gone);
-    }
-  });
-
-  it('every Work row carries a reason in human words, never a code and never a bare priority', () => {
-    workspace('plugins: [software-factory]\n');
-    const { pages } = readWorkspacePages();
-    const work = pages.find(p => p.slug === 'work');
-    const keys = work?.fields?.map(f => f.key) ?? [];
-
-    // A number like 62 explains nothing, and neither does `manual_toil`. The
-    // codes are still the closed list underneath; the row reads the sentence
-    // the derivation built from them, and a row with no reason says nothing
-    // at all rather than "not recorded".
-    expect(keys).toContain('why');
-    expect(work?.fields?.find(f => f.key === 'why')).toMatchObject({ from: 'meta.whyLine' });
-    expect(work?.fields?.some(f => f.from === 'meta.why')).toBe(false);
-    expect(work?.fields?.some(f => f.from === 'meta.priority')).toBe(false);
-    expect(keys).not.toContain('priority');
-  });
-
-  it('ships three pages a product exec decides from, the hidden work item, and Runs and Engines under More', () => {
-    workspace('plugins: [software-factory]\n');
-    const { pages, issues } = readWorkspacePages();
-    const mine = pages.filter(p => p.origin === 'plugin:software-factory');
-
-    expect(issues).toEqual([]);
-    // The loop a person actually walks: what I own (Products), what is
-    // happening to it (Work), what reached production (Releases). Nothing
-    // else. Factory, Factory log, Performance and Guide explained the machine
-    // and were removed on 2026-09-24; the machine can be complicated, the
-    // product cannot be.
-    // Runs came back under More on 2026-09-28 (Chris: "a log of runs with
-    // active and historical run detail pages … fail clearly so we can attach
-    // and fix"): the machine's record, one tap away, never in the main nav.
-    // Engines came under More on 2026-10-23 (Jamie: the engine scoreboard in the
-    // platform): each engine side by side, beside the runs it summarises.
-    expect(mine.map(p => p.slug).sort()).toEqual(['configure', 'engines', 'feature', 'products', 'releases', 'runs', 'work']);
-    expect(mine.every(p => p.nav.section === 'Software factory')).toBe(true);
-    expect(mine.filter(p => !p.nav.hidden && !p.nav.secondary).map(p => p.slug)).toEqual(['products', 'work', 'releases']);
-    expect(mine.filter(p => p.nav.secondary).map(p => p.slug).sort()).toEqual(['configure', 'engines', 'runs']);
-    // Only the per-record work item stays off the nav: it is reached from the
-    // row that names it.
-    expect(mine.filter(p => p.nav.hidden).map(p => p.slug)).toEqual(['feature']);
-    // The live pages: Work's states move as workers claim and finish, and a
-    // product's overview follows its requests, releases and environments.
-    expect(mine.filter(p => p.live).map(p => p.slug).sort()).toEqual(['products', 'runs', 'work']);
-
-    // The pages that were merged or cut away are gone, not hidden.
-    for (const slug of ['activity', 'factory', 'guide', 'performance', 'backlog', 'recommendations', 'factory-floor', 'product-board', 'costs', 'factory-log', 'team-report', 'portfolio', 'changelog']) {
-      expect(pages.find(p => p.slug === slug)).toBeUndefined();
-    }
-  });
-
-  it('Configure is declared as blocks: seven tabs, Repos first, and four sidebar blocks, drawn by core', () => {
-    workspace('plugins: [software-factory]\n');
+  it('Configure is declared as blocks: its tabs and four sidebar blocks, drawn by core', () => {
+    workspace('plugins: [finance]\n');
     const { pages, issues } = readWorkspacePages();
     const configure = pages.find(p => p.slug === 'configure');
 
@@ -240,113 +126,21 @@ describe('plugin pages', () => {
     // Chris, 2026-09-30: "make this page better: main block with sidebar
     // blocks. or tabs." The page names the plugin's relations; core reads
     // them for whichever plugin ships it (features/dashboard/configure).
+    expect(configure?.origin).toBe('plugin:finance');
     expect(configure?.archetype).toBe('configure');
-    expect(configure?.configure?.tabs.map(t => t.kind)).toEqual(['records', 'seats', 'skills', 'automations', 'trust', 'learned', 'measures']);
+    expect(configure?.configure?.tabs.map(t => t.kind)).toEqual(['seats', 'skills', 'automations', 'trust', 'learned', 'measures']);
     expect(configure?.configure?.aside.map(a => a.kind)).toEqual(['setup', 'health', 'attention', 'changes']);
+    expect(configure?.nav).toMatchObject({ section: 'Finance', secondary: true });
     // The collapsed "How … is doing" disclosure is what this page replaced.
     expect(configure?.pluginPanel).toBe(false);
   });
 
-  it('Products reads as a product card, not as a document', () => {
-    workspace('plugins: [software-factory]\n');
-    const { pages } = readWorkspacePages();
-    const products = pages.find(p => p.slug === 'products');
-
-    // The page answers one question, and says so in one line rather than in a
-    // paragraph explaining itself.
-    expect(products?.description).toBe('How are my products doing?');
-
-    // EVERY field sits in the subtitle. A block draws its remaining fields as
-    // a definition list with an uppercase heading over each value — OUR
-    // PRICE, LAST SHIPPED, OPEN WORK — which asks a reader past five labels
-    // to reach five values, and filled a phone screen with two products.
-    const drawn = (products?.fields ?? []).filter(f => !f.detail).map(f => f.key);
-    const subtitle = products?.primary?.subtitle ?? [];
-
-    // The card (products red team, 2026-09-28), in the order the questions
-    // are asked: what it is for, what needs you, what is underway, what last
-    // shipped, and then quietly its stage and health.
-    expect(products?.primary?.thumb).toBe('icon');
-    expect(subtitle).toEqual(['tagline', 'attention', 'inProgress', 'backlog', 'workNone', 'latest', 'latestWhen', 'stage', 'health', 'deps']);
-    expect(products?.derive).toBe('productBoard');
-    expect(products?.pluginPanel).toBe(false);
-    // The name opens the product's overview; each line opens its own place.
-    expect(products?.rowLink).toBe('/dashboard/p/products/{id}');
-
-    const byKey = (k: string) => (products?.fields ?? []).find(f => f.key === k);
-
-    expect(byKey('attention')?.href).toEqual(['/dashboard/p/work?product={meta.slug}#{meta.attentionTab}', '/dashboard/p/products/{id}']);
-    expect(byKey('inProgress')?.href).toBe('/dashboard/p/work?product={meta.slug}#in-progress');
-    expect(byKey('backlog')?.href).toBe('/dashboard/p/work?product={meta.slug}#proposed');
-    expect(byKey('latest')?.href).toBe('/dashboard/p/releases/{meta.latestReleaseId}');
-    // Lifecycle is not a badge with a warning tone: "dogfood" is a stage.
-    expect(byKey('stage')?.format).toBe('text');
-    expect(byKey('stage')?.from).toBe('meta.lifecycle');
-    // The ⋯ keeps the occasional places; "Product record" is gone.
-    expect(products?.rowActionsAs).toBe('menu');
-    expect(products?.rowActions.map(a => a.label)).toEqual(['All releases', 'Wiki', 'Edit fields and history']);
-
-    for (const key of drawn) {
-      expect(key === products?.primary?.field || key === products?.primary?.thumb || subtitle.includes(key), `${key} is not in the subtitle`).toBe(true);
-    }
-  });
-
-  it('Products is the one product page, and says where its counters came from', () => {
-    workspace('plugins: [software-factory]\n');
-    const { pages } = readWorkspacePages();
-    const products = pages.find(p => p.slug === 'products');
-    const releases = pages.find(p => p.slug === 'releases');
-
-    // Products absorbed the portfolio and the Product board, which were two
-    // weaker copies of one page.
-    expect(products?.source).toEqual({ kind: 'objects', objectType: 'product' });
-    expect(products?.nav).toMatchObject({ section: 'Software factory', order: 1, secondary: false });
-    expect(readWorkspacePageContent(products!)).toContain('monitoring not connected');
-    // Releases came ON to the nav: what reached production, and what happened
-    // to it afterwards, is a question a person asks daily — it is not
-    // forensic. It is the one net-new top-level surface.
-    expect(releases?.source).toEqual({ kind: 'objects', objectType: 'release' });
-    expect(releases?.sort).toEqual({ field: 'meta.releasedAt', dir: 'desc' });
-    expect(releases?.nav).toMatchObject({ section: 'Software factory', order: 3, hidden: false, secondary: false });
-  });
-
-  it('Releases is a feed of what changed, and each release opens its own page', () => {
-    workspace('plugins: [software-factory]\n');
-    const releases = readWorkspacePages().pages.find(p => p.slug === 'releases')!;
-
-    expect(releases.description).toBe('Recent product changes, verification, and announcements.');
-    expect(releases.pluginPanel).toBe(false);
-    expect(releases).toMatchObject({ layout: 'feed', derive: 'releaseFeed', groupBy: 'meta.releaseDayLabel', rowLink: '/dashboard/p/releases/{id}' });
-    // The row answers the four questions; the technical record is on the
-    // release's page, not in a column.
-    expect(releases.fields!.map(f => f.from)).toEqual(['meta.headline', 'meta.versionShort', 'meta.context', 'meta.summary', 'meta.verification', 'meta.verificationLine', 'meta.communication', 'meta.attention']);
-
-    for (const gone of ['meta.commitSha', 'meta.deployRunUrl', 'meta.estimateCents', 'meta.actualCents', 'meta.notesSource', 'meta.sizeClass', 'meta.announcement']) {
-      expect(releases.fields!.some(f => f.from === gone)).toBe(false);
-    }
-
-    expect(releases.views!.map(v => v.key)).toEqual(['releases', 'attention', 'deployments']);
-    // Timeframed, and an issue is not a missing check.
-    expect(releases.stats!.map(s => s.label)).toEqual(['Releases, last 30 days', 'Issues detected, last 30 days', 'Verification missing, last 30 days']);
-    expect(releases.queryFilters).toEqual([{ param: 'product', field: 'meta.product', label: 'Product', picker: { labelFrom: 'meta.productName' } }]);
-    expect(releases.recordPage?.kind).toBe('release');
-
-    // The product overview's layout is the page's own declaration.
-    const products = readWorkspacePages().pages.find(p => p.slug === 'products')!;
-
-    expect(products.recordPage).toMatchObject({ kind: 'product', folded: ['engineering'] });
-    expect(products.recordPage?.kind === 'product' && products.recordPage.sections?.slice(0, 3)).toEqual(['doing', 'needs', 'moving']);
-    expect(Object.keys(releases.recordPage!.actions).sort()).toEqual(['draft', 'publish', 'review']);
-  });
-
-  it('a feed and a record page are declared, not implied', () => {
-    const base = { slug: 'r', title: 'R', archetype: 'list', source: { kind: 'objects', objectType: 'release' }, fields: [{ key: 'a' }] };
+  it('a feed is declared, not implied', () => {
+    const base = { slug: 'r', title: 'R', archetype: 'list', source: { kind: 'objects', objectType: 'shipment' }, fields: [{ key: 'a' }] };
 
     expect(PageManifestSchema.safeParse({ ...base, layout: 'feed', feed: { summary: 'a' } }).success).toBe(true);
     expect(PageManifestSchema.safeParse({ ...base, layout: 'feed', feed: { summary: 'missing' } }).success).toBe(false);
     expect(PageManifestSchema.safeParse({ ...base, feed: { summary: 'a' } }).success).toBe(false);
-    expect(PageManifestSchema.safeParse({ ...base, recordPage: { kind: 'release' } }).success).toBe(true);
-    expect(PageManifestSchema.safeParse({ ...base, source: { kind: 'agents' }, recordPage: { kind: 'release' } }).success).toBe(false);
   });
 
   it('a workspace page with the same slug replaces the plugin\'s', () => {
@@ -382,38 +176,38 @@ describe('plugin pages', () => {
   describe('a project\'s own plugins', () => {
     it('contribute their pages when the mounted workspace has none on', () => {
       workspace('');
-      const { pages, issues } = readWorkspacePages({ enabledPlugins: ['software-factory'] });
-      const work = pages.find(p => p.slug === 'work');
+      const { pages, issues } = readWorkspacePages({ enabledPlugins: ['production-watch'] });
+      const incidents = pages.find(p => p.slug === 'incidents');
 
       expect(issues).toEqual([]);
-      expect(work?.origin).toBe('plugin:software-factory');
-      expect(pagePlugin(work!)).toBe('software-factory');
+      expect(incidents?.origin).toBe('plugin:production-watch');
+      expect(pagePlugin(incidents!)).toBe('production-watch');
       expect(pages.map(p => p.slug)).not.toContain('wiki');
     });
 
     it('load beside the mounted workspace\'s plugins, each plugin once', () => {
       workspace('plugins: [wiki]\n');
-      const { pages, issues } = readWorkspacePages({ enabledPlugins: ['wiki', 'software-factory'] });
+      const { pages, issues } = readWorkspacePages({ enabledPlugins: ['wiki', 'production-watch'] });
 
       expect(issues).toEqual([]);
       expect(pages.filter(p => p.slug === 'wiki')).toHaveLength(1);
       expect(pages.find(p => p.slug === 'wiki')?.origin).toBe('plugin:wiki');
-      expect(pages.find(p => p.slug === 'work')?.origin).toBe('plugin:software-factory');
+      expect(pages.find(p => p.slug === 'incidents')?.origin).toBe('plugin:production-watch');
     });
 
     it('still yield to a same-slug workspace page', () => {
-      workspace('', { 'pages/work.yaml': 'slug: work\ntitle: Our work\narchetype: markdown\n' });
-      const work = readWorkspacePages({ enabledPlugins: ['software-factory'] }).pages.filter(p => p.slug === 'work');
+      workspace('', { 'pages/incidents.yaml': 'slug: incidents\ntitle: Our incidents\narchetype: markdown\n' });
+      const incidents = readWorkspacePages({ enabledPlugins: ['production-watch'] }).pages.filter(p => p.slug === 'incidents');
 
-      expect(work).toHaveLength(1);
-      expect(work[0]?.origin).toBe('workspace');
-      expect(work[0]?.title).toBe('Our work');
+      expect(incidents).toHaveLength(1);
+      expect(incidents[0]?.origin).toBe('workspace');
+      expect(incidents[0]?.title).toBe('Our incidents');
     });
 
     it('are read even with no workspace mounted at all', () => {
       delete process.env.WORKSPACE_PATH;
 
-      expect(readWorkspacePages({ enabledPlugins: ['software-factory'] }).pages.find(p => p.slug === 'work')?.origin).toBe('plugin:software-factory');
+      expect(readWorkspacePages({ enabledPlugins: ['production-watch'] }).pages.find(p => p.slug === 'incidents')?.origin).toBe('plugin:production-watch');
     });
 
     it('report a plugin this core no longer ships instead of throwing', () => {
@@ -428,7 +222,7 @@ describe('plugin pages', () => {
       workspace('plugins: [wiki]\n');
 
       expect(readWorkspacePages().pages.map(p => p.slug)).toEqual(readWorkspacePages({}).pages.map(p => p.slug));
-      expect(readWorkspacePages().pages.map(p => p.slug)).not.toContain('work');
+      expect(readWorkspacePages().pages.map(p => p.slug)).not.toContain('incidents');
     });
   });
 
@@ -438,12 +232,12 @@ describe('plugin pages', () => {
   describe('a folder that is another project\'s', () => {
     it('contributes neither its pages nor its plugins\' when mounted is false', () => {
       workspace('plugins: [wiki]\n', { 'pages/ours.yaml': 'slug: ours\ntitle: Ours\narchetype: markdown\n' });
-      const { pages, issues } = readWorkspacePages({ enabledPlugins: ['software-factory'], mounted: false });
+      const { pages, issues } = readWorkspacePages({ enabledPlugins: ['production-watch'], mounted: false });
 
       expect(issues).toEqual([]);
       expect(pages.map(p => p.slug)).not.toContain('ours');
       expect(pages.map(p => p.slug)).not.toContain('wiki');
-      expect(pages.find(p => p.slug === 'work')?.origin).toBe('plugin:software-factory');
+      expect(pages.find(p => p.slug === 'incidents')?.origin).toBe('plugin:production-watch');
     });
 
     it('is read in full for the project it belongs to, and by default', () => {
@@ -457,17 +251,17 @@ describe('plugin pages', () => {
       workspace('plugins: [wiki]\n', { 'pages/ours.yaml': 'slug: ours\ntitle: Ours\narchetype: markdown\n' });
       const mine = mkdtempSync(join(tmpdir(), 'pages-own-'));
       dirs.push(mine);
-      writeFileSync(join(mine, 'workspace.yaml'), 'version: 1\norgId: u\nname: u\nplugins: [software-factory]\n');
+      writeFileSync(join(mine, 'workspace.yaml'), 'version: 1\norgId: u\nname: u\nplugins: [production-watch]\n');
       mkdirSync(join(mine, 'pages'));
-      writeFileSync(join(mine, 'pages', 'work.yaml'), 'slug: work\ntitle: Work\narchetype: markdown\n');
-      const { pages } = readWorkspacePages({ enabledPlugins: ['software-factory'], mounted: false, dir: mine });
+      writeFileSync(join(mine, 'pages', 'incidents.yaml'), 'slug: incidents\ntitle: Incidents\narchetype: markdown\n');
+      const { pages } = readWorkspacePages({ enabledPlugins: ['production-watch'], mounted: false, dir: mine });
 
       expect(pages.map(p => p.slug)).not.toContain('ours');
-      expect(pages.find(p => p.slug === 'work')?.origin).toBe('workspace');
-      expect(pages.find(p => p.slug === 'work')?.sourceDir).toBe(join(mine, 'pages'));
-      // It keeps the plugin's place in the nav (Work under Software factory).
-      expect(pages.find(p => p.slug === 'work')?.overrides).toBe('plugin:software-factory');
-      expect(pagePlugin(pages.find(p => p.slug === 'work')!)).toBe('software-factory');
+      expect(pages.find(p => p.slug === 'incidents')?.origin).toBe('workspace');
+      expect(pages.find(p => p.slug === 'incidents')?.sourceDir).toBe(join(mine, 'pages'));
+      // It keeps the plugin's place in the nav (Incidents under Production Watch).
+      expect(pages.find(p => p.slug === 'incidents')?.overrides).toBe('plugin:production-watch');
+      expect(pagePlugin(pages.find(p => p.slug === 'incidents')!)).toBe('production-watch');
     });
 
     it('a project with no plugins of its own sees nothing under a foreign mount', () => {

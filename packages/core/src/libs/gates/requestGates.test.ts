@@ -1,19 +1,18 @@
 /**
- * THE REQUEST'S DECLARED GATES (backlog 011).
+ * DECLARED GATES ON AN INTAKE TYPE (backlog 011).
  *
  * `still-missing`, `contract-met` and `shown` were TypeScript (gapGate.ts,
- * doneGate.ts) until 2026-09-25; they are lines in the request type's
- * `gates:` now, and these are the same cases run against the YAML the plugin
- * ships — so a change to the wording or the thresholds is a change to the
- * manifest, and this file says whether the refusals still fire.
+ * doneGate.ts) until 2026-09-25; a type declares them as lines in its
+ * `gates:` now. These cases run them against a fictional `ticket` type's
+ * gates, written below in the manifest grammar a plugin uses: a check that
+ * ages (`maxAgeDays`), a closed finding with a message per value
+ * (`valueMessages`), every item of a list (`allItems`), one of several
+ * proofs on a condition (`if` + `anyOf`), and the proposal-ready bar.
  */
 import type { Principal } from '@/services/authz';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import { evaluateGates, gateRefusal } from '@/libs/gates/handoffGate';
-import { loadPlugin } from '@/libs/workspace/plugins';
 
 vi.mock('@/libs/DB');
 
@@ -23,15 +22,79 @@ const { forgetCachedObjectTypes } = await import('@/libs/actions/objects-propose
 const { proposeAction } = await import('@/services/ActionService');
 
 const NOW = new Date('2026-09-24T12:00:00Z');
-// The YAML the plugin ships, as written — the manifest under test.
-const GATES = (parse(readFileSync(join(loadPlugin('software-factory').sourcePath, 'objects/request/type.yaml'), 'utf8')) as { gates: Parameters<typeof evaluateGates>[0] }).gates;
+// The fictional type's gates, as a plugin would declare them.
+const GATES = (parse(`
+gates:
+  - name: proposal-ready
+    when: {field: status, becomes: [candidate]}
+    producedBy: product-manager
+    require:
+      - {field: offering, present: true, message: name the offering this is for}
+      - {field: story, present: true, message: 'write the story as one person in their words'}
+      - {field: outcome, present: true, message: say what the person can do afterwards}
+      - {field: acceptance, minItems: 3, message: write three to six acceptance lines a person can check on the screen or in a named test}
+      - {field: mainRisk, present: true, message: name the one thing most likely to go wrong, in a sentence}
+      - {field: visuals.surfaceUrl, present: true, message: name the live page this changes}
+      - {field: whyNote, present: true, message: 'say why this does not exist yet'}
+  - name: still-missing
+    when: {field: state, becomes: [in_scope, building]}
+    producedBy: product-manager
+    require:
+      - field: gapCheck.checkedAt
+        present: true
+        maxAgeDays: 14
+        missingMessage: >-
+          nobody has checked this is still missing. Look at the running product,
+          then record gapCheck.finding as one of add (none of it exists), modify
+          (part of it already ships) or none (it all ships), with gapCheck.how and
+          gapCheck.checkedAt
+        message: >-
+          the gap was last checked {days} days ago. Look again before work starts,
+          and re-stamp gapCheck.checkedAt with what you find
+      - field: gapCheck.finding
+        oneOf: [add]
+        missingMessage: >-
+          nobody has checked this is still missing. Record gapCheck.finding as one
+          of add (none of it exists), modify (part of it already ships) or none
+          (it all ships)
+        message: 'gapCheck.finding is "{value}", which is not one of add, modify or none'
+        valueMessages:
+          none: >-
+            the gap check found this already ships. Close it with an honest answer
+            saying where it landed and when
+          modify: >-
+            the gap check found part of this already ships. Narrow the ticket to
+            the part that does not, then check the narrowed ask again
+  - name: contract-met
+    when: {field: state, becomes: [shipped, accepted, released, answered]}
+    producedBy: qa
+    require:
+      - field: acceptance
+        allItems: {field: met, equals: true, label: statement}
+        message: >-
+          {unmet} of {total} acceptance criteria are not met — {first}. Check each
+          one against the running product and record the evidence
+  - name: shown
+    when: {field: state, becomes: [shipped, accepted, released]}
+    producedBy: qa
+    require:
+      - field: visuals
+        if: {field: surface, oneOf: [ui, flow]}
+        anyOf:
+          - {field: visuals.afterArtifactIds, minItems: 1}
+          - {field: visuals.noVisualReason, present: true}
+        message: >-
+          this is a visible change and nothing shows what it looks like now.
+          Capture an after-shot from the running product, or record why there is
+          nothing to show in visuals.noVisualReason
+`) as { gates: Parameters<typeof evaluateGates>[0] }).gates;
 
 function refusal(current: Record<string, unknown>, set: Record<string, unknown>): string | undefined {
   const f = evaluateGates(GATES.filter(g => ['still-missing', 'contract-met', 'shown'].includes(g.name)), current, set, NOW);
-  return f ? gateRefusal(f, 'Request') : undefined;
+  return f ? gateRefusal(f, 'Ticket') : undefined;
 }
 
-describe('still-missing — nobody plans a request without checking it is still missing', () => {
+describe('still-missing — nobody plans a ticket without checking it is still missing', () => {
   const FRESH = { finding: 'add', how: 'send-api serves no /send route', checkedAt: '2026-09-23T12:00:00Z' };
 
   it('says nothing about a state that is not a commitment of anyone\'s time, or about a write that moves no state', () => {
@@ -42,7 +105,7 @@ describe('still-missing — nobody plans a request without checking it is still 
     expect(refusal({}, { priority: 80 })).toBeUndefined();
   });
 
-  it('refuses planning a request nobody has re-checked, and guards dispatch the same way', () => {
+  it('refuses planning a ticket nobody has re-checked, and guards building the same way', () => {
     expect(refusal({}, { state: 'in_scope' })).toMatch(/nobody has checked this is still missing/);
     expect(refusal({}, { state: 'in_scope' })).toMatch(/add \(none of it exists\), modify \(part of it already ships\) or none/);
     expect(refusal({}, { state: 'building' })).toMatch(/Not moved to building/);
@@ -59,11 +122,11 @@ describe('still-missing — nobody plans a request without checking it is still 
     expect(out).toMatch(/Close it with an honest answer/);
   });
 
-  it('refuses a half-true request, and says to narrow it rather than build it', () => {
+  it('refuses a half-true ticket, and says to narrow it rather than build it', () => {
     const out = refusal({ gapCheck: { ...FRESH, finding: 'modify' } }, { state: 'in_scope' });
 
     expect(out).toMatch(/part of this already ships/);
-    expect(out).toMatch(/Narrow the request to the part that does not/);
+    expect(out).toMatch(/Narrow the ticket to the part that does not/);
   });
 
   it('refuses a check old enough to be about a different product: fourteen days pass, fifteen do not', () => {
@@ -78,16 +141,16 @@ describe('still-missing — nobody plans a request without checking it is still 
   });
 });
 
-describe('contract-met and shown — a request is not done while its contract is unmet or unseen', () => {
+describe('contract-met and shown — a ticket is not done while its contract is unmet or unseen', () => {
   it('lets a write through that is not a move into a done state', () => {
     expect(refusal({}, { priority: 80 })).toBeUndefined();
   });
 
   it('refuses done while an acceptance criterion is unmet, and names it; unchecked is unmet', () => {
-    const out = refusal({ acceptance: [{ statement: 'Every screen shows Stamp', met: false }, { statement: 'Sign-in works', met: true }] }, { state: 'shipped' });
+    const out = refusal({ acceptance: [{ statement: 'Every screen shows the new logo', met: false }, { statement: 'Sign-in works', met: true }] }, { state: 'shipped' });
 
     expect(out).toMatch(/1 of 2 acceptance criteria are not met/);
-    expect(out).toMatch(/Every screen shows Stamp/);
+    expect(out).toMatch(/Every screen shows the new logo/);
     expect(refusal({ acceptance: [{ statement: 'a' }] }, { state: 'accepted' })).toMatch(/not met/);
   });
 
@@ -172,7 +235,7 @@ describe('the declared gate, through the action a planner actually calls', () =>
     await db.delete(businessObjectTypeSchema);
     await db.delete(trustRuleSchema);
     await db.delete(autonomyPolicySchema);
-    checkedId = await seed('request', WITH_CHECK);
+    checkedId = await seed('ticket', WITH_CHECK);
     uncheckedId = await seed('errand', WITHOUT_CHECK);
   });
 
@@ -184,14 +247,14 @@ describe('the declared gate, through the action a planner actually calls', () =>
     await db.delete(autonomyPolicySchema);
   });
 
-  it('refuses to plan an unchecked request, and leaves no run behind', async () => {
-    await expect(plan('request', checkedId, { state: 'in_scope' })).rejects.toThrow(/nobody has checked this is still missing/);
+  it('refuses to plan an unchecked ticket, and leaves no run behind', async () => {
+    await expect(plan('ticket', checkedId, { state: 'in_scope' })).rejects.toThrow(/nobody has checked this is still missing/);
 
     expect(await db.select().from(actionRunSchema)).toHaveLength(0);
   });
 
   it('lets the same write through once the check rides with it', async () => {
-    const res = await plan('request', checkedId, {
+    const res = await plan('ticket', checkedId, {
       state: 'in_scope',
       gapCheck: { finding: 'add', how: 'send-api serves no /send route', checkedAt: new Date().toISOString() },
     });
@@ -206,9 +269,9 @@ describe('the declared gate, through the action a planner actually calls', () =>
   });
 });
 
-describe('proposal-ready: the bar a proposal meets at the door (Chris, 2026-09-27)', () => {
+describe('proposal-ready: the bar a proposal meets at the door (2026-09-27)', () => {
   const six = {
-    product: 'send',
+    offering: 'send',
     story: 'As someone with dozens of links, I want to type a name and find the proposal I sent last month.',
     outcome: 'Type a few letters in the library and find the document.',
     acceptance: [{ statement: 'A search box narrows the list as you type.' }, { statement: 'The count reads N of M.' }, { statement: 'No match offers Clear.' }],
@@ -223,10 +286,10 @@ describe('proposal-ready: the bar a proposal meets at the door (Chris, 2026-09-2
 
   it('refuses a thin card and names every missing piece, for the proposer to fix', async () => {
     const { proposalRefusal } = await import('@/libs/actions/objects-propose-candidate');
-    const failure = evaluateGates(GATES, {}, { product: 'send', outcome: 'Search the library.', acceptance: [{ statement: 'Search works.' }], status: 'candidate' });
+    const failure = evaluateGates(GATES, {}, { offering: 'send', outcome: 'Search the library.', acceptance: [{ statement: 'Search works.' }], status: 'candidate' });
 
     expect(failure?.gate.name).toBe('proposal-ready');
     expect(failure?.failed.map(f => f.field)).toEqual(['story', 'acceptance', 'mainRisk', 'visuals.surfaceUrl', 'whyNote']);
-    expect(proposalRefusal(failure!, 'Request')).toMatch(/^Not proposed: this request fails the "proposal-ready" bar: story: write the story as one person in their words/);
+    expect(proposalRefusal(failure!, 'Ticket')).toMatch(/^Not proposed: this ticket fails the "proposal-ready" bar: story: write the story as one person in their words/);
   });
 });

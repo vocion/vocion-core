@@ -16,7 +16,7 @@ function One() {
       <button type="button">before</button>
       <Tooltip>
         <TooltipTrigger asChild><button type="button">Apps</button></TooltipTrigger>
-        <TooltipContent>Software Factory</TooltipContent>
+        <TooltipContent>Production Watch</TooltipContent>
       </Tooltip>
     </>
   );
@@ -48,11 +48,11 @@ describe('Tooltip', () => {
     await page.getByRole('button', { name: 'before' }).click();
     await userEvent.keyboard('{Tab}');
 
-    await expect.element(page.getByRole('tooltip')).toHaveTextContent('Software Factory');
+    await expect.element(page.getByRole('tooltip')).toHaveTextContent('Production Watch');
 
     await userEvent.keyboard('{Shift>}{Tab}{/Shift}');
     await page.getByRole('button', { name: 'Apps' }).hover();
 
-    await expect.element(page.getByRole('tooltip')).toHaveTextContent('Software Factory');
+    await expect.element(page.getByRole('tooltip')).toHaveTextContent('Production Watch');
   });
 });

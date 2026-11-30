@@ -35,19 +35,19 @@ delete (globalThis as { drizzle?: unknown }).drizzle;
 const { applyWorkspace } = await import('./applier');
 const { loadWorkspace } = await import('./loader');
 
-const ORG = 'proj_offline_factory';
+const ORG = 'proj_offline_growth';
 
 /**
- * The software-factory plugin's own resources — object types, skills, a
- * team, agents, missions, automations, playbooks, trust rules — with the
- * one thing a plugin cannot ship: the accountable person.
+ * The growth-loop plugin's own resources — an object type, skills, a team,
+ * agents, missions, automations, playbooks, trust rules — with the one thing
+ * a plugin cannot ship: the accountable person.
  * @param extra - More files to write under the workspace, path → body.
  */
 function writeFixture(extra: Record<string, string> = {}): string {
   const dir = mkdtempSync(join(tmpdir(), 'cc-offline-dry-run-'));
   writeFileSync(
     join(dir, 'workspace.yaml'),
-    `version: 1\norgId: ${ORG}\nname: Offline factory\naccountableUser: owner@northwind.example\nplugins: [software-factory]\n`,
+    `version: 1\norgId: ${ORG}\nname: Offline growth\naccountableUser: owner@northwind.example\nplugins: [growth-loop]\n`,
   );
   for (const [rel, body] of Object.entries(extra)) {
     mkdirSync(join(dir, rel, '..'), { recursive: true });
@@ -65,7 +65,7 @@ afterAll(() => {
 });
 
 describe('a dry-run with no database', () => {
-  it('validates the software-factory workspace and reports what it would apply, with zero errors', async () => {
+  it('validates the growth-loop workspace and reports what it would apply, with zero errors', async () => {
     const dir = writeFixture();
     dirs.push(dir);
     const loaded = loadWorkspace(dir);

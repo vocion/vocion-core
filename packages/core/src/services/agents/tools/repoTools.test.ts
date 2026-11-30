@@ -45,11 +45,11 @@ vi.mock('@/services/repo/provider', async () => {
   return { ...actual, repoProviderFor: vi.fn(async () => provider) };
 });
 const readRecord = vi.fn(async (_o: string, id: number) => (id === 41 ? { id: 41, title: 't', typeId: 1, status: 'open', typeSlug: 'engineering_task', meta: { allowedPaths: ['src/**'] } } : null));
-vi.mock('@/libs/actions/factory-dispatch', () => ({ readRecord }));
+vi.mock('@/services/objects/recordMeta', () => ({ readRecord }));
 
 const listWorkflowRuns = vi.fn(async () => [{ id: 36001, name: 'Deploy', headSha: 'c0ffee', conclusion: 'failure', url: 'https://github.com/Acme/northwind-core/actions/runs/36001' }]);
 const runJobs = vi.fn(async () => [{ name: 'deploy', conclusion: 'failure', failedStep: 'Web app', steps: [{ name: 'npm ci', conclusion: 'success' }, { name: 'Web app', conclusion: 'failure' }] }]);
-vi.mock('@/services/factory/githubChecks', () => ({ listWorkflowRuns, runJobs }));
+vi.mock('@/services/repo/github/checks', () => ({ listWorkflowRuns, runJobs }));
 
 const { repoTools } = await import('./repoTools');
 

@@ -7,7 +7,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/libs/DB');
-vi.mock('@/services/factory/githubMerge', () => ({
+vi.mock('@/services/repo/github/merge', () => ({
   readPull: vi.fn(async () => ({ title: 'revert: build the rooms image on amd64 again (#150)', merged: true, mergedAt: '2026-01-10T16:00:00Z', state: 'closed' })),
 }));
 

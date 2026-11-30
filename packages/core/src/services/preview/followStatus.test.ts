@@ -1,10 +1,10 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/libs/DB');
-// A workspace whose requests open on a feature page, like the factory's.
+// A workspace whose incidents read by their own code.
 vi.mock('@/services/objects/recordHref', async () => {
   const { recordLinker } = await import('@/libs/workspace/recordHref');
-  const links = { pages: new Map([['request', '/dashboard/p/feature/{id}']]), workspaceSlug: null, codes: new Map([['request', 'FE'], ['engineering_task', 'TK']]) };
+  const links = { workspaceSlug: null, codes: new Map([['incident', 'INC']]) };
   return { recordLinkerForOrg: async () => recordLinker(links), recordLinksForOrg: async () => links };
 });
 
@@ -60,23 +60,26 @@ describe('where each thing a turn set moving stands (Chris, 2026-09-29)', () => 
     expect(followStateOf('cancelled')).toBe('failed');
   });
 
-  it('a run, an ask and a request each from their own row; a request follows its latest run', async () => {
-    const [run] = await db.insert(workerRunSchema).values({ orgId: ORG, agentSlug: 'engineer', status: 'running', input: { task: { request_id: '31' } } }).returning({ id: workerRunSchema.id });
+  it('a run, an ask and a record each from their own row; a record by its own status, named by its code', async () => {
+    const [run] = await db.insert(workerRunSchema).values({ orgId: ORG, agentSlug: 'engineer', status: 'running', input: { task: { task_id: 'relay-31' } } }).returning({ id: workerRunSchema.id });
     const [ask] = await db.insert(askSchema).values({ orgId: ORG, kind: 'approval', title: 'Ship the Kestrel fix?', status: 'open' } as never).returning({ id: askSchema.id });
-    const [type] = await db.insert(businessObjectTypeSchema).values({ orgId: ORG, slug: 'request', label: 'Request' }).returning({ id: businessObjectTypeSchema.id });
-    const [req] = await db.insert(businessObjectSchema).values({ id: 31, orgId: ORG, typeId: type!.id, title: 'Northwind upload', metadata: { state: 'building' } }).returning({ id: businessObjectSchema.id });
+    const [type] = await db.insert(businessObjectTypeSchema).values({ orgId: ORG, slug: 'incident', label: 'Incident' }).returning({ id: businessObjectTypeSchema.id });
+    const [inc] = await db.insert(businessObjectSchema).values({ id: 31, orgId: ORG, typeId: type!.id, title: 'Northwind upload', status: 'active', metadata: { status: 'closed' } }).returning({ id: businessObjectSchema.id });
+    const [open] = await db.insert(businessObjectSchema).values({ id: 32, orgId: ORG, typeId: type!.id, title: 'Northwind sign-in', status: 'investigating', metadata: {} }).returning({ id: businessObjectSchema.id });
 
     const out = await followStatuses(ORG, [
       { type: 'worker_run', id: String(run!.id) },
       { type: 'ask', id: String(ask!.id) },
-      { type: 'object', id: String(req!.id) },
+      { type: 'object', id: String(inc!.id) },
+      { type: 'object', id: String(open!.id) },
       { type: 'worker_run', id: '999999' },
     ]);
 
     expect(out[`worker_run:${run!.id}`]).toEqual({ state: 'running', label: 'running' });
     expect(out[`ask:${ask!.id}`]).toEqual({ state: 'waiting', label: 'awaiting approval', name: 'Ship the Kestrel fix?' });
-    // Named as the workspace names it, whatever the client guessed.
-    expect(out['object:31']).toEqual({ state: 'running', label: `running · RUN-${run!.id}`, name: 'FE-31' });
+    // Named as the workspace names it, whatever the client guessed; the status field wins over the row's.
+    expect(out['object:31']).toEqual({ state: 'done', label: 'closed', name: 'INC-31' });
+    expect(out['object:32']).toEqual({ state: 'running', label: 'investigating', name: 'INC-32' });
     // Not this org's, or not there: no dot rather than a guess.
     expect(out['worker_run:999999']).toBeUndefined();
     expect(await followStatuses('org_other', [{ type: 'worker_run', id: String(run!.id) }])).toEqual({});

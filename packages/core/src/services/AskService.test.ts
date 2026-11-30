@@ -123,10 +123,10 @@ describe('decideAsk', () => {
   it('announces the decision as an `ask.decided` event an automation can subscribe to — scalars to filter on, and the records it was about', async () => {
     const { ask } = await svc.upsertAsk({
       orgId: ORG,
-      ask: { kind: 'recommendation', title: 'Build #41?', agentSlug: 'product-manager', teamSlug: 'software-factory', groupKey: 'software-factory:batch/2026-09-21', sourceRef: 'software-factory:recommendation/41', objectRefs: svc.normaliseObjectRefs([{ type: 'request', id: 41 }]), options: svc.normaliseOptions([{ id: 'build', label: 'Build it', recommended: true }, 'Decline']) },
+      ask: { kind: 'recommendation', title: 'Brief #41?', agentSlug: 'growth-lead', teamSlug: 'growth-loop', groupKey: 'growth-loop:batch/2026-09-21', sourceRef: 'growth-loop:recommendation/41', objectRefs: svc.normaliseObjectRefs([{ type: 'growth_brief', id: 41 }]), options: svc.normaliseOptions([{ id: 'brief', label: 'Brief it', recommended: true }, 'Decline']) },
     });
 
-    const decided = await svc.decideAsk({ orgId: ORG, id: ask.id, decision: 'build', decidedBy: 'user_chris' });
+    const decided = await svc.decideAsk({ orgId: ORG, id: ask.id, decision: 'brief', decidedBy: 'user_chris' });
 
     // Fire-and-forget: the decision is written and returned first, the event follows.
     await vi.waitFor(() => expect(emitEvent).toHaveBeenCalledTimes(1));
@@ -138,15 +138,15 @@ describe('decideAsk', () => {
         askId: ask.id,
         kind: 'recommendation',
         status: 'done',
-        decision: 'build',
+        decision: 'brief',
         followUp: false,
-        agentSlug: 'product-manager',
-        teamSlug: 'software-factory',
-        groupKey: 'software-factory:batch/2026-09-21',
-        sourceRef: 'software-factory:recommendation/41',
+        agentSlug: 'growth-lead',
+        teamSlug: 'growth-loop',
+        groupKey: 'growth-loop:batch/2026-09-21',
+        sourceRef: 'growth-loop:recommendation/41',
         // The one non-scalar: what the answer is about, for the subscriber
-        // that writes it back onto the request.
-        objectRefs: [{ type: 'request', id: '41' }],
+        // that writes it back onto the record.
+        objectRefs: [{ type: 'growth_brief', id: '41' }],
         decidedBy: 'user_chris',
         decidedAt: decided.decidedAt!.toISOString(),
       },

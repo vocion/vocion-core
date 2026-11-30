@@ -79,7 +79,7 @@ describe('every shipped definition has a plain name', () => {
       if (flowRef && doc.name === `${flowRef[1]}/${flowRef[2]}`) {
         continue;
       }
-      // An automation's `label` and `doing` title its runs (`libs/factory/runTitle.ts`), so they are held to it too.
+      // An automation's `label` and `doing` title its runs (`libs/worker/runTitle.ts`), so they are held to it too.
       for (const field of ['name', 'label', 'doing'] as const) {
         if (field !== 'name' && (doc[field] === undefined || !rel.includes('/automations/'))) {
           continue;

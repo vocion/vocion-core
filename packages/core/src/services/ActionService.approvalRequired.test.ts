@@ -44,7 +44,7 @@ const MOST_PERMISSIVE = { confidence: 1, suggestedDecision: 'approve' as const }
 /** Every action that says a person decides, read off the registry before any test re-registers one. */
 const REQUIRED = listActions().filter(a => a.approvalRequired === true);
 
-/** Money, books, ads, arbitrary MCP writes, declines, outside mail and infrastructure: the kinds that must be on that list. */
+/** Money, books, ads, arbitrary MCP writes, declines, members, connections and live publishing: the kinds that must be on that list. */
 const MUST_REQUIRE = [
   'google_ads.set_budget',
   'google_ads.add_negatives',
@@ -61,10 +61,6 @@ const MUST_REQUIRE = [
   'source.connect',
   'seo.save_profile',
   'site.publish_live',
-  'deploy.release',
-  'deploy.provision',
-  'aws.mutate',
-  'credentials.write',
 ];
 
 function agent(): Principal {
@@ -111,7 +107,7 @@ afterAll(async () => {
 });
 
 describe('the registry', () => {
-  it('marks every kind that moves money, changes books or ads, writes through MCP, declines in bulk, mails outside or changes infrastructure', () => {
+  it('marks every kind that moves money, changes books or ads, writes through MCP, declines in bulk, invites, connects or publishes live', () => {
     expect(REQUIRED.map(a => a.id)).toEqual(expect.arrayContaining(MUST_REQUIRE));
   });
 });

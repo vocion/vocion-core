@@ -504,22 +504,22 @@ describe('ChatDock', () => {
     window.history.replaceState(null, '', window.location.pathname);
   });
 
-  it('beside a feature page, a turn\'s chips leave the page\'s own record out and keep the run it started (Chris, 2026-09-29)', async () => {
+  it('beside a record\'s page, a turn\'s chips leave the page\'s own record out and keep the run it started (Chris, 2026-09-29)', async () => {
     vi.mocked(client.conversations.latestForScope).mockResolvedValue({ id: 43, agentSlug: 'revops-lead', title: 'Northwind export' } as never);
     vi.mocked(client.conversations.get).mockResolvedValue({
       id: 43,
       agentSlug: 'revops-lead',
       title: 'Northwind export',
       messages: [
-        { role: 'user', content: 'approve it and build', runsJson: null, documentsJson: null, confidence: null },
+        { role: 'user', content: 'approve it and run the export', runsJson: null, documentsJson: null, confidence: null },
         {
           id: 9061,
           role: 'assistant',
-          content: 'Approved, and the build is running.',
+          content: 'Approved, and the export is running.',
           runsJson: [
-            { type: 'tool', name: 'decide_ask', output: 'Decided ask #221 "Stopped: Northwind export": approve (approved). About: request #201. It leaves Needs you now.' },
-            { type: 'tool', name: 'propose_action', input: { action_id: 'factory.dispatch_task' }, output: 'factory.dispatch_task is DONE (run #5301, confidence 0.95) — ran. Result: {"workerRunId":419,"requestId":201}' },
-            { type: 'text', text: 'Approved, and the build is running.' },
+            { type: 'tool', name: 'decide_ask', output: 'Decided ask #221 "Stopped: Northwind export": approve (approved). About: task #201. It leaves Needs you now.' },
+            { type: 'tool', name: 'browser_task', output: 'Started the export in the browser. {"browserRunId":419,"status":"running"}' },
+            { type: 'text', text: 'Approved, and the export is running.' },
           ],
           documentsJson: null,
           confidence: null,
@@ -527,10 +527,10 @@ describe('ChatDock', () => {
       ],
     } as never);
 
-    await render(wrap(<ChatDock agents={AGENTS} scopeRef={SCOPE} scopeLabel="Northwind export" defaultCollapsed={false} pageContext={{ path: '/w/acme/dashboard/p/feature/201', title: 'Northwind export' }} />));
+    await render(wrap(<ChatDock agents={AGENTS} scopeRef={SCOPE} scopeLabel="Northwind export" defaultCollapsed={false} pageContext={{ path: '/w/acme/dashboard/objects/201', title: 'Northwind export' }} />));
 
     await expect.poll(() => document.querySelectorAll('[data-follow-chip]').length).toBe(1);
-    expect(document.querySelector('[data-follow-chip="worker_run:419"]')).not.toBeNull();
+    expect(document.querySelector('[data-follow-chip="browser_run:419"]')).not.toBeNull();
     expect(document.querySelector('[data-follow-chip="object:201"]')).toBeNull();
     expect(document.querySelector('[data-follow-chip="ask:221"]')).toBeNull();
   });

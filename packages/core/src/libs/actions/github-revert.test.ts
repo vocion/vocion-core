@@ -9,7 +9,7 @@ vi.mock('@/libs/DB');
 const revertPull = vi.fn(async () => ({ revertUrl: 'https://github.com/Acme/northwind-core/pull/141' }));
 const closePull = vi.fn(async () => ({ closed: true, state: 'closed' }));
 const readPull = vi.fn(async (_org: string, url: string) => ({ title: url.endsWith('/150') ? 'revert: build the rooms image on amd64 again (#150)' : 'feat: rooms search', merged: true, mergedAt: url.endsWith('/150') ? '2026-01-10T16:00:00Z' : '2026-01-10T09:00:00Z', state: 'closed' }));
-vi.mock('@/services/factory/githubMerge', () => ({ revertPull, closePull, readPull }));
+vi.mock('@/services/repo/github/merge', () => ({ revertPull, closePull, readPull }));
 
 const { db } = await import('@/libs/DB');
 const { agentSchema, businessObjectSchema } = await import('@/models/Schema');

@@ -9,7 +9,7 @@ import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import '@/styles/global.css';
 
 vi.mock('@/libs/I18nNavigation', () => ({
-  usePathname: () => '/dashboard/p/products',
+  usePathname: () => '/dashboard/p/incidents',
   Link: ({ href, children, ...rest }: { href: string; children: React.ReactNode } & Record<string, unknown>) => <a href={href} {...rest}>{children}</a>,
 }));
 
@@ -42,7 +42,7 @@ const DETAILS = {
 const LINES: Record<string, string> = {
   'p-nw': 'Finance',
   'p-kc-deals': 'GTM · Routines',
-  'p-kc-ops': 'Software Factory',
+  'p-kc-ops': 'Production Watch',
 };
 
 function renderPicker(navigate: (href: string) => void) {
@@ -71,7 +71,7 @@ describe('the picker on a phone, several Orgs', () => {
     // Recent first; the empty one last. Each row says the apps it adds.
     const kestrel = page.getByRole('group', { name: 'Kestrel Capital' }).getByTestId('switcher-workspace').elements().map(e => e.textContent ?? '');
 
-    expect(kestrel.map(r => r.replace(/^./, '').split(/Software Factory|GTM ·/)[0])).toEqual(['Kestrel Ops', 'Deal Desk', 'Pilot']);
+    expect(kestrel.map(r => r.replace(/^./, '').split(/Production Watch|GTM ·/)[0])).toEqual(['Kestrel Ops', 'Deal Desk', 'Pilot']);
     expect(kestrel[1]).toMatch(/GTM · Routines/);
 
     if (shots) {

@@ -30,7 +30,7 @@ const { pluginEnableAction } = await import('./plugin-enable');
 const { invalidateCurrentContextShaCache } = await import('@/libs/workspace/current-version');
 
 const REVENUE = 'proj_toggle_revenue';
-const FACTORY = 'proj_toggle_factory';
+const LARKFIELD = 'proj_toggle_larkfield';
 const dirs: string[] = [];
 let prevPath: string | undefined;
 let prevMap: string | undefined;
@@ -59,14 +59,14 @@ beforeAll(async () => {
   await db.insert(tenantAccountSchema).values({ id: 'acct-toggle', name: 'MetaCTO', slug: 'metacto-toggle' });
   await db.insert(projectSchema).values([
     { id: REVENUE, accountId: 'acct-toggle', slug: 'metacto-revenue', name: 'Metacto Revenue' },
-    { id: FACTORY, accountId: 'acct-toggle', slug: 'squatch-factory', name: 'Squatch', enabledPlugins: ['software-factory'] },
+    { id: LARKFIELD, accountId: 'acct-toggle', slug: 'larkfield-ops', name: 'Larkfield Systems', enabledPlugins: ['production-watch'] },
   ]);
 });
 
 beforeEach(async () => {
-  // Squatch is applied from its folder in the workspace repo, like every
+  // Larkfield is applied from its folder in the workspace repo, like every
   // project on a self-hosted box, so a toggle never sets a bundle up for it.
-  await db.insert(workspaceVersionSchema).values({ orgId: FACTORY, sha: 'repo-sha', status: 'applied', sourcePath: '/workspace/squatch-factory', appliedBy: 'deploy' });
+  await db.insert(workspaceVersionSchema).values({ orgId: LARKFIELD, sha: 'repo-sha', status: 'applied', sourcePath: '/workspace/larkfield-ops', appliedBy: 'deploy' });
   prevPath = process.env.WORKSPACE_PATH;
   prevMap = process.env.VOCION_WORKSPACE_MAP;
   delete process.env.VOCION_WORKSPACE_MAP;
@@ -83,7 +83,7 @@ afterEach(async () => {
   while (dirs.length > 0) {
     rmSync(dirs.pop()!, { recursive: true, force: true });
   }
-  await db.update(projectSchema).set({ enabledPlugins: ['software-factory'] }).where(eq(projectSchema.id, FACTORY));
+  await db.update(projectSchema).set({ enabledPlugins: ['production-watch'] }).where(eq(projectSchema.id, LARKFIELD));
   await db.update(projectSchema).set({ enabledPlugins: [] }).where(eq(projectSchema.id, REVENUE));
   await db.delete(workspaceVersionSchema);
   invalidateCurrentContextShaCache();
@@ -93,17 +93,17 @@ describe('plugin.enable under a shared mount', () => {
   it('precheck lets another project through — its list can always be written', async () => {
     mount(REVENUE);
 
-    expect(await pluginEnableAction.precheck!({ orgId: FACTORY }, { slug: 'wiki', enabled: true })).toBeUndefined();
-    expect(await pluginEnableAction.precheck!({ orgId: FACTORY }, { slug: 'ghost', enabled: true })).toMatch(/no plugin "ghost"/);
+    expect(await pluginEnableAction.precheck!({ orgId: LARKFIELD }, { slug: 'wiki', enabled: true })).toBeUndefined();
+    expect(await pluginEnableAction.precheck!({ orgId: LARKFIELD }, { slug: 'ghost', enabled: true })).toMatch(/no plugin "ghost"/);
   });
 
   it('the card says the write is this project\'s list only, and names the repo file', async () => {
     mount(REVENUE);
-    const card = await pluginEnableAction.reviewCard!({ orgId: FACTORY }, { slug: 'wiki', enabled: true });
+    const card = await pluginEnableAction.reviewCard!({ orgId: LARKFIELD }, { slug: 'wiki', enabled: true });
 
-    expect(card.fields.find(f => f.label === 'Writes')?.value).toContain('workspace/squatch-factory/workspace.yaml');
+    expect(card.fields.find(f => f.label === 'Writes')?.value).toContain('workspace/larkfield-ops/workspace.yaml');
     expect(card.nextAction).toContain('left alone');
-    expect(card.nextAction).toContain('workspace/squatch-factory/workspace.yaml');
+    expect(card.nextAction).toContain('workspace/larkfield-ops/workspace.yaml');
 
     const own = await pluginEnableAction.reviewCard!({ orgId: REVENUE }, { slug: 'wiki', enabled: true });
 
@@ -114,15 +114,15 @@ describe('plugin.enable under a shared mount', () => {
   it('execute leaves the folder alone, changes the project\'s list, and returns the note; undo puts it back', async () => {
     const dir = mount(REVENUE, 'plugins: [wiki]\n');
     const before = manifest(dir);
-    const result = await pluginEnableAction.execute({ orgId: FACTORY, invokedBy: 'agent:orchestrator' }, { slug: 'proposals', enabled: true });
+    const result = await pluginEnableAction.execute({ orgId: LARKFIELD, invokedBy: 'agent:orchestrator' }, { slug: 'proposals', enabled: true });
 
-    expect(result).toMatchObject({ mode: 'project', applied: null, before: ['software-factory'], after: ['software-factory', 'data-rooms', 'proposals'], repoFile: 'workspace/squatch-factory/workspace.yaml' });
+    expect(result).toMatchObject({ mode: 'project', applied: null, before: ['production-watch'], after: ['production-watch', 'data-rooms', 'proposals'], repoFile: 'workspace/larkfield-ops/workspace.yaml' });
     expect(String(result.note)).toContain('applied from git');
     expect(manifest(dir)).toBe(before);
-    expect(await enabledOf(FACTORY)).toEqual(['software-factory', 'data-rooms', 'proposals']);
+    expect(await enabledOf(LARKFIELD)).toEqual(['production-watch', 'data-rooms', 'proposals']);
 
-    expect(await pluginEnableAction.undo!({ orgId: FACTORY }, { slug: 'proposals', enabled: true }, result)).toMatchObject({ restored: ['software-factory'], applied: null, mode: 'project' });
-    expect(await enabledOf(FACTORY)).toEqual(['software-factory']);
+    expect(await pluginEnableAction.undo!({ orgId: LARKFIELD }, { slug: 'proposals', enabled: true }, result)).toMatchObject({ restored: ['production-watch'], applied: null, mode: 'project' });
+    expect(await enabledOf(LARKFIELD)).toEqual(['production-watch']);
     expect(manifest(dir)).toBe(before);
   });
 

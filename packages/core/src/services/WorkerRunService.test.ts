@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
@@ -24,7 +24,7 @@ beforeEach(async () => {
 
 describe('WorkerRunService — a finished run is announced', () => {
   it('raises worker_run.completed once, with the ids and the summary a debrief reads', async () => {
-    const run = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'task-engineer', input: { message: 'go', record: { type: 'request', id: 12 } }, createdBy: 'user:1' });
+    const run = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'site-engineer', input: { message: 'go', record: { type: 'ticket', id: 12 } }, createdBy: 'user:1' });
     await svc.claimWorkerRun({ orgId: ORG, id: run.id, workerId: 'w' });
     const done = await svc.completeWorkerRun({ orgId: ORG, id: run.id, workerId: 'w', summary: 'Merged the fix; two tests added.' });
 
@@ -39,18 +39,18 @@ describe('WorkerRunService — a finished run is announced', () => {
     });
     expect(events[0]!.payload).toMatchObject({
       workerRunId: run.id,
-      agentSlug: 'task-engineer',
+      agentSlug: 'site-engineer',
       kind: 'worker',
       status: 'completed',
       summary: 'Merged the fix; two tests added.',
-      recordType: 'request',
+      recordType: 'ticket',
       recordId: 12,
       completedAt: done.completedAt!.toISOString(),
     });
   });
 
   it('raises worker_run.failed when a lapsed lease is reaped, so the flow waiting on the run wakes (FE-535)', async () => {
-    const run = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'task-engineer', input: { message: 'go', record: { type: 'engineering_task', id: 538 } }, createdBy: 'user:1' });
+    const run = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'site-engineer', input: { message: 'go', record: { type: 'job', id: 538 } }, createdBy: 'user:1' });
     await svc.claimWorkerRun({ orgId: ORG, id: run.id, workerId: 'w' });
 
     expect(await svc.reapLostWorkerRuns(new Date(Date.now() + 24 * 60 * 60_000))).toBe(1);
@@ -59,7 +59,7 @@ describe('WorkerRunService — a finished run is announced', () => {
 
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ type: 'worker_run.failed', dedupeKey: `worker_run.failed:${run.id}:1` });
-    expect(events[0]!.payload).toMatchObject({ workerRunId: run.id, status: 'lost', recordType: 'engineering_task', recordId: 538 });
+    expect(events[0]!.payload).toMatchObject({ workerRunId: run.id, status: 'lost', recordType: 'job', recordId: 538 });
     expect((events[0]!.payload as { summary: string }).summary).toMatch(/lease expired without a heartbeat/);
     // Reaped once: a second pass finds nothing and says nothing.
     expect(await svc.reapLostWorkerRuns(new Date(Date.now() + 24 * 60 * 60_000))).toBe(0);
@@ -67,7 +67,7 @@ describe('WorkerRunService — a finished run is announced', () => {
   });
 
   it('raises worker_run.failed with the error, keyed on the attempt', async () => {
-    const run = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'task-engineer', input: {}, createdBy: 'user:1' });
+    const run = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'site-engineer', input: {}, createdBy: 'user:1' });
     await svc.claimWorkerRun({ orgId: ORG, id: run.id, workerId: 'w' });
     await svc.failWorkerRun({ orgId: ORG, id: run.id, workerId: 'w', error: 'checks red' });
 
@@ -78,7 +78,7 @@ describe('WorkerRunService — a finished run is announced', () => {
   });
 
   it('settles a run a person cancelled as cancelled when the worker reports it failed, and raises no failure', async () => {
-    const run = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'task-engineer', input: {}, createdBy: 'user:1' });
+    const run = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'site-engineer', input: {}, createdBy: 'user:1' });
     await svc.claimWorkerRun({ orgId: ORG, id: run.id, workerId: 'w' });
     await svc.cancelWorkerRun(ORG, run.id);
     const ended = await svc.failWorkerRun({ orgId: ORG, id: run.id, workerId: 'w', error: 'stopped by Vocion before the task finished (stop)' });
@@ -92,7 +92,7 @@ describe('WorkerRunService — a finished run is announced', () => {
   });
 
   it('says cancelled, not completed, on the completed event for a run that was asked to stop', async () => {
-    const run = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'task-engineer', input: {}, createdBy: 'user:1' });
+    const run = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'site-engineer', input: {}, createdBy: 'user:1' });
     await svc.claimWorkerRun({ orgId: ORG, id: run.id, workerId: 'w' });
     await svc.cancelWorkerRun(ORG, run.id);
     await svc.completeWorkerRun({ orgId: ORG, id: run.id, workerId: 'w' });
@@ -248,8 +248,8 @@ describe('WorkerRunService — what a run cost lands on the record it ran for', 
     return row!.metadata ?? {};
   }
 
-  async function runFor(taskId: number, cents: number, opts: { capCents?: number; end?: 'complete' | 'fail' } = {}): Promise<void> {
-    const run = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'task-engineer', capCents: opts.capCents, input: { message: 'do it', record: { type: 'engineering_task', id: taskId } } });
+  async function runFor(jobId: number, cents: number, opts: { capCents?: number; end?: 'complete' | 'fail' } = {}): Promise<void> {
+    const run = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'site-engineer', capCents: opts.capCents, input: { message: 'do it', record: { type: 'job', id: jobId } } });
     await svc.claimWorkerRun({ orgId: ORG, id: run.id, workerId: 'w' });
     await svc.heartbeatWorkerRun({ orgId: ORG, id: run.id, workerId: 'w', usage: { model: 'm', inputTokens: 10, outputTokens: 5, cents } });
     if (opts.end === 'fail') {
@@ -261,15 +261,20 @@ describe('WorkerRunService — what a run cost lands on the record it ran for', 
 
   beforeEach(async () => {
     prevPath = process.env.WORKSPACE_PATH;
-    // The declarations come from the real plugin's type files, so this also
-    // proves objects/request/type.yaml and objects/release/type.yaml say
-    // what the README says they say.
+    // The declarations come from the mounted workspace's own type files: an
+    // engagement sums its jobs through the job's engagementId, an invoice
+    // through its own jobIds list.
     dir = mkdtempSync(join(tmpdir(), 'worker-run-cost-'));
-    writeFileSync(join(dir, 'workspace.yaml'), 'version: 1\norgId: t\nname: t\nplugins: [software-factory]\n');
+    writeFileSync(join(dir, 'workspace.yaml'), 'version: 1\norgId: t\nname: t\n');
+    const sums = (from: string) => ['estimateCents', 'actualCents', 'varianceCents'].map(f => `  - {field: ${f}, from: ${from}, sum: ${f}}`).join('\n');
+    mkdirSync(join(dir, 'objects', 'engagement'), { recursive: true });
+    writeFileSync(join(dir, 'objects', 'engagement', 'type.yaml'), `slug: engagement\nlabel: Engagement\nrollups:\n${sums('{type: job, by: engagementId}')}\n  - {field: jobCount, from: {type: job, by: engagementId}}\n`);
+    mkdirSync(join(dir, 'objects', 'invoice'), { recursive: true });
+    writeFileSync(join(dir, 'objects', 'invoice', 'type.yaml'), `slug: invoice\nlabel: Invoice\nrollups:\n${sums('{type: job, ids: jobIds}')}\n`);
     process.env.WORKSPACE_PATH = dir;
     await db.delete(businessObjectSchema);
     await db.delete(businessObjectTypeSchema);
-    for (const slug of ['request', 'engineering_task', 'release']) {
+    for (const slug of ['engagement', 'job', 'invoice']) {
       const [row] = await db.insert(businessObjectTypeSchema).values({ orgId: ORG, slug, label: slug }).returning({ id: businessObjectTypeSchema.id });
       typeIds[slug] = row!.id;
     }
@@ -284,27 +289,27 @@ describe('WorkerRunService — what a run cost lands on the record it ran for', 
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('writes actual, keeps the estimate, computes the variance, and rolls up onto the request and the release', async () => {
-    const request = await seedObject('request', 'Search is slow', { kind: 'bug', tags: ['search'] });
-    const task = await seedObject('engineering_task', 'Index the table', { requestId: request, estimateCents: 500 });
-    const sibling = await seedObject('engineering_task', 'Warm the cache', { requestId: request, estimateCents: 300, actualCents: 100, varianceCents: -200 });
-    const release = await seedObject('release', 'v1.2.0', { taskIds: [task, sibling] });
+  it('writes actual, keeps the estimate, computes the variance, and rolls up onto the engagement and the invoice', async () => {
+    const engagement = await seedObject('engagement', 'Search is slow', { kind: 'bug', tags: ['search'] });
+    const job = await seedObject('job', 'Index the table', { engagementId: engagement, estimateCents: 500 });
+    const sibling = await seedObject('job', 'Warm the cache', { engagementId: engagement, estimateCents: 300, actualCents: 100, varianceCents: -200 });
+    const invoice = await seedObject('invoice', 'INV 2026-09', { jobIds: [job, sibling] });
 
-    await runFor(task, 420);
+    await runFor(job, 420);
 
-    const taskMeta = await metaOf(task);
+    const jobMeta = await metaOf(job);
 
-    expect(taskMeta).toMatchObject({ requestId: request, estimateCents: 500, actualCents: 420, varianceCents: -80 });
-    expect(typeof taskMeta.costUpdatedAt).toBe('string');
-    // The request is the sum over both tasks; the release too, through taskIds.
-    expect(await metaOf(request)).toMatchObject({ kind: 'bug', tags: ['search'], estimateCents: 800, actualCents: 520, varianceCents: -280, taskCount: 2 });
-    expect(await metaOf(release)).toMatchObject({ taskIds: [task, sibling], estimateCents: 800, actualCents: 520, varianceCents: -280 });
+    expect(jobMeta).toMatchObject({ engagementId: engagement, estimateCents: 500, actualCents: 420, varianceCents: -80 });
+    expect(typeof jobMeta.costUpdatedAt).toBe('string');
+    // The engagement is the sum over both jobs; the invoice too, through jobIds.
+    expect(await metaOf(engagement)).toMatchObject({ kind: 'bug', tags: ['search'], estimateCents: 800, actualCents: 520, varianceCents: -280, jobCount: 2 });
+    expect(await metaOf(invoice)).toMatchObject({ jobIds: [job, sibling], estimateCents: 800, actualCents: 520, varianceCents: -280 });
   });
 
   it('the worker\'s final account is the run\'s cost, when the same usage rode on two heartbeats (run 2, 2026-10-01)', async () => {
-    const request = await seedObject('request', 'View count', {});
-    const task = await seedObject('engineering_task', 'Count views', { requestId: request });
-    const run = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'task-engineer', input: { message: 'do it', record: { type: 'engineering_task', id: task } } });
+    const engagement = await seedObject('engagement', 'View count', {});
+    const job = await seedObject('job', 'Count views', { engagementId: engagement });
+    const run = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'site-engineer', input: { message: 'do it', record: { type: 'job', id: job } } });
     await svc.claimWorkerRun({ orgId: ORG, id: run.id, workerId: 'w' });
     // Two heartbeats in flight carried the same final usage: the sum reads double.
     for (let i = 0; i < 2; i++) {
@@ -314,19 +319,19 @@ describe('WorkerRunService — what a run cost lands on the record it ran for', 
     const done = await svc.completeWorkerRun({ orgId: ORG, id: run.id, workerId: 'w', result: { pr_url: 'https://example.test/pr/2', token_usage: { model: 'm', cost_usd: 3.52 } } });
 
     expect(done.cents).toBe(352);
-    expect(await metaOf(task)).toMatchObject({ actualCents: 352 });
+    expect(await metaOf(job)).toMatchObject({ actualCents: 352 });
   });
 
   it('a failed run\'s kept cost_usd is its cost; with no final account the heartbeats\' sum stands', async () => {
-    const task = await seedObject('engineering_task', 't', {});
-    const run = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'task-engineer', input: { message: 'do it', record: { type: 'engineering_task', id: task } } });
+    const job = await seedObject('job', 't', {});
+    const run = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'site-engineer', input: { message: 'do it', record: { type: 'job', id: job } } });
     await svc.claimWorkerRun({ orgId: ORG, id: run.id, workerId: 'w' });
     await svc.heartbeatWorkerRun({ orgId: ORG, id: run.id, workerId: 'w', usage: { model: 'm', inputTokens: 10, outputTokens: 5, cents: 90 } });
     await svc.heartbeatWorkerRun({ orgId: ORG, id: run.id, workerId: 'w', usage: { model: 'm', inputTokens: 10, outputTokens: 5, cents: 90 } });
 
     expect((await svc.failWorkerRun({ orgId: ORG, id: run.id, workerId: 'w', error: 'checks failed', result: { cost_usd: 0.9 } })).cents).toBe(90);
 
-    const plain = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'task-engineer', input: { message: 'do it', record: { type: 'engineering_task', id: task } } });
+    const plain = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'site-engineer', input: { message: 'do it', record: { type: 'job', id: job } } });
     await svc.claimWorkerRun({ orgId: ORG, id: plain.id, workerId: 'w' });
     await svc.heartbeatWorkerRun({ orgId: ORG, id: plain.id, workerId: 'w', usage: { model: 'm', inputTokens: 10, outputTokens: 5, cents: 40 } });
 
@@ -334,22 +339,22 @@ describe('WorkerRunService — what a run cost lands on the record it ran for', 
   });
 
   it('charges every attempt once — a failed run counts, a second run adds, and the figure is a sum over rows', async () => {
-    const request = await seedObject('request', 'r', {});
-    const task = await seedObject('engineering_task', 't', { requestId: request });
+    const engagement = await seedObject('engagement', 'r', {});
+    const job = await seedObject('job', 't', { engagementId: engagement });
 
-    await runFor(task, 150, { end: 'fail', capCents: 1000 });
+    await runFor(job, 150, { end: 'fail', capCents: 1000 });
 
-    // No estimate on the task: the cap stands in, and says so by being there.
-    expect(await metaOf(task)).toMatchObject({ actualCents: 150, estimateCents: 1000, varianceCents: -850 });
+    // No estimate on the job: the cap stands in, and says so by being there.
+    expect(await metaOf(job)).toMatchObject({ actualCents: 150, estimateCents: 1000, varianceCents: -850 });
 
-    await runFor(task, 200);
+    await runFor(job, 200);
 
-    expect(await metaOf(task)).toMatchObject({ actualCents: 350, estimateCents: 1000, varianceCents: -650 });
-    expect(await metaOf(request)).toMatchObject({ actualCents: 350, estimateCents: 1000, taskCount: 1 });
+    expect(await metaOf(job)).toMatchObject({ actualCents: 350, estimateCents: 1000, varianceCents: -650 });
+    expect(await metaOf(engagement)).toMatchObject({ actualCents: 350, estimateCents: 1000, jobCount: 1 });
   });
 
   it('a run with no record, or a record that is not there, lands on nothing and still completes', async () => {
-    const task = await seedObject('engineering_task', 't', {});
+    const task = await seedObject('job', 't', {});
     const plain = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'ceo', input: { message: 'go' } });
     await svc.claimWorkerRun({ orgId: ORG, id: plain.id, workerId: 'w' });
     await svc.heartbeatWorkerRun({ orgId: ORG, id: plain.id, workerId: 'w', usage: { model: 'm', cents: 50 } });
@@ -357,11 +362,11 @@ describe('WorkerRunService — what a run cost lands on the record it ran for', 
     expect((await svc.completeWorkerRun({ orgId: ORG, id: plain.id, workerId: 'w' })).status).toBe('completed');
     expect(await metaOf(task)).toEqual({});
 
-    const ghost = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'ceo', input: { record: { type: 'engineering_task', id: 999_999 } } });
+    const ghost = await svc.createWorkerRun({ orgId: ORG, agentSlug: 'ceo', input: { record: { type: 'job', id: 999_999 } } });
     await svc.claimWorkerRun({ orgId: ORG, id: ghost.id, workerId: 'w' });
 
     expect((await svc.completeWorkerRun({ orgId: ORG, id: ghost.id, workerId: 'w' })).status).toBe('completed');
-    expect(svc.runRecord({ input: { record: { type: 'engineering_task', id: '12' } } })).toEqual({ type: 'engineering_task', id: 12 });
+    expect(svc.runRecord({ input: { record: { type: 'job', id: '12' } } })).toEqual({ type: 'job', id: 12 });
     expect(svc.runRecord({ input: { record: { type: '', id: 12 } } })).toBeNull();
     expect(svc.runRecord({ input: { task: { task_id: 9 } } })).toBeNull();
   });

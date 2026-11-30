@@ -216,8 +216,6 @@ test.describe('the platform selector decides which controls exist', () => {
       'DataForSEO',
       // A workspace's own Ahrefs (docs/guides/seo-data.md).
       'Ahrefs',
-      // A sign-in to an app the workspace builds, for its QA (2026-09-30).
-      'App sign-in',
       // A Zendesk account, through an OAuth client (docs/guides/zendesk.md).
       'Zendesk',
       // An app on each store (docs/guides/app-stores.md).

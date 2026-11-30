@@ -5,16 +5,17 @@ import { page } from 'vitest/browser';
 import '@/styles/global.css';
 
 /**
- * The Products board, in a real browser, over the two products that exist.
+ * A portfolio board drawn as blocks, in a real browser, over two fictional
+ * products.
  *
- * The test the page is built to pass: could a person understand the state of
- * every Squatch product while walking from their desk to the kitchen? So what
- * is asserted here is what each row SAYS, and just as much what it does not.
+ * The test the layout is built to pass: could a person understand the state
+ * of every product while walking from their desk to the kitchen? So what is
+ * asserted here is what each row SAYS, and just as much what it does not.
  *
- * Send is in dogfood, priced against DocSend, watched by a deploy check and
- * has work open. Slate is live, owned by Garrett, has nothing watching it and
- * no price recorded. Between them they cover the three cases that used to
- * render identically and must not: a product with pricing and one without, a
+ * Ledger is in dogfood, priced against Example Books, watched by a deploy
+ * check and has work open. Dispatch is live, has nothing watching it and no
+ * price recorded. Between them they cover the three cases that used to render
+ * identically and must not: a product with pricing and one without, a
  * healthy product and an unmonitored one, and a field neither of them can
  * fill.
  */
@@ -42,7 +43,7 @@ function field(over: Partial<PageField> & Pick<PageField, 'key'>): PageField {
   } as PageField;
 }
 
-/** The board's fields, as templates/plugins/software-factory declares them. */
+/** A portfolio board's fields: badges with tones, a source, a comparison, a caption, a workload, money and a freshness line. */
 const FIELDS: PageField[] = [
   field({ key: 'title', label: 'Product' }),
   field({ key: 'stage', label: 'Stage', from: 'meta.stage', format: 'badge', tones: { dogfood: 'warn', live: 'ok' } }),
@@ -83,7 +84,7 @@ const SHIPPED = 'The document page has one Share button. It opens a composer tha
 const ROWS: PageRow[] = [
   {
     id: 25,
-    title: 'Send',
+    title: 'Ledger',
     status: 'active',
     createdAt: new Date('2026-09-20T22:38:17Z'),
     meta: {
@@ -92,8 +93,8 @@ const ROWS: PageRow[] = [
       healthSource: 'deploy check',
       healthCheckedAt: '2026-09-21T14:40:00.000Z',
       ourPrice: '$15/mo per seat, $150/yr',
-      incumbent: { name: 'DocSend by Dropbox', listPrice: '$30/user/mo', checkedOn: '2026-09-19' },
-      accountableUser: 'chris@metacto.com',
+      incumbent: { name: 'Example Books', listPrice: '$30/user/mo', checkedOn: '2026-09-19' },
+      accountableUser: 'owner@northwind.example',
       lastShipped: SHIPPED,
       lastReleaseAt: '2026-09-21T14:37:07.062Z',
       openRequests: 3,
@@ -104,13 +105,13 @@ const ROWS: PageRow[] = [
   },
   {
     id: 26,
-    title: 'Slate',
+    title: 'Dispatch',
     status: 'active',
     createdAt: new Date('2026-09-20T22:38:17Z'),
     meta: {
       stage: 'live',
-      incumbent: { name: 'Loom' },
-      accountableUser: 'garrett@metacto.com',
+      incumbent: { name: 'Example Routes' },
+      accountableUser: 'ops@northwind.example',
       countersUpdatedAt: '2026-09-21T11:00:00.000Z',
     },
   },
@@ -123,7 +124,7 @@ async function board(rows: PageRow[] = ROWS) {
     </div>,
   );
 
-  await expect.element(page.getByText('Send', { exact: true })).toBeInTheDocument();
+  await expect.element(page.getByText('Ledger', { exact: true })).toBeInTheDocument();
 }
 
 /**
@@ -178,7 +179,7 @@ describe('health names our gap rather than doubting the product', () => {
   it('says the unmonitored product is unmonitored, in those words', async () => {
     await board();
 
-    expect(block('Slate').textContent).toContain('monitoring not connected');
+    expect(block('Dispatch').textContent).toContain('monitoring not connected');
   });
 
   it('never says unknown', async () => {
@@ -190,17 +191,17 @@ describe('health names our gap rather than doubting the product', () => {
   it('reads the watched product as healthy, which is a different sentence', async () => {
     await board();
 
-    expect(block('Send').textContent).toContain('ok');
-    expect(block('Send').textContent).not.toContain('monitoring not connected');
+    expect(block('Ledger').textContent).toContain('ok');
+    expect(block('Ledger').textContent).not.toContain('monitoring not connected');
   });
 
   it('keeps a degraded product distinct from an unmonitored one', async () => {
     const degraded = [{ ...ROWS[0]!, meta: { ...ROWS[0]!.meta, health: 'degraded' } }, ROWS[1]!];
     await board(degraded);
 
-    expect(block('Send').textContent).toContain('degraded');
-    expect(block('Slate').textContent).toContain('monitoring not connected');
-    expect(block('Slate').textContent).not.toContain('degraded');
+    expect(block('Ledger').textContent).toContain('degraded');
+    expect(block('Dispatch').textContent).toContain('monitoring not connected');
+    expect(block('Dispatch').textContent).not.toContain('degraded');
   });
 });
 
@@ -208,16 +209,16 @@ describe('price against the incumbent is one fact, and the loudest one', () => {
   it('reads as our price against theirs, by name', async () => {
     await board();
 
-    const text = block('Send').textContent ?? '';
+    const text = block('Ledger').textContent ?? '';
 
     expect(text).toContain('$15/mo per seat, $150/yr');
-    expect(text).toContain('against DocSend by Dropbox $30/user/mo');
+    expect(text).toContain('against Example Books $30/user/mo');
   });
 
   it('carries the date it was checked on hover rather than in a column of its own', async () => {
     await board();
 
-    const compare = block('Send').querySelector('[data-testid="compare-value"]')!;
+    const compare = block('Ledger').querySelector('[data-testid="compare-value"]')!;
 
     expect(compare.getAttribute('title')).toContain('Checked');
     expect(document.body.textContent).not.toContain('Price checked');
@@ -226,10 +227,10 @@ describe('price against the incumbent is one fact, and the loudest one', () => {
   it('is set in larger type than the facts around it, because it is the thesis', async () => {
     await board();
 
-    const compare = block('Send').querySelector('[data-testid="compare-value"]')!;
+    const compare = block('Ledger').querySelector('[data-testid="compare-value"]')!;
     const ours = compare.firstElementChild!;
     const theirs = compare.lastElementChild!;
-    const shipped = [...block('Send').querySelectorAll('dd')].find(d => d.textContent?.includes(SHIPPED))!;
+    const shipped = [...block('Ledger').querySelectorAll('dd')].find(d => d.textContent?.includes(SHIPPED))!;
 
     expect(Number.parseFloat(getComputedStyle(ours).fontSize))
       .toBeGreaterThan(Number.parseFloat(getComputedStyle(shipped).fontSize));
@@ -240,10 +241,10 @@ describe('price against the incumbent is one fact, and the loudest one', () => {
   it('says the product without a price is unpriced, and still names who it is measured against', async () => {
     await board();
 
-    const text = block('Slate').textContent ?? '';
+    const text = block('Dispatch').textContent ?? '';
 
     expect(text).toContain('not priced yet');
-    expect(text).toContain('against Loom');
+    expect(text).toContain('against Example Routes');
     expect(text).toContain('price not recorded');
   });
 });
@@ -252,7 +253,7 @@ describe('what shipped, not how many', () => {
   it('leads with the shipment in the words the public reads, and when under it', async () => {
     await board();
 
-    const text = block('Send').textContent ?? '';
+    const text = block('Ledger').textContent ?? '';
 
     expect(text).toContain(SHIPPED);
     expect(text).toContain('ago');
@@ -263,7 +264,7 @@ describe('what shipped, not how many', () => {
     const noHeadline = [{ ...ROWS[0]!, meta: { ...ROWS[0]!.meta, lastShipped: undefined } }, ROWS[1]!];
     await board(noHeadline);
 
-    const shipped = [...block('Send').querySelectorAll('div')].find(d => d.textContent?.startsWith('Last shipped'))!;
+    const shipped = [...block('Ledger').querySelectorAll('div')].find(d => d.textContent?.startsWith('Last shipped'))!;
 
     expect(shipped.textContent).toContain('ago');
     expect(shipped.textContent).not.toContain('\u2014');
@@ -272,7 +273,7 @@ describe('what shipped, not how many', () => {
   it('says nothing about shipping on a product that has not shipped here', async () => {
     await board();
 
-    expect(block('Slate').textContent).not.toContain('Last shipped');
+    expect(block('Dispatch').textContent).not.toContain('Last shipped');
   });
 });
 
@@ -280,7 +281,7 @@ describe('open work has a shape', () => {
   it('says how much is moving and whether anything is urgent', async () => {
     await board();
 
-    const text = block('Send').textContent ?? '';
+    const text = block('Ledger').textContent ?? '';
 
     expect(text).toContain('3 open requests');
     expect(text).toContain('1 being worked on');
@@ -291,8 +292,8 @@ describe('open work has a shape', () => {
     const urgent = [{ ...ROWS[0]!, meta: { ...ROWS[0]!.meta, p1Open: 2 } }, ROWS[1]!];
     await board(urgent);
 
-    expect(block('Send').textContent).toContain('2 urgent');
-    expect(block('Send').textContent).not.toContain('none urgent');
+    expect(block('Ledger').textContent).toContain('2 urgent');
+    expect(block('Ledger').textContent).not.toContain('none urgent');
   });
 });
 
@@ -307,7 +308,7 @@ describe('freshness is drawn only once it stops being fresh', () => {
     const stale = [ROWS[0]!, { ...ROWS[1]!, meta: { ...ROWS[1]!.meta, countersUpdatedAt: '2026-09-17T11:00:00.000Z' } }];
     await board(stale);
 
-    expect(block('Slate').textContent).toContain('Counters last recomputed');
-    expect(block('Send').textContent).not.toContain('Counters last recomputed');
+    expect(block('Dispatch').textContent).toContain('Counters last recomputed');
+    expect(block('Ledger').textContent).not.toContain('Counters last recomputed');
   });
 });

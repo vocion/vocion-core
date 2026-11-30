@@ -7,7 +7,7 @@ import { keepCardDecisions } from './turnLedger';
  * became when the turn's own copy of its runs lands over the row.
  */
 
-const proposed: ConversationRun = { type: 'card', id: 'card_a', kind: 'setup', label: 'Add Software Factory', actionId: 'app.install', input: { app: 'software-factory' }, state: 'proposed' };
+const proposed: ConversationRun = { type: 'card', id: 'card_a', kind: 'setup', label: 'Add Production Watch', actionId: 'app.install', input: { app: 'production-watch' }, state: 'proposed' };
 const text: ConversationRun = { type: 'text', text: 'Here is the plan.' };
 
 describe('keepCardDecisions', () => {

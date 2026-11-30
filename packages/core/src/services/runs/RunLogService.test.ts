@@ -16,7 +16,7 @@ const ORG = 'org_run_log';
 const OTHER = 'org_run_log_other';
 
 async function runningRun(orgId = ORG) {
-  const run = await runs.createWorkerRun({ orgId, agentSlug: 'factory-worker', input: { task: { task_id: 'northwind-t12', objective: 'Add a PDF export.' } } });
+  const run = await runs.createWorkerRun({ orgId, agentSlug: 'site-engineer', input: { task: { task_id: 'northwind-t12', objective: 'Add a PDF export.' } } });
   await runs.claimWorkerRun({ orgId, id: run.id, workerId: 'w1' });
   return run;
 }
@@ -148,6 +148,13 @@ describe('the run page reads the log after a cursor', () => {
     expect(await svc.readRunLog(OTHER, String(run.id))).toBeNull();
   });
 
+  it('titles a run with its task\'s name, never the worker\'s handle for it, and names the seat (Chris, 2026-09-30, run #435)', async () => {
+    const run = await runs.createWorkerRun({ orgId: ORG, agentSlug: 'site-engineer', input: { task: { task_id: 'northwind-t61', title: 'Room PDF export', objective: 'Add a PDF export to the room share menu.' } } });
+    const data = await svc.readRunLog(ORG, String(run.id));
+
+    expect(data?.header).toMatchObject({ title: 'Room PDF export', objective: 'Add a PDF export to the room share menu.', taskId: 'northwind-t61', seat: 'Engineer' });
+  });
+
   it('links a stopped run\'s transcript, prompt and full logs, and keeps its Claude Code block', async () => {
     const run = await runningRun();
     await runs.failWorkerRun({ orgId: ORG, id: run.id, workerId: 'w1', error: 'verification failed: test', result: { transcriptArtifactId: 91, promptArtifactId: '92', logLinks: { stream: 'https://logs.example/7/stream', stderr: 'javascript:alert(1)', checks: { test: 'https://logs.example/7/test' } } } });
@@ -158,7 +165,7 @@ describe('the run page reads the log after a cursor', () => {
       { label: 'Prompt', href: '/dashboard/artifacts/92', external: false },
     ]);
     expect(data!.header.logLinks).toEqual({ stream: 'https://logs.example/7/stream', stderr: null, checks: { test: 'https://logs.example/7/test' } });
-    expect(data!.header.attach).toMatch(new RegExp(`^Vocion software factory run #${run.id} failed \\(northwind-t12\\)`));
+    expect(data!.header.attach).toMatch(new RegExp(`^Vocion worker run #${run.id} failed \\(northwind-t12\\)`));
   });
 
   it('returns an agent run\'s plan and its tool calls after the cursor', async () => {

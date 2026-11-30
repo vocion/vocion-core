@@ -14,7 +14,8 @@ import 'dotenv/config';
  *                     in each state the page words: Working (a crawl synced two
  *                     hours ago, read by an agent), Needs attention (Jira, never
  *                     signed in) and Paused (HubSpot) — and turn on an app
- *                     that needs GitHub, so one recommendation shows. Idempotent.
+ *                     that reads Sentry (Production Watch), so one
+ *                     recommendation shows. Idempotent.
  *   --mode revoke     Revoke the workspace's live credentials for one platform
  *                     (`--platform apollo`), the way the app itself revokes —
  *                     so the next load reads "access was revoked".
@@ -84,11 +85,12 @@ async function seedFixtures(orgId: string): Promise<void> {
   if (!agent) {
     await db.insert(agentSchema).values({ orgId, slug: 'support-lead', name: 'Support lead', systemPrompt: 'Answer from the Northwind docs.', connectorSources: ['northwind-docs'] });
   }
-  // An app that needs GitHub, so the page has a recommendation with a reason.
+  // An app that reads Sentry (its plugin recommends it), so the page has a
+  // recommendation with a reason.
   const [project] = await db.select({ enabledPlugins: projectSchema.enabledPlugins }).from(projectSchema).where(eq(projectSchema.id, orgId)).limit(1);
   const plugins = project?.enabledPlugins ?? [];
-  if (!plugins.includes('software-factory')) {
-    await db.update(projectSchema).set({ enabledPlugins: [...plugins, 'software-factory'] }).where(eq(projectSchema.id, orgId));
+  if (!plugins.includes('production-watch')) {
+    await db.update(projectSchema).set({ enabledPlugins: [...plugins, 'production-watch'] }).where(eq(projectSchema.id, orgId));
   }
   console.warn(`[connections fixtures] seeded workspace ${orgId}`);
 }

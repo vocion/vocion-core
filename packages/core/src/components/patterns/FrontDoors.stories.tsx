@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
-import { Bot, Database, GitBranch, Mail, Target, Users, Video } from 'lucide-react';
+import { Bot, Database, Mail, Siren, Target, Users, Video } from 'lucide-react';
 import { NextIntlClientProvider } from 'next-intl';
 import { AgentDot } from '@/components/ui/agent-dot';
 import { LetterTile } from '@/components/ui/letter-tile';
@@ -45,7 +45,7 @@ export const Apps: Story = {
   render: () => (
     <CatalogCards>
       <CatalogCard tint="sky" lead={<LetterTile name="Workforce" icon={Users} tint="sky" className="bg-background/70" />} kicker="Added" title="Workforce" job="Your agents and teams, what they know, and how the workspace runs." meta="2 agents · 2 pages" action={{ label: 'Open', href: '#' }} secondaryAction={{ label: 'Features', href: '#' }} />
-      <CatalogCard tint="mint" lead={<LetterTile name="Software Factory" icon={GitBranch} tint="mint" className="bg-background/70" />} kicker="App" title="Software Factory" job="Requests become approved work, verified changes and releases the asker hears about." meta="6 agents · 5 pages" action={{ label: 'Add', href: '#' }} />
+      <CatalogCard tint="rose" lead={<LetterTile name="Production Watch" icon={Siren} tint="rose" className="bg-background/70" />} kicker="App" title="Production Watch" job="Production errors become incidents, each with its cause and an on-call engineer's answer." meta="1 agent · 1 page" action={{ label: 'Add', href: '#' }} />
       <CatalogCard tint="peach" lead={<LetterTile name="GTM" icon={Target} tint="peach" className="bg-background/70" />} kicker="Added" title="GTM" job="Engagements, their projects and proposals, and growth work judged on what it returned." meta="7 agents · 6 pages" action={{ label: 'Open', href: '#' }} secondaryAction={{ label: 'Features', href: '#' }} />
       <CatalogCard tint="violet" lead={<LetterTile name="Assistants" icon={Bot} tint="violet" className="bg-background/70" />} kicker="App" title="Assistants" job="Personal assistants that work beside each person." badge={<StatusBadge status="coming" />} muted action={{ label: 'Read about it', href: '#' }} />
     </CatalogCards>

@@ -6,8 +6,8 @@ import { useListUrlState } from '@/components/patterns/listUrlState';
 import { openPreview, useOpenPreviewRef } from './previewState';
 
 /**
- * A REFRESH NEVER CLOSES THE PANE (Chris, 2026-09-30, feature #269: the plan
- * open in the pane closed every ~5 s while the build ran).
+ * A REFRESH NEVER CLOSES THE PANE (2026-09-30: a record open in the pane
+ * closed every ~5 s while the page under it refreshed live).
  *
  * The app router is not mounted in a browser test, so this stands in for the
  * two things it does to history, as Next 16 does them
@@ -65,7 +65,7 @@ function OpenRef() {
   return (
     <div>
       <p data-testid="open-ref">{ref ? `${ref.type}:${ref.id}` : 'closed'}</p>
-      <button type="button" onClick={e => openPreview({ type: 'feature_section', id: '269.plan' }, e.currentTarget)}>Open plan</button>
+      <button type="button" onClick={e => openPreview({ type: 'object', id: '269' }, e.currentTarget)}>Open record</button>
     </div>
   );
 }
@@ -80,7 +80,7 @@ function ListSort() {
 let router: Patched;
 
 beforeEach(() => {
-  window.history.replaceState(null, '', '/dashboard/p/feature/269');
+  window.history.replaceState(null, '', '/dashboard/objects/41');
   router = mountRouterStandIn();
 });
 
@@ -91,17 +91,17 @@ afterEach(() => {
 describe('a refresh with the pane open', () => {
   it('leaves it open on the same ref', async () => {
     render(<OpenRef />);
-    await userEvent.click(page.getByRole('button', { name: 'Open plan' }));
+    await userEvent.click(page.getByRole('button', { name: 'Open record' }));
 
-    await expect.element(page.getByTestId('open-ref')).toHaveTextContent('feature_section:269.plan');
+    await expect.element(page.getByTestId('open-ref')).toHaveTextContent('object:269');
 
     // Two refreshes, as the live refresh does every 5 s.
     router.refresh();
     router.refresh();
     window.dispatchEvent(new PopStateEvent('popstate'));
 
-    expect(new URLSearchParams(window.location.search).get('preview')).toBe('feature_section:269.plan');
-    await expect.element(page.getByTestId('open-ref')).toHaveTextContent('feature_section:269.plan');
+    expect(new URLSearchParams(window.location.search).get('preview')).toBe('object:269');
+    await expect.element(page.getByTestId('open-ref')).toHaveTextContent('object:269');
   });
 
   it('keeps a list\'s sort in the URL through a refresh too (the same write)', async () => {

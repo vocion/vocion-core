@@ -9,8 +9,8 @@ vi.mock('@/libs/DB');
 vi.mock('@/services/ApiTokenService', () => ({ authenticateBearer: vi.fn() }));
 vi.mock('@/libs/Auth', () => ({ clerkAuth: vi.fn() }));
 vi.mock('@/services/objects/recordHref', () => ({
-  recordLinksForOrg: async () => ({ pages: new Map(), workspaceSlug: 'northwind' }),
-  recordHref: async (_org: string, ref: { id: number }) => `/w/northwind/dashboard/p/feature/${ref.id}`,
+  recordLinksForOrg: async () => ({ workspaceSlug: 'northwind' }),
+  recordHref: async (_org: string, ref: { id: number }) => `/w/northwind/dashboard/objects/${ref.id}`,
 }));
 
 const { db } = await import('@/libs/DB');
@@ -33,19 +33,19 @@ beforeEach(() => {
 
 describe('GET /api/v1/codes/:code', () => {
   it('opens a record by its code, any case, and a run by RUN-', async () => {
-    const [type] = await db.insert(businessObjectTypeSchema).values({ orgId: ORG, slug: 'request', label: 'Request', schema: { 'x-code': 'FE' } }).returning();
+    const [type] = await db.insert(businessObjectTypeSchema).values({ orgId: ORG, slug: 'invoice', label: 'Invoice', schema: { 'x-code': 'INV' } }).returning();
     const [rec] = await db.insert(businessObjectSchema).values({ orgId: ORG, typeId: type!.id, title: 'Export an invoice as a PDF' }).returning();
-    const [run] = await db.insert(workerRunSchema).values({ orgId: ORG, agentSlug: 'task-engineer' }).returning();
+    const [run] = await db.insert(workerRunSchema).values({ orgId: ORG, agentSlug: 'site-engineer' }).returning();
 
-    const res = await call(`fe-${rec!.id}`);
+    const res = await call(`inv-${rec!.id}`);
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ code: `FE-${rec!.id}`, kind: 'record', id: rec!.id, title: 'Export an invoice as a PDF', href: `/w/northwind/dashboard/p/feature/${rec!.id}` });
-    expect(await (await call(`RUN-${run!.id}`)).json()).toEqual({ code: `RUN-${run!.id}`, kind: 'run', id: run!.id, href: `/w/northwind/dashboard/p/runs/${run!.id}` });
+    expect(await res.json()).toEqual({ code: `INV-${rec!.id}`, kind: 'record', id: rec!.id, title: 'Export an invoice as a PDF', href: `/w/northwind/dashboard/objects/${rec!.id}` });
+    expect(await (await call(`RUN-${run!.id}`)).json()).toEqual({ code: `RUN-${run!.id}`, kind: 'run', id: run!.id, href: `/w/northwind/dashboard/runs/${run!.id}` });
 
     const wrong = await call(`PL-${rec!.id}`);
 
     expect(wrong.status).toBe(404);
-    expect(JSON.stringify(await wrong.json())).toContain(`is FE-${rec!.id}`);
+    expect(JSON.stringify(await wrong.json())).toContain(`is INV-${rec!.id}`);
   });
 });

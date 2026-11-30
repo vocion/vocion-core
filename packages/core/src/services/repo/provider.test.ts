@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 const tokenForRepo = vi.fn(async (_orgId: string, repo: string) => (repo === 'Acme/northwind-core' ? 'ghs_token' : null));
 vi.mock('@/services/agents/tools/githubPullRead', () => ({ tokenForRepo, parsePullUrl: () => null }));
-vi.mock('@/services/factory/githubChecks', () => ({ call: vi.fn(), cancelWorkflowRuns: vi.fn(), ghFor: vi.fn(), parseRunUrl: () => null }));
+vi.mock('@/services/repo/github/checks', () => ({ call: vi.fn(), cancelWorkflowRuns: vi.fn(), ghFor: vi.fn(), parseRunUrl: () => null }));
 // The workspace's gitlab sources: one on a self-managed instance listing a nested project.
 vi.mock('@/services/repo/gitlabAccess', () => ({
   gitlabHostConnected: vi.fn(async (_orgId: string, host: string) => host === 'gitlab.northwind.example'),

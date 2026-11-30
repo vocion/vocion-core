@@ -165,9 +165,9 @@ function standUp(template: LoadedAppTemplate, appPlugins: readonly string[]): st
 describe('every shipped template', () => {
   const apps = listAppIdsWithTemplates();
 
-  it('the Company app ships a software company, a marketing agency and a support org', () => {
+  it('the Company app ships a marketing agency and a support org', () => {
     expect(apps).toContain('company');
-    expect(listAppTemplates('company').map(t => t.manifest.slug).sort()).toEqual(['marketing-agency', 'software-company', 'support-org']);
+    expect(listAppTemplates('company').map(t => t.manifest.slug).sort()).toEqual(['marketing-agency', 'support-org']);
   });
 
   for (const appId of apps) {

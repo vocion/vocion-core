@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 const rerunFailedJobs = vi.fn(async () => ({ repo: 'Acme/northwind-core', headSha: 'abc123', runIds: [5, 6] }));
 const cancelWorkflowRuns = vi.fn(async () => ({ cancelled: [5], finished: [6] }));
-vi.mock('@/services/factory/githubChecks', () => ({ rerunFailedJobs, cancelWorkflowRuns }));
+vi.mock('@/services/repo/github/checks', () => ({ rerunFailedJobs, cancelWorkflowRuns }));
 
 const { githubRerunFailedJobsAction: action } = await import('./github-rerun');
 

@@ -1,19 +1,40 @@
 /**
  * The body/headmatter split is read off the type's schema, never a list of
- * keys — so it is tested against the software factory's real `request`
- * type, and against a type that annotates nothing.
+ * keys — so it is tested against a fictional support ticket type that
+ * annotates its prose, and against a type that annotates nothing.
  */
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parse } from 'yaml';
 import { bodyFields, fieldDiff, recordBodyEnabled, recordFields, renderRecordBody, restoreSet } from './recordBodyFormat';
 
-const REQUEST = parse(readFileSync(join(__dirname, '../../../templates/plugins/software-factory/objects/request/type.yaml'), 'utf8')) as { schema: Record<string, unknown> };
+const TICKET = {
+  schema: {
+    type: 'object',
+    properties: {
+      title: { 'type': 'string', 'x-display': { hidden: true } },
+      kind: { 'type': 'string', 'enum': ['bug', 'gap', 'idea', 'question'], 'x-display': { label: 'Kind', format: 'badge', group: 'Triage' } },
+      outcome: { 'type': 'string', 'x-display': { label: 'Outcome', role: 'prose', order: 0 } },
+      body: { 'type': 'string', 'x-display': { label: 'In their words', role: 'prose', order: 1 } },
+      story: { 'type': 'string', 'x-display': { label: 'The story', role: 'prose', order: 2 } },
+      askedBy: { 'type': 'object', 'properties': { name: { type: 'string' }, email: { type: 'string' } }, 'x-display': { label: 'Asked by', group: 'Where it came from' } },
+      evidence: { 'type': 'object', 'properties': { urls: { type: 'array', items: { type: 'string' } }, screenshotArtifactIds: { type: 'array', items: { type: 'integer' } } }, 'x-display': { label: 'Evidence', role: 'prose', format: 'steps', order: 3 } },
+      visuals: { 'type': 'object', 'properties': { beforeArtifactIds: { type: 'array', items: { type: 'integer' } }, surfaceUrl: { type: 'string' } }, 'x-display': { label: 'Visuals', role: 'prose', format: 'steps', order: 4 } },
+      acceptance: {
+        'type': 'array',
+        'items': { type: 'object', required: ['statement'], properties: { statement: { type: 'string' }, met: { type: 'boolean' } } },
+        'x-display': { label: 'Acceptance criteria', role: 'prose', format: 'steps', order: 5 },
+      },
+      state: { 'type': 'string', 'enum': ['new', 'triaged', 'in_scope', 'out_of_scope', 'deferred', 'answered'], 'x-display': { label: 'State', format: 'badge', group: 'Triage' } },
+      tags: { 'type': 'array', 'items': { type: 'string' }, 'x-display': { label: 'Tags', group: 'Triage' } },
+      priority: { 'type': 'integer', 'minimum': 0, 'maximum': 100, 'x-display': { label: 'Priority', group: 'Ranking' } },
+      priorityReason: { 'type': 'string', 'x-display': { label: 'Why that priority', role: 'prose', order: 4 } },
+      decisionReason: { 'type': 'string', 'x-display': { label: 'Their reason', role: 'prose', order: 5 } },
+    },
+  } as Record<string, unknown>,
+};
 
 describe('what is body and what is headmatter', () => {
-  it('reads the request type: its prose strings and its acceptance list are body, facts are not', () => {
-    const keys = bodyFields(REQUEST.schema).map(f => f.key);
+  it('reads the ticket type: its prose strings and its acceptance list are body, facts are not', () => {
+    const keys = bodyFields(TICKET.schema).map(f => f.key);
 
     expect(keys).toEqual(expect.arrayContaining(['outcome', 'body', 'story', 'acceptance', 'priorityReason', 'decisionReason']));
     expect(keys).not.toContain('state');
@@ -22,7 +43,7 @@ describe('what is body and what is headmatter', () => {
     // Structured prose (evidence links, the visuals block) is data, not text.
     expect(keys).not.toContain('evidence');
     expect(keys).not.toContain('visuals');
-    expect(bodyFields(REQUEST.schema).find(f => f.key === 'acceptance')).toMatchObject({ shape: 'statements', statementKey: 'statement' });
+    expect(bodyFields(TICKET.schema).find(f => f.key === 'acceptance')).toMatchObject({ shape: 'statements', statementKey: 'statement' });
     // Reading order is the type's own.
     expect(keys.indexOf('outcome')).toBeLessThan(keys.indexOf('story'));
     expect(keys.indexOf('story')).toBeLessThan(keys.indexOf('acceptance'));
@@ -35,19 +56,19 @@ describe('what is body and what is headmatter', () => {
   });
 
   it('turns on for every type unless its schema opts out', () => {
-    expect(recordBodyEnabled('request', REQUEST.schema)).toBe(true);
-    expect(recordBodyEnabled('product', {})).toBe(true);
-    expect(recordBodyEnabled('engineering_task', null)).toBe(true);
-    expect(recordBodyEnabled('product', { 'x-record-body': false })).toBe(false);
-    expect(recordBodyEnabled('product', { 'x-record-body': true })).toBe(true);
-    expect(recordBodyEnabled('request', { 'x-record-body': false })).toBe(false);
+    expect(recordBodyEnabled('ticket', TICKET.schema)).toBe(true);
+    expect(recordBodyEnabled('vendor', {})).toBe(true);
+    expect(recordBodyEnabled('note', null)).toBe(true);
+    expect(recordBodyEnabled('vendor', { 'x-record-body': false })).toBe(false);
+    expect(recordBodyEnabled('vendor', { 'x-record-body': true })).toBe(true);
+    expect(recordBodyEnabled('ticket', { 'x-record-body': false })).toBe(false);
   });
 });
 
 describe('rendering', () => {
   it('puts facts in YAML headmatter and prose in sections, the row\'s columns in neither', () => {
-    const fields = recordFields({ title: 'Kestrel sign-in', kind: 'bug', state: 'new', story: 'People at Kestrel Capital cannot sign in.', acceptance: [{ statement: 'Sign-in works', met: true }, 'A plain line'] }, REQUEST.schema);
-    const md = renderRecordBody({ title: 'Kestrel sign-in', schema: REQUEST.schema, fields });
+    const fields = recordFields({ title: 'Kestrel sign-in', kind: 'bug', state: 'new', story: 'People at Kestrel Capital cannot sign in.', acceptance: [{ statement: 'Sign-in works', met: true }, 'A plain line'] }, TICKET.schema);
+    const md = renderRecordBody({ title: 'Kestrel sign-in', schema: TICKET.schema, fields });
 
     expect(md.startsWith('---\n')).toBe(true);
     expect(md).toMatch(/\nkind: bug\n/);
@@ -61,8 +82,8 @@ describe('rendering', () => {
 
 describe('diff and restore', () => {
   it('diffs values, not key order', () => {
-    expect(fieldDiff(REQUEST.schema, { askedBy: { name: 'Ana', email: 'ana@northwind.example' } }, { askedBy: { email: 'ana@northwind.example', name: 'Ana' } })).toEqual([]);
-    expect(fieldDiff(REQUEST.schema, { priority: 1 }, { priority: 2, state: 'new' }).map(c => c.key)).toEqual(['state', 'priority']);
+    expect(fieldDiff(TICKET.schema, { askedBy: { name: 'Ana', email: 'ana@northwind.example' } }, { askedBy: { email: 'ana@northwind.example', name: 'Ana' } })).toEqual([]);
+    expect(fieldDiff(TICKET.schema, { priority: 1 }, { priority: 2, state: 'new' }).map(c => c.key)).toEqual(['state', 'priority']);
   });
 
   it('writes only what differs, and clears what the target did not have', () => {

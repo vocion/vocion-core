@@ -79,7 +79,7 @@ describe('your team is here (founder, 2026-10-09)', () => {
 });
 
 /**
- * Founder, 2026-10-09, typing "setup my software factory" on a phone: a
+ * Founder, 2026-10-09, asking on a phone to set up an app: a
  * tracker review filed from no conversation docked 400ms after he sent,
  * while the lead was still choosing who answers, then came back between
  * setup steps beside the lead's own question. "Two prompts in different

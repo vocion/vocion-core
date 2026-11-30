@@ -73,23 +73,28 @@ async function watchOrder(page: Page) {
 
 const orderOf = (page: Page) => page.evaluate(() => (window as unknown as { __order: string[] }).__order);
 
-async function addTheFactory(page: Page) {
-  await page.goto('/dashboard/apps/software-factory');
-  const add = page.getByTestId('add-app-software-factory');
+/**
+ * Add Finance, the app whose plugin declares setup steps (its ledger, a
+ * first entity, a first account rule), as a person adds it.
+ * @param page - The browser page.
+ */
+async function addFinance(page: Page) {
+  await page.goto('/dashboard/apps/finance');
+  const add = page.getByTestId('add-app-finance');
   if (await add.isVisible({ timeout: 30_000 }).catch(() => false)) {
     await add.click();
 
-    await expect(page.getByRole('link', { name: /Open Software Factory/ })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole('link', { name: /Open Finance/ })).toBeVisible({ timeout: 60_000 });
   }
 }
 
 test('a hint is the person\'s own ask: a turn first, then the card it raised, full height in the thread', async ({ page }) => {
   await signIn(page);
-  await addTheFactory(page);
+  await addFinance(page);
   await page.goto('/dashboard/chat?new=1');
 
   // The hint reads whole at 390px.
-  const hint = page.getByTestId('opening-hint').filter({ hasText: /Finish Software factory setup/i });
+  const hint = page.getByTestId('opening-hint').filter({ hasText: /Finish Finance setup/i });
 
   await expect(hint).toBeVisible({ timeout: 60_000 });
 
@@ -97,14 +102,14 @@ test('a hint is the person\'s own ask: a turn first, then the card it raised, fu
   const clipped = await label.evaluate(el => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
 
   expect(clipped).toBe(false);
-  await expect(label).toHaveText(/^Finish Software factory setup · \d steps?$/i);
+  await expect(label).toHaveText(/^Finish Finance setup · \d steps?$/i);
 
   await shot(page, '01-hint');
   await watchOrder(page);
   await hint.getByRole('button').first().tap();
 
   // The welcome gives way to the person's message: a turn has started.
-  await expect(page.getByTestId('user-message').filter({ hasText: 'Help me finish setting up Software factory' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('user-message').filter({ hasText: 'Help me finish setting up Finance' })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId('chat-empty-state')).toHaveCount(0);
   await expect(page.getByTestId('lead-intro')).toHaveCount(0);
 
@@ -121,7 +126,7 @@ test('a hint is the person\'s own ask: a turn first, then the card it raised, fu
   // Full height, in the thread — not a capped box above the composer.
   await expect(page.getByTestId('composer-above').getByTestId('decision-card')).toHaveCount(0);
 
-  for (const text of ['Northwind API', 'Requests land as changes to northwind/api.', 'Northwind Portal', 'Both', 'One product, two repositories.']) {
+  for (const text of ['Northwind Trading LLC', 'The operating company: its bank feeds and payroll run here.', 'Northwind Holdings Inc.', 'Both', 'Two entities, one consolidated close.']) {
     await expect(card.getByText(text, { exact: true })).toBeVisible();
   }
   const innerScroll = await card.evaluate(el => el.scrollHeight > el.clientHeight + 1);
@@ -136,15 +141,15 @@ test('a hint is the person\'s own ask: a turn first, then the card it raised, fu
   await shot(page, '03-agent-reply-card');
 
   // Answering is a turn too.
-  await card.getByRole('option', { name: /Northwind API/ }).tap();
+  await card.getByRole('option', { name: /Northwind Trading/ }).tap();
   await card.getByTestId('decision-submit').tap();
 
   // The card collapsed into the person's turn, the lead's reply follows it.
   const answered = page.getByTestId('decision-answer').last();
 
-  await expect(answered.getByTestId('decision-answer-question')).toHaveText('Which repositories should the factory include?');
-  await expect(answered.getByTestId('decision-answer-said')).toHaveText('Northwind API');
-  await expect(page.getByText('Including the Northwind API.')).toBeVisible({ timeout: 120_000 });
+  await expect(answered.getByTestId('decision-answer-question')).toHaveText('Which entities should Finance keep the books for?');
+  await expect(answered.getByTestId('decision-answer-said')).toHaveText('Northwind Trading LLC');
+  await expect(page.getByText('Filing Northwind Trading LLC first.')).toBeVisible({ timeout: 120_000 });
   await expect(page.getByTestId('decision-card')).toHaveCount(0);
 
   await shot(page, '04-answered');
@@ -152,7 +157,7 @@ test('a hint is the person\'s own ask: a turn first, then the card it raised, fu
 
 test('a Getting started step closes the drawer and sends a real turn; the picker is plain', async ({ page }) => {
   await signIn(page);
-  await addTheFactory(page);
+  await addFinance(page);
   await page.goto('/dashboard/chat?new=1');
 
   await expect(page.locator('textarea[data-agent-composer]').last()).toBeVisible({ timeout: 60_000 });
@@ -189,10 +194,10 @@ test('a Getting started step closes the drawer and sends a real turn; the picker
   await shot(page, '06-checklist-turn');
 
   await expect(page.getByTestId('decision-card')).toBeVisible({ timeout: 120_000 });
-  await expect(page.getByText(/GitHub is the one system this workspace still needs/)).toBeVisible();
+  await expect(page.getByText(/Your ledger is the one system this workspace still needs/)).toBeVisible();
   // The lead's own why, composed at the turn, leads the step — not a stock line.
-  await expect(page.getByTestId('decision-card')).toContainText('Software factory is installed and can do nothing until it reads your repositories.');
-  await expect(page.getByTestId('decision-eyebrow')).toHaveText(/^Software Factory setup · 1 of \d/);
+  await expect(page.getByTestId('decision-card')).toContainText('Finance is installed and can do nothing until it reads your books.');
+  await expect(page.getByTestId('decision-eyebrow')).toHaveText(/^Finance setup · 1 of \d/);
 
   expect(await orderOf(page)).toEqual(['assistant', 'card']);
 

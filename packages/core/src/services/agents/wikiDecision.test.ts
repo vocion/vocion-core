@@ -17,11 +17,12 @@ const { decisionText, wikiPassagesUnread } = await import('./wikiDecision');
 const { passagesFrom } = await import('@/services/wiki/wikiIndex');
 
 describe('what a product decision is', () => {
-  it('reads a request, plan or product filing and a ruling or recommendation, and nothing else', () => {
-    expect(decisionText('objects.propose_candidate', { objectType: 'request', title: 'Copy link on each row', fields: { story: 'I want to copy a link', acceptance: ['every row'] } })).toMatch(/Copy link on each row[\s\S]*every row/);
+  it('reads a ruling or recommendation put to a person, and nothing else', () => {
     expect(decisionText('ask.file', { kind: 'ruling', title: 'Locked rows?', options: ['Show disabled', 'Show with upsell'] })).toMatch(/Show with upsell/);
+    expect(decisionText('ask.file', { kind: 'recommendation', title: 'Ship the copy-link?', body: 'Every row gets one' })).toMatch(/Every row gets one/);
     expect(decisionText('ask.file', { kind: 'input', title: 'What is your email?' })).toBeNull();
     expect(decisionText('objects.propose_candidate', { objectType: 'lead_brief', title: 'x' })).toBeNull();
+    expect(decisionText('objects.propose_candidate', { objectType: 'incident', title: 'x' })).toBeNull();
     expect(decisionText('gmail.send', { title: 'x' })).toBeNull();
   });
 });

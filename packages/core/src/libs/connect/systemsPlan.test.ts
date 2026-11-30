@@ -8,8 +8,8 @@ function candidate(unlocks: ConnectCandidate['unlocks']): ConnectCandidate {
 
 describe('what a connected system unlocks, in one line', () => {
   it('names a feature once when it is called what its app is called', () => {
-    // 2026-10-09: "Unlocks Software Factory: Software factory".
-    expect(unlockLine(candidate([{ app: 'software-factory', appName: 'Software Factory', href: '/dashboard/apps/software-factory', added: true, features: ['Software factory'] }]), 'connected')).toBe('Software Factory can read it');
+    // 2026-10-09: "Unlocks Production Watch: Production watch".
+    expect(unlockLine(candidate([{ app: 'production-watch', appName: 'Production Watch', href: '/dashboard/apps/production-watch', added: true, features: ['Production watch'] }]), 'connected')).toBe('Production Watch can read it');
   });
 
   it('keeps the features that say something more', () => {

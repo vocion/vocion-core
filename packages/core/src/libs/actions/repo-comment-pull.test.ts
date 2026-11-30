@@ -14,7 +14,7 @@ vi.mock('@/services/repo/provider', () => ({ repoProviderFor: vi.fn(async (_o: s
   return provider;
 }) }));
 const noteOnRecord = vi.fn(async () => undefined);
-vi.mock('@/services/factory/environments', () => ({ noteOnRecord }));
+vi.mock('@/services/objects/recordMeta', () => ({ noteOnRecord }));
 
 const { repoCommentPullAction: action } = await import('./repo-comment-pull');
 const input = { url: 'https://github.com/Acme/northwind-core/pull/7', body: 'Run report: checks green, one assumption.' };
