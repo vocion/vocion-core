@@ -19,7 +19,7 @@ const ROUTES: Record<RecordType, (id: string) => string | undefined> = {
   playbook: id => `/dashboard/skills/${encodeURIComponent(id)}`,
   object: id => (id.includes(':') ? undefined : `/dashboard/objects/${encodeURIComponent(id)}`),
   deal: () => undefined,
-  worker_run: id => `/dashboard/team-report/${encodeURIComponent(id)}`,
+  worker_run: id => `/dashboard/runs/${encodeURIComponent(id)}`,
   browser_run: id => `/dashboard/browser/${encodeURIComponent(id)}`,
   routine: id => `/dashboard/automations/${encodeURIComponent(id)}`,
   routine_batch: id => `/dashboard/automations/batches/${encodeURIComponent(id)}`,
@@ -27,13 +27,8 @@ const ROUTES: Record<RecordType, (id: string) => string | undefined> = {
   artifact: id => `/dashboard/artifacts/${encodeURIComponent(id)}`,
   document: id => `/dashboard/search/${encodeURIComponent(id)}`,
   lead: id => `/gtm/lead/${encodeURIComponent(id.split(':').pop() ?? id)}`,
-  // An outcome on the Work queue. The queue's own `rowLink` opens the same
-  // page, so a chip and a row lead to one place.
-  request: id => `/dashboard/p/feature/${encodeURIComponent(id)}`,
   // A record's history lives on the record.
   record_history: id => `/dashboard/objects/${encodeURIComponent(id)}`,
-  // A feature page's drawer: the page, with that drawer open.
-  feature_section: id => (/^\d+\.[\w-]+$/.test(id) ? `/dashboard/p/feature/${id.split('.')[0]}?preview=feature_section:${id}` : undefined),
   goal: id => `/dashboard/goals/${encodeURIComponent(id)}`,
   source: () => '/dashboard/connectors',
   // A `@page` tag points at wherever the person already is — no record route.

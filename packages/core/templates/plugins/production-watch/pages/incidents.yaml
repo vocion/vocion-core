@@ -18,8 +18,7 @@
 # questions, in order: what is watched (each monitor, what it checks, how
 # often, on or paused, its last check), the incidents, and the checks (every
 # recent run, what it checked and what it saw). The monitors are named here
-# by slug; `environment-health` is the software factory's and is left out
-# where the factory is off. The plugin's outcome panel is not on this page:
+# by slug. The plugin's outcome panel is not on this page:
 # what drives the watch is the monitors block, and its learnings were other
 # seats' cards.
 slug: incidents
@@ -42,7 +41,7 @@ primary:
 fields:
   - {key: title, label: Incident, from: title}
   - {key: issue, label: Sentry issue, from: meta.url, format: link, labelFrom: meta.shortId}
-  - {key: product, label: Product, from: meta.product, format: link, to: product}
+  - {key: product, label: Product, from: meta.product}
   - {key: events, label: Events, from: meta.events}
   - {key: lastSeen, label: Last seen, from: meta.lastSeen, format: relative}
   - {key: cause, label: Cause, from: meta.cause, format: badge, tones: {deploy: bad, code: warn, unknown: muted}, caption: {from: meta.causeWhy}}
@@ -55,8 +54,8 @@ live: {follow: ['list:incident'], every: 30}
 pluginPanel: false
 rowsTitle: Incidents
 blocks:
-  - {kind: monitors, position: above, automations: [error-watch, environment-health]}
-  - {kind: checkLog, position: below, automations: [error-watch, environment-health], limit: 40}
+  - {kind: monitors, position: above, automations: [error-watch]}
+  - {kind: checkLog, position: below, automations: [error-watch], limit: 40}
 empty:
   text: No open incidents.
   watch: {automation: error-watch, items: projects, itemLabel: project, in: Sentry}

@@ -1,4 +1,4 @@
-import type { AgentCallView, AgentTaskView, RunCheck, RunContext, RunCriterion, RunGlance, RunHeader, RunLink, RunLogData, RunLogEvent, RunLogLevel, RunWhy } from '@/libs/worker/runLog';
+import type { AgentCallView, AgentTaskView, RunCheck, RunGlance, RunHeader, RunLink, RunLogData, RunLogEvent, RunLogLevel } from '@/libs/worker/runLog';
 import { and, asc, count, eq, gt, inArray, lt, max } from 'drizzle-orm';
 import { db } from '@/libs/DB';
 import { eventLevel, glanceOf, stopReason } from '@/libs/worker/runLog';
@@ -204,11 +204,10 @@ function progressLog(progress: Record<string, unknown>): string[] {
 
 /**
  * FAIL CLEARLY, THEN ATTACH (Chris, 2026-09-28: "fail clearly so that we can
- * attach from here to fix the gap in Vocion SF and re run"). A stopped
- * engineering run carries one block a person pastes into Claude Code: the
- * run, where it stopped, why, the links and the last lines, and what to do
- * next. Null while the run is healthy. The run page and the preview both
- * print this one.
+ * attach from here to fix the gap and re run"). A stopped worker run carries
+ * one block a person pastes into Claude Code: the run, where it stopped, why,
+ * the links and the last lines, and what to do next. Null while the run is
+ * healthy. The run page and the preview both print this one.
  * @param run - The run row.
  * @param lastLines - Its last lines, newest last.
  */
@@ -223,14 +222,14 @@ export async function workerRunAttach(run: WorkerRunRow, lastLines?: string[]): 
   const lines = lastLines ?? progressLog(progress);
   const { appBaseUrl } = await import('@/libs/links');
   return [
-    `Vocion software factory run #${run.id} ${run.status}${input.task?.task_id ? ` (${input.task.task_id})` : ''}.`,
+    `Vocion worker run #${run.id} ${run.status}${input.task?.task_id ? ` (${input.task.task_id})` : ''}.`,
     stoppedAt ? `Stopped at: ${stoppedAt}` : null,
     run.error ? `Why: ${stopReason(run.error)}` : null,
-    `Run: ${appBaseUrl()}/dashboard/p/runs/${run.id}`,
+    `Run: ${appBaseUrl()}/dashboard/runs/${run.id}`,
     result.pr_url ? `Pull request: ${result.pr_url}` : null,
     input.task?.repo ? `Repo: ${input.task.repo}` : null,
     lines.length > 0 ? `Last lines:\n${lines.slice(-15).join('\n')}` : null,
-    'Find why the factory stopped here, fix the gap in Vocion (or the worker), ship it, then press Build again on the feature.',
+    'Find why the run stopped here, fix the gap in Vocion (or the worker), ship it, then run it again.',
   ].filter(Boolean).join('\n');
 }
 
@@ -301,13 +300,12 @@ async function workerHeader(run: WorkerRunRow, events: RunLogEvent[]): Promise<R
   // The Claude Code block's "last lines": the run's own last lines when it
   // sent them, else the progress tail it kept.
   const lastLines = events.length > 0 ? events.slice(-15).map(e => [e.phase, e.message].filter(Boolean).join(' ')) : undefined;
-  const context = await runContext(run).catch(() => null);
   return {
     kind: 'worker',
     ref: String(run.id),
     id: run.id,
-    // The feature's name, never the worker's handle for the task (`taskId`).
-    title: context?.feature?.title ?? input.task?.title ?? `Engineering run ${run.id}`,
+    // The task's name, never the worker's handle for it (`taskId`).
+    title: input.task?.title ?? `Engineering run ${run.id}`,
     objective: input.task?.objective ?? null,
     taskId: input.task?.task_id ?? null,
     seat: 'Engineer',
@@ -331,161 +329,7 @@ async function workerHeader(run: WorkerRunRow, events: RunLogEvent[]): Promise<R
     progress: { phase: str(progress, 'phase'), note: str(progress, 'note') ?? str(progress, 'step'), log: progressLog(progress) },
     checks: readChecks(result),
     failures: (Array.isArray(run.failures) ? run.failures : []).map(f => ({ scope: f.scope ?? 'run', message: f.message ?? '' })),
-    recovery: result.recovery && typeof result.recovery === 'object' ? str(result.recovery as Record<string, unknown>, 'line') : null,
-    context,
   };
-}
-
-/**
- * Where an engineering run belongs, from its own input and the records it
- * names: the task's request (the feature), the task's plan, which attempt
- * this is (the feature's own recovery count), the other runs of the same
- * feature, the acceptance it carries with each criterion's verdict, the
- * branch it works on, and why this attempt was started.
- * @param run - The run.
- */
-export async function runContext(run: WorkerRunRow): Promise<RunContext | null> {
-  const input = (run.input ?? {}) as { task?: Record<string, unknown>; record?: { id?: unknown; type?: unknown } };
-  const task = input.task ?? {};
-  const requestId = Number(task.request_id ?? task.requestId);
-  const taskId = Number(input.record?.id);
-  if (!Number.isSafeInteger(requestId) || requestId <= 0) {
-    return null;
-  }
-  const { businessObjectSchema } = await import('@/models/Schema');
-  const { recordLinksForOrg } = await import('@/services/objects/recordHref');
-  const { recordCodeFrom, recordLinker } = await import('@/libs/workspace/recordHref');
-  const { attemptOfRun, readRecovery } = await import('@/services/factory/recovery');
-  const links = await recordLinksForOrg(run.orgId);
-  const link = recordLinker(links);
-  const ids = [requestId, ...(Number.isSafeInteger(taskId) && taskId > 0 ? [taskId] : [])];
-  const rows = await db.select({ id: businessObjectSchema.id, title: businessObjectSchema.title, meta: businessObjectSchema.metadata }).from(businessObjectSchema).where(and(eq(businessObjectSchema.orgId, run.orgId), inArray(businessObjectSchema.id, ids)));
-  const request = rows.find(r => r.id === requestId) ?? null;
-  const taskRow = rows.find(r => r.id === taskId) ?? null;
-  const taskMeta = (taskRow?.meta ?? {}) as Record<string, unknown>;
-  const featureHref = link({ objectType: 'request', id: requestId });
-  const planId = Number(taskMeta.planId ?? (task.plan as Record<string, unknown> | undefined)?.plan_id);
-  let plan: RunContext['plan'] = null;
-  if (Number.isSafeInteger(planId) && planId > 0) {
-    const [p] = await db.select({ id: businessObjectSchema.id, title: businessObjectSchema.title }).from(businessObjectSchema).where(and(eq(businessObjectSchema.orgId, run.orgId), eq(businessObjectSchema.id, planId))).limit(1);
-    plan = p ? { id: p.id, code: recordCodeFrom(links, { objectType: 'architecture_plan', id: p.id }), title: p.title, href: link({ objectType: 'architecture_plan', id: p.id }) } : null;
-  }
-  const { sql } = await import('drizzle-orm');
-  const siblings = await db
-    .select({ id: workerRunSchema.id, status: workerRunSchema.status })
-    .from(workerRunSchema)
-    .where(and(eq(workerRunSchema.orgId, run.orgId), sql`${workerRunSchema.input}->'task'->>'request_id' = ${String(requestId)}`))
-    .orderBy(asc(workerRunSchema.id))
-    .limit(50);
-  const recovery = readRecovery((request?.meta ?? null) as Record<string, unknown> | null);
-  const criteria = acceptanceOf(task.acceptance_contract, taskMeta.verdict);
-  // The attempt before this one: the task this one superseded.
-  const previousId = Number(taskMeta.previousTaskId ?? taskMeta.autoRetryOf);
-  const [previous] = Number.isSafeInteger(previousId) && previousId > 0
-    ? await db.select({ meta: businessObjectSchema.metadata }).from(businessObjectSchema).where(and(eq(businessObjectSchema.orgId, run.orgId), eq(businessObjectSchema.id, previousId))).limit(1)
-    : [];
-  const entry = recovery.attempts.find(a => a.runId === run.id) ?? null;
-  const { recordOrigin } = await import('@/services/objects/related');
-  const origin = request ? await recordOrigin(run.orgId, { id: request.id, meta: (request.meta ?? {}) as Record<string, unknown> }).catch(() => null) : null;
-  return {
-    origin,
-    feature: { id: requestId, code: recordCodeFrom(links, { objectType: 'request', id: requestId }), title: request?.title ?? recordCodeFrom(links, { objectType: 'request', id: requestId }), href: featureHref },
-    plan,
-    // The task's type as the run names it, never written here.
-    task: taskRow && typeof input.record?.type === 'string' ? { id: taskRow.id, href: link({ objectType: input.record.type, id: taskRow.id }) } : null,
-    attempt: attemptOfRun(recovery, run.id),
-    others: siblings.filter(r => r.id !== run.id).map(r => ({ runId: r.id, status: r.status, href: `/dashboard/p/runs/${r.id}` })),
-    acceptance: criteria.length > 0 ? { count: criteria.length, href: `${featureHref}#report-acceptance`, criteria } : null,
-    branch: branchOf(run, taskMeta, typeof task.repo === 'string' ? task.repo : null),
-    why: whyOfAttempt({
-      previous: (previous?.meta ?? null) as Record<string, unknown> | null,
-      note: typeof taskMeta.attemptNote === 'string' ? taskMeta.attemptNote : null,
-      byPerson: entry === null,
-      recoveryLine: entry?.line ?? null,
-    }),
-  };
-}
-
-/**
- * The acceptance a run carries, each criterion with its verdict when QA has
- * judged the task: matched by the criterion's own text, else by position.
- * @param contract - The contract's `acceptance_contract`.
- * @param verdict - The task's `verdict`, when it has one.
- */
-export function acceptanceOf(contract: unknown, verdict: unknown): RunCriterion[] {
-  const texts = (Array.isArray(contract) ? contract : []).map((c) => {
-    if (typeof c === 'string') {
-      return c.trim();
-    }
-    const o = (c && typeof c === 'object' ? c : {}) as Record<string, unknown>;
-    return String(o.statement ?? o.criterion ?? o.text ?? '').trim();
-  }).filter(Boolean);
-  const judged = Array.isArray((verdict as { criteria?: unknown } | null)?.criteria)
-    ? ((verdict as { criteria: Array<{ criterion?: unknown; status?: unknown }> }).criteria)
-    : null;
-  return texts.map((text, i) => {
-    if (!judged) {
-      return { text, state: null as RunCriterion['state'] };
-    }
-    const hit = judged.find(j => typeof j.criterion === 'string' && j.criterion.trim() === text) ?? judged[i];
-    const state: RunCriterion['state'] = hit ? (hit.status === 'proven' ? 'proven' : 'open') : null;
-    return { text, state };
-  });
-}
-
-/**
- * The branch a run works on: what it reported, what it kept, what its task
- * names — linked to the repository's tree when the repository is on GitHub.
- * @param run - The run.
- * @param taskMeta - Its task's metadata.
- * @param repo - The contract's repository URL.
- */
-function branchOf(run: WorkerRunRow, taskMeta: Record<string, unknown>, repo: string | null): RunContext['branch'] {
-  const result = (run.result ?? {}) as Record<string, unknown>;
-  const progress = (run.progress ?? {}) as Record<string, unknown>;
-  const name = str(result, 'branch') ?? str(progress, 'keptBranch') ?? str(progress, 'branch') ?? str(taskMeta, 'branch');
-  if (!name) {
-    return null;
-  }
-  const web = repo && /^https:\/\/[^/]+\/[\w.-]+\/[\w./-]+$/.test(repo) ? repo.replace(/\.git$/, '') : null;
-  // GitHub's branch page is `<repo>/tree/<branch>`; any other host here is GitLab's, `<project>/-/tree/<branch>`.
-  const tree = web && /^https:\/\/github\.com\//.test(web) ? 'tree' : '-/tree';
-  return { name, href: web ? `${web}/${tree}/${name.split('/').map(encodeURIComponent).join('/')}` : null };
-}
-
-/**
- * Why an attempt was started, in one line, from what the records say — the
- * last attempt's CI failure or its send-back, whichever came last; else what
- * was asked of this attempt; else the factory's own reason. Null on a first
- * attempt: nothing came before it.
- * @param o - What the records hold.
- * @param o.previous - The metadata of the task this attempt superseded.
- * @param o.note - What was asked of this attempt (`attemptNote`).
- * @param o.byPerson - A person started it (the recovery did not).
- * @param o.recoveryLine - The factory's line for the attempt, when it started it.
- */
-export function whyOfAttempt(o: { previous: Record<string, unknown> | null; note: string | null; byPerson: boolean; recoveryLine: string | null }): RunWhy | null {
-  const prev = o.previous ?? {};
-  const prUrl = str(prev, 'prUrl');
-  const ci = (prev.ciFailure && typeof prev.ciFailure === 'object' ? prev.ciFailure : null) as Record<string, unknown> | null;
-  const verdict = (prev.verdict && typeof prev.verdict === 'object' ? prev.verdict : null) as Record<string, unknown> | null;
-  const sentBack = verdict && verdict.value !== 'approve' ? verdict : null;
-  const at = (v: Record<string, unknown> | null) => (v && typeof v.at === 'string' ? Date.parse(v.at) || 0 : 0);
-  const firstLine = (t: unknown) => (typeof t === 'string' ? t.split('\n').map(l => l.trim()).find(Boolean) ?? null : null);
-  const fromCi: RunWhy | null = ci
-    ? { kind: 'ci', line: `CI failed on the pull request${str(ci, 'failing') ? `: ${str(ci, 'failing')}` : ''}`, detail: firstLine(ci.detail), href: prUrl }
-    : null;
-  const fromReview: RunWhy | null = sentBack
-    ? { kind: 'review', line: `${(sentBack as { heldBy?: string }).heldBy === 'person' ? 'The person who merges held it' : 'QA sent it back'}${typeof sentBack.proven === 'number' && typeof sentBack.total === 'number' ? ` (${sentBack.proven} of ${sentBack.total} proven)` : ''}`, detail: firstLine(String(sentBack.note ?? '').replace(/^A person held the merge: /, '')), href: prUrl }
-    : null;
-  const fromNote: RunWhy | null = o.note ? { kind: 'note', line: firstLine(o.note) ?? o.note, detail: null, href: null } : null;
-  if (o.byPerson && fromNote) {
-    return fromNote;
-  }
-  if (fromCi && fromReview) {
-    return at(ci) >= at(sentBack) ? fromCi : fromReview;
-  }
-  return fromCi ?? fromReview ?? fromNote ?? (o.recoveryLine ? { kind: 'recovery', line: stopReason(o.recoveryLine, 240), detail: null, href: null } : null);
 }
 
 /**

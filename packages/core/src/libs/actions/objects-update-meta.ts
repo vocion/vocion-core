@@ -28,7 +28,7 @@
  * One action, one ledger per object type. Writing a `request`'s priority
  * is not the decision writing a `product`'s promises is, so the trust rule,
  * the risk tier and the alignment evidence live under
- * `objects.update_meta.<objectType>` (`policyKeyFor`, the way `git.merge`
+ * `objects.update_meta.<objectType>` (`policyKeyFor`, the way `objects.propose_candidate`
  * keys on its risk class) while the proposal still names the action. A
  * type nobody has written a rule for reads the action's own default — low,
  * reversible, done for you — through `actionForPolicyKey`.
@@ -212,42 +212,6 @@ async function writeMetadata(orgId: string, id: number, metadata: Record<string,
 }
 
 /**
- * Whether this object type asked for a picture of itself.
- *
- * Same gate as the gap check: `visuals` is a field a type DECLARES, and a
- * type that never modelled it is a type whose author wants nothing drawn.
- * @param schema - The object type's JSON schema.
- */
-function declaresVisuals(schema: { properties?: Record<string, unknown> } | null | undefined): boolean {
-  return 'visuals' in ((schema?.properties ?? {}) as Record<string, unknown>);
-}
-
-/**
- * Redraw this record's picture, when the write could have changed what it
- * says (`services/factory/proposalVisual.ts`).
- *
- * Imported here rather than at the top of the file, for the reason `readRow`
- * is: this module reaches the database handle, which validates the whole
- * environment at import, and the action registry is loaded by tests that
- * configure none.
- *
- * Never throws. This hangs off a write that has already landed, and a picture
- * that could not be drawn must not fail the turn that was the point of.
- * @param orgId - The workspace.
- * @param id - The record.
- * @param meta - Its metadata after the write.
- * @param written - The field keys the write touched.
- */
-async function redraw(orgId: string, id: number, meta: Record<string, unknown>, written: string[]) {
-  const { ensureProposalVisual, redrawNeeded } = await import('@/services/factory/proposalVisual');
-  if (!redrawNeeded(written)) {
-    return null;
-  }
-  return ensureProposalVisual({ orgId, requestId: id, meta, author: { kind: 'system' } })
-    .catch((err: unknown) => ({ status: 'skipped' as const, reason: (err as Error).message ?? 'unknown error' }));
-}
-
-/**
  * The record's body artifact, kept in step with the row (backlog 035,
  * `services/objects/recordBody.ts`): `bodyBefore` makes sure the body exists
  * while it still says what the record said before this write, so v1 is the
@@ -387,7 +351,7 @@ export const objectsUpdateMetaAction: Action<typeof updateMetaInput> = {
   dedupKeyFor: input => `${UPDATE_ACTION_ID}:${input.objectType.trim().toLowerCase()}:${input.id}:${Object.keys(input.set).sort().join(',')}`,
   // The ladder's key: one ledger per object type, so `product` can be held
   // at approval while `request` earns its way. A rule for the bare id binds
-  // to nothing, as with `git.merge`.
+  // to nothing.
   //
   // A PRODUCT DECISION IS ITS OWN KIND (red team, 2026-09-26: asked "what
   // should I decide right now", the PM deferred a proposal itself, done for
@@ -538,13 +502,6 @@ export const objectsUpdateMetaAction: Action<typeof updateMetaInput> = {
         console.warn('handoff judge', { gate: gate.name, recordId: row.id, ran: out.ran, outcome: out.outcome, confidence: out.verdict?.confidence, reasonCode: out.verdict?.reasonCode });
       })().catch(err => console.warn('handoff judge crashed', { gate: gate.name, recordId: row.id, message: (err as Error).message }));
     }
-    // The picture the board draws this outcome as, redrawn from what the
-    // record now says. It hangs off the write rather than being asked of an
-    // agent, because a visual an agent has to remember is a visual sixteen of
-    // twenty-five rows did not have. Gated on the type DECLARING `visuals`,
-    // the same way the gap gate is gated on `gapCheck`: this action is
-    // domain-free and must stay so.
-    const visual = declaresVisuals(objectType.schema) ? await redraw(ctx.orgId, row.id, next, keys) : null;
     // Said to whoever subscribes (`object.updated`): what changed, and who
     // changed it. `fields` is what a person would see as changed — a key
     // written with the value it had, or one whose only change is a path the
@@ -576,7 +533,6 @@ export const objectsUpdateMetaAction: Action<typeof updateMetaInput> = {
       previous,
       ...(rowStatus ? { rowStatus, previousRowStatus: row.status ?? null } : {}),
       ...(snooze ? { snoozedUntil: snooze.until?.toISOString() ?? null, previousSnoozedUntil: row.snoozedUntil?.toISOString() ?? null } : {}),
-      ...(visual === null ? {} : { visual }),
       ...(body.status === 'written' || body.status === 'unchanged' ? { bodyVersion: body.version } : {}),
       // Which version this write made, from which — what a page showing the
       // record diffs to mark what changed (`version_written`).

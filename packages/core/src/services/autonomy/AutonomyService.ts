@@ -121,11 +121,11 @@ export async function effectivePolicy(orgId: string, actionId: string): Promise<
   }
   // A DERIVED KEY WITH NO ROWS OF ITS OWN IS GOVERNED BY ITS ACTION'S ROWS.
   //
-  // `git.merge` proposals are keyed `git.merge.<riskClass>` (policyKeyFor),
+  // `objects.update_meta` proposals are keyed `objects.update_meta.<type>` (policyKeyFor),
   // so a workspace that writes ONE rule — "a merge is a person's, whatever
   // the class" — used to write a rule nothing ever matched: every class fell
   // through to the registry default, and the rule in trust.yaml was a lie
-  // about what governed the merge (2026-09-24, software-factory 2.0.0). The
+  // about what governed the merge (2026-09-24). The
   // class still wins when it has its own rule, which is how docs earns its
   // way while schema never does; this only fills the gap below it. The tier
   // already resolved this way (see `resolve`); the rung and threshold now do

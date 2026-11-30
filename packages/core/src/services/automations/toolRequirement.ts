@@ -1,7 +1,7 @@
 /**
  * What `do.requireTool` asks of a run, read one way everywhere.
  *
- * A bare tool name (`record_verdict`) is met by any accepted call of it. A
+ * A bare tool name (`file_incident`) is met by any accepted call of it. A
  * tool and an action — `propose_action:objects.propose_candidate.architecture_plan`
  * — is met only by an accepted `propose_action` for that action (its id or the
  * ladder key its input derives), because "the run proposed something" is not

@@ -12,7 +12,7 @@ import { useObjective } from './useObjective';
  * THE OBJECTIVE'S LINE — what the conversation is in the middle of, said
  * once, quietly, just above the docked Decision:
  *
- *   ● Setting up Software Factory · 2 of 3                    Stop
+ *   ● Setting up GTM · 2 of 3                    Stop
  *
  * Founder, 2026-10-09: "Does it give or should I have context mid
  * objective?" One line, never a card — the Decision below stays the one

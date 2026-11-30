@@ -19,7 +19,7 @@ vi.mock('./agentRunner', () => ({ runAgentTurn: vi.fn() }));
 
 // The target: GitHub is a fake that records the pull request it was asked to open.
 const opened = vi.hoisted(() => [] as Array<{ repo: string; title: string; branch: string; files: Array<{ path: string; content: string }> }>);
-vi.mock('@/services/factory/githubChange', () => ({
+vi.mock('@/services/repo/github/change', () => ({
   PAGE_BRANCH_PREFIX: 'vocion/seo-',
   defaultBranch: vi.fn(async () => 'main'),
   discardChange: vi.fn(async () => ({ closed: true, branchDeleted: true, revertUrl: null, state: 'closed' })),
@@ -28,7 +28,7 @@ vi.mock('@/services/factory/githubChange', () => ({
     return { repo: o.repo, url: `https://github.com/${o.repo}/pull/41`, number: 41, branch: o.branch, base: 'main', headSha: 'abc123', created: true, paths: o.files.map(f => f.path) };
   }),
 }));
-vi.mock('@/services/factory/githubChecks', () => ({ ghFor: vi.fn(async () => ({})), call: vi.fn(async () => ({ ok: false, status: 404 })) }));
+vi.mock('@/services/repo/github/checks', () => ({ ghFor: vi.fn(async () => ({})), call: vi.fn(async () => ({ ok: false, status: 404 })) }));
 
 // The page's plan (its record, project, target and draft) is read from the SEO app's records; here it is given.
 vi.mock('@/services/publish/sitePublish', async (importOriginal) => {

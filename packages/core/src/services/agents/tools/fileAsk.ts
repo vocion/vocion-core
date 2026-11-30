@@ -16,6 +16,7 @@
  * the asking agent and the kind.
  */
 
+import type { HeldVerdict } from '../decisionHolder';
 import type { RuntimeContext } from '../types';
 import type { AskFileInput } from '@/libs/actions/ask-file';
 import { tool } from '@langchain/core/tools';
@@ -78,7 +79,7 @@ async function raiseHere(
   ctx: RuntimeContext,
   args: { title: string; body?: string; kind?: AskFileInput['kind']; risk?: AskFileInput['risk']; object_refs?: Array<{ type: string; id: string | number }>; allow_other?: boolean; multiple?: boolean; due_at?: string; context_md?: string; source_ref?: string },
   options: NonNullable<AskFileInput['options']>,
-  held: Extract<NonNullable<Awaited<ReturnType<typeof whoHoldsTheAsk>>>, { held: 'here' }>,
+  held: HeldVerdict,
 ): Promise<string> {
   const { AskError, normaliseObjectRefs, normaliseOptions } = await import('@/services/AskService');
   const { raiseDecision } = await import('@/services/decisions/DecisionService');
@@ -106,9 +107,7 @@ async function raiseHere(
     return [
       `Asked ${who} here: decision #${view.id} is docked above their composer${view.options.length > 0 ? `, ${view.options.length} options${view.options[0]?.recommended ? ', your recommendation first' : ''}` : ', answered in their words'}. Your turn ends now; their answer comes back to you as a typed decision event.`,
       'Do not ask it again in words, do not say it is on Needs you, and do not route it to "the owner" — they are the one deciding.',
-      held.href ? `It is about ${held.about ?? 'the record'}: ${held.href}` : null,
-      held.merge ? `What the records say: ${held.merge}` : null,
-    ].filter(Boolean).join(' ');
+    ].join(' ');
   } catch (err) {
     if (err instanceof AskError) {
       return `Not asked (${err.code}): ${err.message}`;
@@ -265,14 +264,9 @@ export function fileAskTool(ctx: RuntimeContext) {
       const options = args.options?.map(optionForAsk);
       // THE PERSON ASKING IS THE OWNER (backlog 044): a decision the person in
       // this turn holds is asked HERE, docked above their composer, not filed
-      // for "the owner"; a merge that runs itself on its trust rule is asked
-      // of nobody.
+      // for "the owner".
       const held = await whoHoldsTheAsk(ctx, { kind: args.kind, title: args.title, objectRefs: args.object_refs });
-      if (held?.held === 'moot') {
-        ctx.emit({ type: 'tool_progress', tool: 'file_ask', meta: { filed: false, reason: 'decision_moot' } } as never);
-        return held.message;
-      }
-      if (held?.held === 'here' && ctx.conversationId && ctx.userId) {
+      if (held && ctx.conversationId && ctx.userId) {
         // In the app it docks above the composer; a Slack or email thread
         // reads only words, so there it is asked in one numbered line.
         if (!held.docked) {

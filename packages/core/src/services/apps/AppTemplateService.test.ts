@@ -209,7 +209,7 @@ describe('the start page\'s view', () => {
   it('lists the templates with their questions, and marks one set up only when its teams exist here', async () => {
     const before = await appTemplatesForProject(ORG_A, 'company', { email: INSTALLER.email, name: INSTALLER.name });
 
-    expect(before!.templates.map(t => t.slug)).toEqual(['software-company', 'marketing-agency', 'support-org']);
+    expect(before!.templates.map(t => t.slug)).toEqual(['marketing-agency', 'support-org']);
     expect(before!.templates.every(t => !t.installed)).toBe(true);
 
     const company = before!.templates[0]!.interview.find(q => q.key === 'company')!;

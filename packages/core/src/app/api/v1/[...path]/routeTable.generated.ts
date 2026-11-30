@@ -9,7 +9,6 @@ import * as route_agents__$slug from '../_routes/agents/[slug]/route';
 import * as route_agents__$slug__voice from '../_routes/agents/[slug]/voice/route';
 import * as route_agents from '../_routes/agents/route';
 import * as route_artifacts from '../_routes/artifacts/route';
-import * as route_artifacts__video from '../_routes/artifacts/video/route';
 import * as route_asks__$id__decide from '../_routes/asks/[id]/decide/route';
 import * as route_asks__$id from '../_routes/asks/[id]/route';
 import * as route_asks from '../_routes/asks/route';
@@ -28,8 +27,6 @@ import * as route_chat_bindings from '../_routes/chat-bindings/route';
 import * as route_codes__$code from '../_routes/codes/[code]/route';
 import * as route_conversations__$id__records from '../_routes/conversations/[id]/records/route';
 import * as route_crm from '../_routes/crm/route';
-import * as route_engine_runs from '../_routes/engine-runs/route';
-import * as route_engine_runs__scoreboard from '../_routes/engine-runs/scoreboard/route';
 import * as route_evals__$slug__model_upgrade_test from '../_routes/evals/[slug]/model-upgrade-test/route';
 import * as route_evals__$slug__refresh from '../_routes/evals/[slug]/refresh/route';
 import * as route_evals__$slug__runs from '../_routes/evals/[slug]/runs/route';
@@ -56,11 +53,9 @@ import * as route_notifications__read from '../_routes/notifications/read/route'
 import * as route_notifications from '../_routes/notifications/route';
 import * as route_notifications__unread_count from '../_routes/notifications/unread-count/route';
 import * as route_objects__$id__analyze from '../_routes/objects/[id]/analyze/route';
-import * as route_objects__$id__announce from '../_routes/objects/[id]/announce/route';
 import * as route_objects__$id__external_ref from '../_routes/objects/[id]/external-ref/route';
 import * as route_objects__$id__finding_feedback from '../_routes/objects/[id]/finding-feedback/route';
 import * as route_objects__$id__learning_history from '../_routes/objects/[id]/learning-history/route';
-import * as route_objects__$id__status from '../_routes/objects/[id]/status/route';
 import * as route_objects from '../_routes/objects/route';
 import * as route_objects__types from '../_routes/objects/types/route';
 import * as route_openapi from '../_routes/openapi/route';
@@ -69,7 +64,6 @@ import * as route_personalization__bulk__$id from '../_routes/personalization/bu
 import * as route_personalization__bulk from '../_routes/personalization/bulk/route';
 import * as route_personalization__leads__$id__regenerate from '../_routes/personalization/leads/[id]/regenerate/route';
 import * as route_personalization__queue from '../_routes/personalization/queue/route';
-import * as route_products__$slug__access from '../_routes/products/[slug]/access/route';
 import * as route_projects__$id__export from '../_routes/projects/[id]/export/route';
 import * as route_projects__$id from '../_routes/projects/[id]/route';
 import * as route_projects__$id__sources from '../_routes/projects/[id]/sources/route';
@@ -90,7 +84,6 @@ import * as route_rooms__$id from '../_routes/rooms/[id]/route';
 import * as route_rooms__$id__sources from '../_routes/rooms/[id]/sources/route';
 import * as route_routing__health__check from '../_routes/routing/health/check/route';
 import * as route_routing__health from '../_routes/routing/health/route';
-import * as route_runner__claim from '../_routes/runner/claim/route';
 import * as route_runs__$id__feedback from '../_routes/runs/[id]/feedback/route';
 import * as route_runs__$id from '../_routes/runs/[id]/route';
 import * as route_runs from '../_routes/runs/route';
@@ -126,7 +119,6 @@ export const V1_ROUTES: readonly V1Route[] = [
   { segments: ['agents', '[slug]', 'voice'], handlers: route_agents__$slug__voice },
   { segments: ['agents'], handlers: route_agents },
   { segments: ['artifacts'], handlers: route_artifacts },
-  { segments: ['artifacts', 'video'], handlers: route_artifacts__video },
   { segments: ['asks', '[id]', 'decide'], handlers: route_asks__$id__decide },
   { segments: ['asks', '[id]'], handlers: route_asks__$id },
   { segments: ['asks'], handlers: route_asks },
@@ -145,8 +137,6 @@ export const V1_ROUTES: readonly V1Route[] = [
   { segments: ['codes', '[code]'], handlers: route_codes__$code },
   { segments: ['conversations', '[id]', 'records'], handlers: route_conversations__$id__records },
   { segments: ['crm'], handlers: route_crm },
-  { segments: ['engine-runs'], handlers: route_engine_runs },
-  { segments: ['engine-runs', 'scoreboard'], handlers: route_engine_runs__scoreboard },
   { segments: ['evals', '[slug]', 'model-upgrade-test'], handlers: route_evals__$slug__model_upgrade_test },
   { segments: ['evals', '[slug]', 'refresh'], handlers: route_evals__$slug__refresh },
   { segments: ['evals', '[slug]', 'runs'], handlers: route_evals__$slug__runs },
@@ -173,11 +163,9 @@ export const V1_ROUTES: readonly V1Route[] = [
   { segments: ['notifications'], handlers: route_notifications },
   { segments: ['notifications', 'unread-count'], handlers: route_notifications__unread_count },
   { segments: ['objects', '[id]', 'analyze'], handlers: route_objects__$id__analyze },
-  { segments: ['objects', '[id]', 'announce'], handlers: route_objects__$id__announce },
   { segments: ['objects', '[id]', 'external-ref'], handlers: route_objects__$id__external_ref },
   { segments: ['objects', '[id]', 'finding-feedback'], handlers: route_objects__$id__finding_feedback },
   { segments: ['objects', '[id]', 'learning-history'], handlers: route_objects__$id__learning_history },
-  { segments: ['objects', '[id]', 'status'], handlers: route_objects__$id__status },
   { segments: ['objects'], handlers: route_objects },
   { segments: ['objects', 'types'], handlers: route_objects__types },
   { segments: ['openapi'], handlers: route_openapi },
@@ -186,7 +174,6 @@ export const V1_ROUTES: readonly V1Route[] = [
   { segments: ['personalization', 'bulk'], handlers: route_personalization__bulk },
   { segments: ['personalization', 'leads', '[id]', 'regenerate'], handlers: route_personalization__leads__$id__regenerate },
   { segments: ['personalization', 'queue'], handlers: route_personalization__queue },
-  { segments: ['products', '[slug]', 'access'], handlers: route_products__$slug__access },
   { segments: ['projects', '[id]', 'export'], handlers: route_projects__$id__export },
   { segments: ['projects', '[id]'], handlers: route_projects__$id },
   { segments: ['projects', '[id]', 'sources'], handlers: route_projects__$id__sources },
@@ -207,7 +194,6 @@ export const V1_ROUTES: readonly V1Route[] = [
   { segments: ['rooms', '[id]', 'sources'], handlers: route_rooms__$id__sources },
   { segments: ['routing', 'health', 'check'], handlers: route_routing__health__check },
   { segments: ['routing', 'health'], handlers: route_routing__health },
-  { segments: ['runner', 'claim'], handlers: route_runner__claim },
   { segments: ['runs', '[id]', 'feedback'], handlers: route_runs__$id__feedback },
   { segments: ['runs', '[id]'], handlers: route_runs__$id },
   { segments: ['runs'], handlers: route_runs },

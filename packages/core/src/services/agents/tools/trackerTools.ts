@@ -90,7 +90,7 @@ function readAttachmentTool(ctx: RuntimeContext): StructuredToolInterface {
           const { saveArtifact } = await import('@/libs/tools/artifacts/store');
           const ext = file.filename.includes('.') ? file.filename.split('.').pop()! : (file.mimeType.split('/')[1] ?? 'png');
           const saved = await saveArtifact({ orgId: ctx.orgId, data: file.bytes, ext, contentType: file.mimeType });
-          return JSON.stringify({ ...base, url: saved.url, note: 'Stored in this workspace; use the url as a reference image (draw_mockup, fetch_image) or attach it to a record.' });
+          return JSON.stringify({ ...base, url: saved.url, note: 'Stored in this workspace; use the url as a reference image (fetch_image) or attach it to a record.' });
         }
         if (TEXT_TYPES.test(file.mimeType)) {
           const text = file.bytes.toString('utf8');

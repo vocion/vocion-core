@@ -351,13 +351,13 @@ export const WorkspaceManifestSchema = z.object({
    * A plugin's settings, set for this workspace: `{<plugin>: {<key>: value}}`,
    * each key one the plugin declares under `settings:` in its plugin.yaml
    * (an unknown plugin or key fails the load). A key left out takes the
-   * plugin's default. E.g. `software-factory: {narrateRecordings: true}`.
+   * plugin's default. E.g. `finance: {monthEndClose: false}`.
    */
   pluginSettings: z.record(SlugSchema, z.record(z.string(), z.boolean())).default({}),
   /**
    * Processes that run as durable workflows here instead of as automations
-   * reacting to events (backlog 054), e.g. `[factory]`: each record such a
-   * process owns has one workflow that owns its next step. Omit for none.
+   * reacting to events (backlog 054): each record such a process owns has one
+   * workflow that owns its next step. Omit for none.
    */
   durable: z.array(SlugSchema).default([]),
   /**
@@ -381,26 +381,6 @@ export type WorkspaceManifest = z.infer<typeof WorkspaceManifestSchema>;
  * the connector slugs it works better with, so the same suggestion can say
  * which system to connect.
  */
-/**
- * A factory plugin's roles, each the slug of an object type the plugin ships:
- * the ask (`request`), the unit a worker builds (`task`), the approach a
- * person approves before a build (`plan`), where a product runs
- * (`environment`), what shipped (`release`), what is built (`product`), and
- * the code it is built in (`repo`).
- */
-export const FactoryManifestSchema = z.object({
-  types: z.object({
-    request: SlugSchema,
-    task: SlugSchema,
-    plan: SlugSchema,
-    environment: SlugSchema,
-    release: SlugSchema,
-    product: SlugSchema,
-    repo: SlugSchema,
-  }),
-});
-export type FactoryManifest = z.infer<typeof FactoryManifestSchema>;
-
 /** One plugin option: a switch, its default, and what it does in a person's words. */
 export const PluginSettingSchema = z.object({
   type: z.literal('boolean'),
@@ -513,19 +493,12 @@ export const PluginManifestSchema = z.object({
    */
   notifications: NotificationListSchema,
   /**
-   * The object types a factory plugin's records are, by role (backlog 045).
-   * Core's factory services read their type slugs from here
-   * (`libs/factory/types.ts`) and never name one in code, so a plugin that
-   * calls its work item something else runs the same loop.
-   */
-  factory: FactoryManifestSchema.optional(),
-  /**
    * The plugin's options, each a switch a workspace sets under
    * `pluginSettings.<plugin>.<key>`. A plugin automation names the one it
    * waits for with `setting:`; off, it is applied disabled. Kept to on/off
    * until a plugin needs more.
    */
-  settings: z.record(z.string().regex(/^[a-z]\w*$/i, 'a setting key is one word, e.g. narrateRecordings'), PluginSettingSchema).optional(),
+  settings: z.record(z.string().regex(/^[a-z]\w*$/i, 'a setting key is one word, e.g. monthEndClose'), PluginSettingSchema).optional(),
   /**
    * What the plugin needs before it does anything: the connectors a person
    * must connect (connector slugs, e.g. `github`) and the object types that
@@ -1916,7 +1889,7 @@ export const AutomationManifestSchema = z.object({
   /**
    * What one finished run of it did, past tense, as a list row reads it:
    * "Checked it live", "Drew the mockup", "QA reviewed". Every list of runs
-   * titles a run with it (`libs/factory/runTitle.ts`) instead of the run's
+   * titles a run with it (`libs/worker/runTitle.ts`) instead of the run's
    * stored title, which is plumbing. Absent, the name.
    */
   label: z.string().min(1).max(60).optional(),
@@ -1939,7 +1912,7 @@ export const AutomationManifestSchema = z.object({
    * Resolved at load: off, the automation is applied `disabled`. A plugin's
    * automations only — the workspace turns its own on with `status`.
    */
-  setting: z.string().regex(/^[a-z]\w*$/i, 'setting must be a plugin setting key, e.g. narrateRecordings').optional(),
+  setting: z.string().regex(/^[a-z]\w*$/i, 'setting must be a plugin setting key, e.g. monthEndClose').optional(),
   /**
    * Owning agent slug. For `checkMission` the owner is implied by the
    * mission's own `agent`, so this is optional; for `job`/`workflow`
@@ -1983,7 +1956,7 @@ export const AutomationManifestSchema = z.object({
      */
     prompt: z.string().optional(),
     /**
-     * The tool a `checkMission` fire's work must end in — e.g. `record_verdict`
+     * The tool a `checkMission` fire's work must end in — e.g. `file_incident`
      * for a review. A pass that never calls it (or only has it refused) gets
      * one recording pass over its own report with the tool chosen; a miss
      * after that fails the fire, visibly.

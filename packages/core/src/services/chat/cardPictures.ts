@@ -18,7 +18,7 @@ export const CARD_MOCKUPS = 3;
  */
 export async function cardMockups(orgId: string, input: Record<string, unknown>): Promise<TellFile[]> {
   const [{ readRecord }, { db }, { and, eq, inArray }, { artifactSchema }] = await Promise.all([
-    import('@/libs/actions/factory-dispatch'),
+    import('@/services/objects/recordMeta'),
     import('@/libs/DB'),
     import('drizzle-orm'),
     import('@/models/Schema'),

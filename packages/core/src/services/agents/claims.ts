@@ -30,7 +30,7 @@ export type TenantClaim = {
    * The mission_run driving this invocation. Without it a mission run on the
    * container wrote `tool_call` rows with no run, so everything that reads a
    * run back by its calls — the automation's check summary, the required-tool
-   * pass, record_verdict's "opened none of the screenshots" rule, the
+   * pass, a tool's "opened none of the screenshots" rule, the
    * `assessed_by` audit stamp, artifact visibility — saw a run that did nothing.
    */
   missionRunId?: number;

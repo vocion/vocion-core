@@ -1,7 +1,6 @@
 /**
- * A page as a model reads it, and a ref back to an element — the one shape
- * both of Vocion's browsers use: QA's live check (`services/factory/
- * liveBrowser.ts`) and a person's browser runs (`services/browser`).
+ * A page as a model reads it, and a ref back to an element — the shape a
+ * person's browser runs use (`services/browser`).
  *
  * Playwright's own snapshot for an AI (`_snapshotForAI`, what Playwright MCP
  * serves): each element with its role, name, state (`[disabled]`,
@@ -9,7 +8,7 @@
  */
 
 import type { Page } from 'playwright';
-import { snapshotWindow } from '@/libs/factory/snapshotWindow';
+import { snapshotWindow } from '@/libs/browser/snapshotWindow';
 
 /**
  * The page's address, title and accessibility tree with refs, capped.

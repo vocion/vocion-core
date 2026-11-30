@@ -4,8 +4,8 @@
  * confident write lands with the previous values on the run; a trust rule
  * holds it for a person; Undo puts the record back exactly.
  *
- * The fixture is the software factory's request shape, because it is the
- * first real caller; every field name here lives in the test's object type,
+ * The fixture is an intake `request` type declared here, with a triage state
+ * and a priority; every field name here lives in the test's object type,
  * never in the action.
  */
 import type { Principal } from '@/services/authz';
@@ -20,6 +20,11 @@ const { objectsUpdateMetaAction, RESERVED_OBJECT_KEYS } = await import('./object
 const { listActions } = await import('./registry');
 const { executeAction, proposeAction, undoAction } = await import('@/services/ActionService');
 const { eq } = await import('drizzle-orm');
+// `object.updated` is raised after the write returns, behind dynamic imports
+// of the event and automation services. Loaded here, those imports resolve at
+// once, so every write's event lands before the next test reads the log.
+await import('@/services/EventService');
+await import('@/services/AutomationService');
 
 const ORG = 'org_update_meta';
 const OTHER_ORG = 'org_update_meta_other';

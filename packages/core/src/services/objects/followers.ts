@@ -33,7 +33,7 @@ export async function actionRecord(orgId: string, input: Record<string, unknown>
   if (!Number.isInteger(via) || via <= 0) {
     return null;
   }
-  const { readRecord } = await import('@/libs/actions/factory-dispatch');
+  const { readRecord } = await import('@/services/objects/recordMeta');
   const parent = Number((await readRecord(orgId, via))?.meta.requestId);
   return Number.isInteger(parent) && parent > 0 ? parent : null;
 }
@@ -50,7 +50,7 @@ export async function followFromAction(orgId: string, input: Record<string, unkn
     if (!recordId) {
       return;
     }
-    const { readRecord, writeMeta } = await import('@/libs/actions/factory-dispatch');
+    const { readRecord, writeMeta } = await import('@/services/objects/recordMeta');
     const record = await readRecord(orgId, recordId);
     if (!record) {
       return;

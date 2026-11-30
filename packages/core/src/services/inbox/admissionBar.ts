@@ -49,7 +49,7 @@ export type AdmissionCandidate = {
   kind: string;
   title: string;
   body?: string | null;
-  /** The action id on a proposed action run, e.g. `notify.requester`. */
+  /** The action id on a proposed action run, e.g. `gmail.send`. */
   actionId?: string | null;
   sourceRef?: string | null;
   /**

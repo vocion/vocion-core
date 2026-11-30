@@ -157,7 +157,7 @@ is **not** authored in `workspace.yaml`. It is an operator's act, held on the
 never written by an apply — the same shape, and the same rule, as an
 [automation's pause](./automation.md#pausing-and-resuming).
 
-Real work demanded it on 2026-09-21: stopping the Squatch factory meant
+Real work demanded it on 2026-09-21: stopping one busy workspace meant
 twenty `POST /api/v1/automations/:slug/pause` calls, typed by hand, by
 someone who had to know every slug first. They worked, and they still left
 mission runs, worker runs and gated actions going.
@@ -188,7 +188,7 @@ so a stopped workspace spends nothing.
 ### What it allows, and why
 
 **Chat with an agent stays available. This is the judgement call.** A person
-talking is not the factory working, and the first thing anyone does after
+talking is not the workspace working, and the first thing anyone does after
 pulling the switch is ask what just happened — so taking chat away would take
 away the tool for understanding the thing that made them stop. If that turn
 then tries to start a mission, queue a worker run or execute a gated action,
@@ -201,9 +201,9 @@ lease. Its completion events are still written to `event_log` — a completion
 that happened happened — and they raise **no** automation, because the fire
 is what a pause refuses.
 
-**A hand-off action is still released.** `libs/actions/manual.ts` kinds — a
-merge, a deploy, a credential — execute nothing; they hand a person a list of
-steps. A person working by hand is not the factory.
+**A hand-off action is still released.** `libs/actions/manual.ts` kinds
+execute nothing; they hand a person a list of steps. A person working by hand
+is not the workspace working.
 
 ### What it does not touch
 

@@ -37,7 +37,6 @@ import type { BaseChatModel } from '@langchain/core/language_models/chat_models'
  * Without both, this runs exactly as it always has.
  */
 import type { DuplicateCheckRow, JevDuplicateDeps, JevGate } from './jevDuplicate';
-import type { RecordStatus } from '@/libs/factory/liveStatus';
 import { z } from 'zod';
 import { DEFAULT_AUTO_ACCEPT_CONFIDENCE } from '@/libs/actions/autoAccept';
 import { similarity } from '@/services/MemoryService';
@@ -434,68 +433,5 @@ async function link(orgId: string, a: { type: TypeRow; id: number; title: string
     line: done
       ? `Same as #${a.match.id} (${a.match.title}), so it was linked as its duplicate: ${a.verdict.reason} Undo on #${a.id} reopens it.`
       : `Looks like #${a.match.id} (${a.match.title}): ${a.verdict.reason} Linking it is on a card (action #${res.runId}).`,
-  };
-}
-
-/** The duplicate fact a status line draws. */
-export type DuplicateFact = NonNullable<RecordStatus['duplicate']>;
-
-/**
- * The record this one duplicates, when its type links duplicates and the
- * link is set — with the run that wrote it, for Undo. Null otherwise.
- * @param orgId - Tenant.
- * @param recordId - The record.
- */
-export async function duplicateFactOf(orgId: string, recordId: number): Promise<DuplicateFact | null> {
-  const read = await readRecordAndType(orgId, recordId);
-  const spec = read ? duplicateCheckOf(read.type.schema) : null;
-  const of = read && spec ? Number(read.row.metadata[spec.field] ?? 0) : 0;
-  if (!read || !spec || !Number.isInteger(of) || of <= 0) {
-    return null;
-  }
-  const { and, desc, eq } = await import('drizzle-orm');
-  const { db } = await import('@/libs/DB');
-  const { actionRunSchema, businessObjectSchema } = await import('@/models/Schema');
-  const { recordLinksForOrg } = await import('@/services/objects/recordHref');
-  const { recordCodeFrom, recordHrefFrom } = await import('@/libs/workspace/recordHref');
-  const links = await recordLinksForOrg(orgId);
-  const ofRef = { objectType: read.type.slug, id: of };
-  const [target] = await db.select({ title: businessObjectSchema.title }).from(businessObjectSchema).where(and(eq(businessObjectSchema.orgId, orgId), eq(businessObjectSchema.id, of))).limit(1);
-  // The write that set it, when one did and it still stands: its reason and Undo.
-  const [run] = await db
-    .select({ id: actionRunSchema.id, input: actionRunSchema.input, proposal: actionRunSchema.proposal })
-    .from(actionRunSchema)
-    .where(and(eq(actionRunSchema.orgId, orgId), eq(actionRunSchema.dedupKey, linkKey(read.type.slug, recordId, spec.field)), eq(actionRunSchema.status, 'done')))
-    .orderBy(desc(actionRunSchema.id))
-    .limit(1);
-  const setTo = Number(((run?.input as Meta | undefined)?.set as Meta | undefined)?.[spec.field] ?? 0);
-  const current = run && setTo === of ? run : null;
-  const confidence = (current?.proposal as Meta | null | undefined)?.confidence;
-  return {
-    of: { id: of, code: recordCodeFrom(links, ofRef), title: target?.title ?? recordCodeFrom(links, ofRef), href: recordHrefFrom(links, ofRef) },
-    reason: current ? String((current.proposal as Meta | null | undefined)?.rationale ?? '') || null : null,
-    confidence: typeof confidence === 'number' ? confidence : null,
-    undoRunId: current?.id ?? null,
-  };
-}
-
-/**
- * A status with its duplicate fact on it. A duplicate needs nothing from
- * anyone and nothing runs for it: its work is the other record's, so the You
- * line has no move and there is no Next.
- * @param orgId - Tenant.
- * @param status - The status as the report read it.
- */
-export async function withDuplicateFact(orgId: string, status: RecordStatus): Promise<RecordStatus> {
-  const fact = await duplicateFactOf(orgId, status.record.id).catch(() => null);
-  if (!fact) {
-    return status;
-  }
-  return {
-    ...status,
-    stage: { key: 'duplicate', label: `Duplicate of ${fact.of.code ?? `#${fact.of.id}`}`, tone: 'muted' },
-    you: { needsYou: false, line: 'Nothing needs you', why: null, move: null },
-    next: null,
-    duplicate: fact,
   };
 }

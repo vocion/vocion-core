@@ -18,7 +18,7 @@ vi.mock('@/libs/Orpc', () => ({ client: { preview: { status: async () => ({}) } 
 
 const { MessageList } = await import('./MessageList');
 
-const record = { id: 265, title: 'Fix the header overflow', href: '/dashboard/p/feature/265', filed: false, change: { fields: ['acceptance'], version: 3, historyRef: '265@3' }, hasStatus: false };
+const record = { id: 265, title: 'Fix the header overflow', href: '/dashboard/p/feature/265', filed: false, change: { fields: ['acceptance'], version: 3, historyRef: '265@3' } };
 // The same record, also a follow chip off the update the turn made.
 const runs = [{ type: 'tool' as const, name: 'update_object', input: { object_type: 'request', id: 265 }, output: 'request #265 "Fix the header overflow" updated: acceptance', state: 'done' as const }];
 
@@ -44,7 +44,7 @@ async function draw(msgs: Parameters<typeof MessageList>[0]['messages'], convers
 
 describe('record microcards under the newest turn', () => {
   it('shows the record the thread filed on a later turn that filed nothing, and again after a reload (#269, "Stuck?")', async () => {
-    threadRecords = [{ id: 269, title: 'Fix the header overflow', href: '/dashboard/p/feature/269', filed: true, change: null, hasStatus: false }];
+    threadRecords = [{ id: 269, title: 'Fix the header overflow', href: '/dashboard/p/feature/269', filed: true, change: null }];
     const transcript = [
       { role: 'user' as const, content: 'the header overflows on a phone' },
       { role: 'assistant' as const, content: 'Filed #269.' },

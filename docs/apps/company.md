@@ -1,7 +1,7 @@
 # Company — a company function stood up in one move
 
-**Company** is a prebuilt app in the 5.0 app rail, beside Workforce, Software
-Factory and GTM. It answers one question: *I want this function running in this
+**Company** is a prebuilt app in the 5.0 app rail, beside Workforce, Production
+Watch and GTM. It answers one question: *I want this function running in this
 workspace — what do I do?* Pick a template, answer two or three questions, press
 once. A few seconds later the workspace has the teams, the measures, the
 missions, the automations, the trust rules and the budgets that function runs
@@ -16,11 +16,10 @@ the automations are on, and the team report grades it from day one.
 | **Start page** | `/dashboard/apps/company`: the app's page on Apps, with its templates under "Start from a template" |
 | **Mechanism** | `libs/workspace/appTemplates.ts` (load, fill, merge) · `services/apps/AppTemplateService.ts` (write, apply) · RPC `apps.templates`, `apps.installTemplate` |
 
-## The three templates
+## The two templates
 
 | Template | Reuses | Its own layer | Lead |
 |---|---|---|---|
-| **Software Company** | `software-factory`, as it ships (PM, Design, Eng, QA, Release) | A leadership team — chief of staff, company analyst, customer voice — that reads the factory's week against the quarter's goal every Monday, turns what customers say into requests every weekday, and puts the founder's decisions in front of the founder as asks | `company-chief-of-staff` |
 | **Marketing Agency** | `growth-loop`, as it ships (brief, production, quality gate, reading) | A client-services team — account director, intake coordinator, client reporter — that turns every client ask into a brief within a business day and drafts each client's Friday report from the loop's readings; a person sends it | `account-director` |
 | **Support Org** | — | A support desk — support lead, ticket triager, reply drafter, escalation specialist — graded on customers answered inside a business day, with a weekday queue sweep and a Friday quality review; every reply waits for a person | `support-lead` |
 

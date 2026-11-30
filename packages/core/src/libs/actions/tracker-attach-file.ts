@@ -80,7 +80,7 @@ export const trackerAttachFileAction: Action<typeof attachInput> = {
   name: 'Attach a file to a tracker issue',
   description: 'Attach an image or PDF — a mockup, an after-shot, a report — to an issue of the connected issue tracker, from an artifact of this workspace (artifactId or its url) or from a URL. Undo deletes the attachment.',
   inputSchema: attachInput,
-  grant: 'factory_write',
+  grant: 'engineering_write',
   external: true,
   dedupKeyFor: input => `${ATTACH_FILE_ACTION_ID}:${input.key.trim().toUpperCase()}:${input.artifactId !== undefined ? `artifact:${input.artifactId}` : input.url}`.slice(0, 400),
   ownsDedupKey: true,

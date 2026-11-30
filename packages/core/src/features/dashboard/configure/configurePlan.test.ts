@@ -223,16 +223,16 @@ describe('the sidebar', () => {
 
 describe('the Setup block', () => {
   it('lists each setup step with whether it is done, for a plugin that declares setup', () => {
-    const input = fixture({ pluginSlug: 'software-factory', setup: { complete: false, steps: [
-      { key: 'connector:github', kind: 'connector', slug: 'github', label: 'Connect github', done: true },
-      { key: 'records:product', kind: 'records', slug: 'product', label: 'Create the first product record', done: false },
+    const input = fixture({ pluginSlug: 'finance', setup: { complete: false, steps: [
+      { key: 'connector:quickbooks', kind: 'connector', slug: 'quickbooks', label: 'Connect quickbooks', done: true },
+      { key: 'records:finance_entity', kind: 'records', slug: 'finance_entity', label: 'Create the first finance entity record', done: false },
     ] } });
 
     const view = planConfigure(input, { tabs: [{ kind: 'seats' }], aside: [{ kind: 'setup' }] }, { now: NOW });
 
-    expect(view.aside).toEqual([{ kind: 'setup', label: 'Setup', plugin: 'software-factory', complete: false, items: [
-      { id: 'connector:github', label: 'Connect github', done: true },
-      { id: 'records:product', label: 'Create the first product record', done: false },
+    expect(view.aside).toEqual([{ kind: 'setup', label: 'Setup', plugin: 'finance', complete: false, items: [
+      { id: 'connector:quickbooks', label: 'Connect quickbooks', done: true },
+      { id: 'records:finance_entity', label: 'Create the first finance entity record', done: false },
     ] }]);
   });
 
@@ -247,7 +247,7 @@ describe('a records tab (FE-535, 2026-10-26)', () => {
   it('lists every record of its type with where it stands, and counts what waits and what was turned down', async () => {
     const { planConfigure, recordChip } = await import('./configurePlan');
     const input = {
-      pluginName: 'Software factory',
+      pluginName: 'Finance',
       seats: [],
       skills: [],
       automations: [],
@@ -256,16 +256,16 @@ describe('a records tab (FE-535, 2026-10-26)', () => {
       measures: [],
       changes: [],
       records: [
-        { id: 536, title: 'Harbor web app', status: 'approved', facts: ['github.com/acme-example/harbor-web', 'harbor', '2 checks'], href: '/dashboard/objects/536' },
-        { id: 530, title: 'Harbor API', status: 'rejected', facts: ['github.com/acme-example/harbor-api'], href: '/dashboard/objects/530' },
-        { id: 531, title: 'Harbor MCP', status: 'candidate', facts: [], href: '/dashboard/objects/531' },
+        { id: 536, title: 'Northwind Ltd', status: 'approved', facts: ['UK', 'GBP', '2 accounts'], href: '/dashboard/objects/536' },
+        { id: 530, title: 'Northwind Holdings', status: 'rejected', facts: ['US'], href: '/dashboard/objects/530' },
+        { id: 531, title: 'Northwind GmbH', status: 'candidate', facts: [], href: '/dashboard/objects/531' },
       ],
     };
-    const view = planConfigure(input as never, { tabs: [{ kind: 'records', type: 'repo', label: 'Repos' }], aside: [] } as never, { now: Date.now() });
+    const view = planConfigure(input as never, { tabs: [{ kind: 'records', type: 'finance_entity', label: 'Entities' }], aside: [] } as never, { now: Date.now() });
     const tab = view.tabs[0]!;
 
-    expect(tab).toMatchObject({ key: 'records', label: 'Repos', count: 3, note: '1 waiting on review · 1 turned down' });
-    expect(tab.rows.map(r => [r.title, r.chip?.label])).toEqual([['Harbor web app', 'In use'], ['Harbor API', 'Turned down'], ['Harbor MCP', 'Waiting on review']]);
+    expect(tab).toMatchObject({ key: 'records', label: 'Entities', count: 3, note: '1 waiting on review · 1 turned down' });
+    expect(tab.rows.map(r => [r.title, r.chip?.label])).toEqual([['Northwind Ltd', 'In use'], ['Northwind Holdings', 'Turned down'], ['Northwind GmbH', 'Waiting on review']]);
     expect(recordChip('active')).toEqual({ label: 'In use', tone: 'ok' });
   });
 });

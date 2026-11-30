@@ -128,9 +128,9 @@ test('the lead interviews, proposes the plan as docked setup steps, and each run
   const step = (name: string) => dock.getByRole('dialog', { name });
   const idle = () => expect(page.getByRole('button', { name: 'Stop generating' })).toBeHidden({ timeout: 60_000 });
 
-  await expect(step('Add Software Factory')).toBeVisible({ timeout: 120_000 });
+  await expect(step('Turn on Wiki')).toBeVisible({ timeout: 120_000 });
   await expect(dock.getByTestId('decision-queue')).toHaveText(/1 of 4/);
-  await expect(dock).toContainText('Customer requests become fixes the asker hears about.');
+  await expect(dock).toContainText('So every agent answers customers from the same product facts and standing rules.');
 
   await idle();
 
@@ -138,10 +138,10 @@ test('the lead interviews, proposes the plan as docked setup steps, and each run
 
   // Enter takes the step: it runs as the person's action, with Undo, and the
   // checklist counts it.
-  await step('Add Software Factory').getByRole('listbox').focus();
+  await step('Turn on Wiki').getByRole('listbox').focus();
   await page.keyboard.press('Enter');
 
-  const added = page.getByTestId('done-receipts').locator('li').filter({ hasText: 'Add Software Factory' });
+  const added = page.getByTestId('done-receipts').locator('li').filter({ hasText: 'Turn on Wiki' });
 
   await expect(added).toBeVisible({ timeout: 60_000 });
   await expect(added.getByRole('button', { name: 'Undo' })).toBeVisible();
@@ -198,7 +198,7 @@ test('the lead interviews, proposes the plan as docked setup steps, and each run
   await page.reload();
 
   await expect(page.getByTestId('done-receipts').locator('li').filter({ hasText: 'Hire Reporting Analyst' })).toContainText('Done', { timeout: 60_000 });
-  await expect(page.getByTestId('done-receipts').locator('li').filter({ hasText: 'Add Software Factory' })).toContainText('Undone');
+  await expect(page.getByTestId('done-receipts').locator('li').filter({ hasText: 'Turn on Wiki' })).toContainText('Undone');
   await expect(page.getByTestId('decision-dock')).toHaveCount(0);
 
   await shot(page, '05-after-reload');

@@ -29,7 +29,7 @@ const candidate = (connector: string, evidence: ConnectCandidate['evidence']): C
 describe('pickRecommendations', () => {
   it('keeps at most three with evidence behind them, each with the reason chat gives', () => {
     const picked = pickRecommendations([
-      candidate('github', [{ kind: 'app', app: 'software-factory', appName: 'Software Factory', needed: true }]),
+      candidate('github', [{ kind: 'app', app: 'production-watch', appName: 'Production Watch', needed: true }]),
       candidate('gmail', [{ kind: 'mail', domain: 'northwind.example' }]),
       candidate('notion', []),
       candidate('hubspot', [{ kind: 'org', workspaces: 2 }]),
@@ -37,7 +37,7 @@ describe('pickRecommendations', () => {
     ]);
 
     expect(picked).toEqual([
-      { slug: 'github', name: 'GITHUB', why: 'Software Factory needs it' },
+      { slug: 'github', name: 'GITHUB', why: 'Production Watch needs it' },
       { slug: 'gmail', name: 'GMAIL', why: 'Mail at northwind.example is hosted there' },
       { slug: 'hubspot', name: 'HUBSPOT', why: 'Used in 2 other workspaces of your Org' },
     ]);
@@ -59,9 +59,9 @@ describe('usedByConnector', () => {
         { name: 'Support lead', connectorSources: ['northwind-docs', 'northwind-blog'] },
         { name: 'Revenue lead', connectorSources: ['hubspot'] },
       ],
-      apps: [{ name: 'Software Factory', connectors: ['github', 'sentry'] }],
+      apps: [{ name: 'Production Watch', connectors: ['github', 'sentry'] }],
     });
 
-    expect(used).toEqual({ web: ['Support lead'], github: ['Software Factory'] });
+    expect(used).toEqual({ web: ['Support lead'], github: ['Production Watch'] });
   });
 });

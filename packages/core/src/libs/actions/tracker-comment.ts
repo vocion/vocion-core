@@ -31,7 +31,7 @@ export const trackerCommentAction: Action<typeof commentInput> = {
   name: 'Comment on a tracker issue',
   description: 'Write a comment on an issue of the connected issue tracker — the plan\'s link, the honest answer, the release it shipped in. Name the kind (completion, sensitive, update) so the right trust rule applies. Undo deletes the comment.',
   inputSchema: commentInput,
-  grant: 'factory_write',
+  grant: 'engineering_write',
   external: true,
   policyKeyFor: input => (input.kind ? `${COMMENT_ACTION_ID}.${input.kind}` : COMMENT_ACTION_ID),
   // One rule for tracker.comment governs every kind until a kind earns its own.

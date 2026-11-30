@@ -43,8 +43,6 @@ export const FEATURES = {
   RECORD_DUPLICATE: 'record.duplicate',
   /** Which record a person's words name, read when a record is filed (`services/objects/referenceRead.ts`). */
   RECORD_REFERENCE: 'record.reference',
-  /** A release's short name, written once when it is linked (`services/factory/releaseName.ts`). */
-  RELEASE_NAME: 'release.name',
   /** A record's ticket-sized name, read from a title longer than a name (`services/objects/recordName.ts`). */
   RECORD_NAME: 'record.name',
   /** Emergent chip synthesis — mission × skills × tracker state → chips. */
@@ -84,8 +82,6 @@ export const FEATURES = {
   TOOL_IMAGE: 'tool.image',
   /** SERP research — Google's results page, the pages on it, keyword volume (`serp_search`, `serp_compare`, `keyword_metrics`). */
   SEO_RESEARCH: 'seo.research',
-  /** The `draw_mockup` survey — a vision read of the real screen a mockup is drawn on. */
-  TOOL_MOCKUP: 'tool.mockup',
   /** `extract_records` — one read per dropped file (a badge photo, a card, a page of notes) into typed records (`services/intake`). */
   TOOL_EXTRACT: 'tool.extract',
   /** `ci.diagnose` — why a factory pull request's CI is red, read by the classifier (backlog 049). */

@@ -113,14 +113,30 @@ export function listPluginSlugs(): string[] {
 }
 
 /**
+ * The slugs this core still ships, in order. A project's stored plugin list
+ * can name a plugin a later core removed; the toggle and write paths drop it
+ * here rather than fail every change to that project's plugins (turning one
+ * on or off, adding an app, the default-plugin pass). The loader does not:
+ * an unknown slug in an authored workspace.yaml is an error to name.
+ * @param slugs - Plugin slugs, as stored.
+ */
+export function shippedPluginSlugs(slugs: readonly string[]): string[] {
+  const shipped = new Set(listPluginSlugs());
+  return slugs.filter(s => shipped.has(s));
+}
+
+/**
  * Resolve a workspace's `plugins:` list into the dependency-ordered set that
  * loads: each plugin after everything it depends on, each slug once. Throws
  * on an unknown slug, a missing dependency, or a cycle — all three are
  * authoring errors `workspace:check` should name, never something the
- * loader papers over.
+ * loader papers over. `skipUnshipped` drops a requested slug this core no
+ * longer ships instead (the toggle and write paths, `shippedPluginSlugs`).
  * @param requested - The slugs from workspace.yaml, in authored order.
+ * @param opts - How to treat a requested slug this core does not ship.
+ * @param opts.skipUnshipped - Drop it rather than throw.
  */
-export function resolvePlugins(requested: readonly string[]): LoadedPlugin[] {
+export function resolvePlugins(requested: readonly string[], opts: { skipUnshipped?: boolean } = {}): LoadedPlugin[] {
   const out: LoadedPlugin[] = [];
   const done = new Set<string>();
   const visiting = new Set<string>();
@@ -142,7 +158,7 @@ export function resolvePlugins(requested: readonly string[]): LoadedPlugin[] {
     out.push(plugin);
   };
 
-  for (const slug of requested) {
+  for (const slug of opts.skipUnshipped ? shippedPluginSlugs(requested) : requested) {
     visit(slug, []);
   }
   validateModuleData(out.map(plugin => ({ ...plugin, contents: pluginContents(plugin) })));
@@ -150,19 +166,20 @@ export function resolvePlugins(requested: readonly string[]): LoadedPlugin[] {
 }
 
 /**
- * Remove a module and every transitive dependent without re-enabling it via closure.
+ * Remove a module and every transitive dependent without re-enabling it via
+ * closure. A slug this core no longer ships is dropped too (`shippedPluginSlugs`).
  * @param requested - Authored or dependency-closed module slugs.
  * @param removed - Module being disabled.
  */
 export function withoutPluginDependents(requested: readonly string[], removed: string): string[] {
-  const resolved = resolvePlugins(requested);
+  const resolved = resolvePlugins(requested, { skipUnshipped: true });
   const blocked = new Set([removed]);
   for (const plugin of resolved) {
     if (plugin.manifest.depends.some(dep => blocked.has(dep))) {
       blocked.add(plugin.manifest.slug);
     }
   }
-  return requested.filter(slug => !blocked.has(slug));
+  return shippedPluginSlugs(requested).filter(slug => !blocked.has(slug));
 }
 
 /**

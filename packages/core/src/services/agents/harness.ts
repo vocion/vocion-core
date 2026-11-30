@@ -1096,7 +1096,7 @@ export function capabilitiesPromptNote(enabledPlugins: readonly string[]): strin
   }
   const off = catalogue.filter(p => !enabledPlugins.includes(p.manifest.slug));
   // Only what is on here does work here (2026-10-29: a reply told a person
-  // "the Software Factory can read your repos" in a workspace without it).
+  // "GTM can read your CRM" in a workspace without it).
   lines.push('Name only the apps and plugins that are on in this workspace as doing work here. One that is off is only ever named as a recommendation to turn on, never as something that can read, run or use anything now.');
   if (off.length > 0) {
     lines.push(`PLUGINS OFF in this workspace — recommend turning one on (recommend_action with action plugin.enable and input {"slug": "<slug>"}) when the conversation calls for it; list_capabilities has the full read: ${off.map(p => `${p.manifest.name} (${p.manifest.slug}) — ${p.manifest.description}${p.manifest.recommend.when.length ? ` Helps when: ${p.manifest.recommend.when.join('; ')}.` : ''}`).join(' | ')}`);

@@ -10,7 +10,7 @@ import { FIXTURE_BLOG_ID, FIXTURE_LIVE_POST, FIXTURE_SITE_ID, FIXTURE_WEBFLOW_TO
 type Rec = { id: number; title: string; typeSlug: string; meta: Record<string, unknown> };
 const records = new Map<number, Rec>();
 
-vi.mock('@/libs/actions/factory-dispatch', () => ({
+vi.mock('@/services/objects/recordMeta', () => ({
   readRecord: vi.fn(async (_org: string, id: number) => {
     const r = records.get(id);
     return r ? { id: r.id, title: r.title, typeId: 1, status: null, meta: r.meta, typeSlug: r.typeSlug, settled: null } : null;

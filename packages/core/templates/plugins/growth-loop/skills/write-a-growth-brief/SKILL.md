@@ -51,9 +51,7 @@ honest output is the question that would settle it.
 One line, in the workspace's own handle for it: the question people search for,
 the objection that keeps coming back, the segment nothing covers, the request
 that arrived three times. A brief whose `demandRef` is "we should probably have
-one of these" is the brief to drop. When the software factory is also on and a
-`request` asked for this, put its id in `requestId` — one intake noun, whatever
-door the ask came through.
+one of these" is the brief to drop.
 
 ## `claim` and `claimEvidence` — the single thing, and what holds it up
 
@@ -89,9 +87,6 @@ line — "do not overclaim" — stops nothing and should not be written.
 ## `acceptanceContract` — fit to publish, not worth doing
 
 Each line checkable by a person or a command without re-reading the whole piece.
-This is the same field, doing the same job, at the same point in the work as the
-software factory's task contract — deliberately, so a person reads one
-vocabulary across both.
 
 What it may contain: the claim is stated and supported in the opening; every
 figure carries its source and date; both internal links resolve; the piece
@@ -130,7 +125,7 @@ for — a proxy nobody agreed to is worse than an honest gap.
 `claimClass` says what is on the other side of the claim being wrong, and the
 `publish-what-holds` playbook says what each class needs behind it.
 `decisionCost` is the minutes of a person's attention this brief will ask for
-before it can go out, in the same units the software factory uses: 1 for a
+before it can go out, in minutes: 1 for a
 descriptive piece somebody skims, 15 for a comparative claim somebody has to
 stand behind, 60 for anything a regulator reads. The lead sums it across open
 briefs against the day's budget, so ten cheap pieces cost a coffee and ten

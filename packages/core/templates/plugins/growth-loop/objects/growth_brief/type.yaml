@@ -3,7 +3,7 @@ label: Growth brief
 description: >-
   One piece of go-to-market work, written so somebody can do it without asking
   a question, and JUDGED BY A READING TAKEN AFTER IT IS LIVE. That last clause
-  is the whole reason this is its own noun and not an `engineering_task` with
+  is the whole reason this is its own noun and not a code task with
   different fields.
 
   A task contract is decided at acceptance: the required checks are commands,
@@ -44,16 +44,6 @@ schema:
         `demandRef` is "we should probably have one of these" is the brief to
         drop: every piece of work here traces to something somebody outside
         wanted, or it traces to nothing.
-    requestId:
-      type: integer
-      description: >-
-        The id of the `request` record that asked for this, when a request did.
-        OPTIONAL and cross-plugin on purpose: `request` is the software
-        factory's intake noun and this plugin deliberately does not ship a
-        second one. With both plugins on, a customer's ask becomes one request
-        and the piece answering it becomes one brief pointing back at it; with
-        only this one on, briefs come from the demand map and the field is
-        empty. Two intake nouns would be the duplication, not this link.
     requestedBy:
       type: string
       description: Who asked, when a person did — a name, a team, an account. Kept so the reply goes back to them; nothing more is stored.
@@ -275,9 +265,7 @@ schema:
       description: The job this serves, in the workspace's own vocabulary — the handle a person uses to ask "what has onboarding content cost us and what did it return". The Cost per outcome page groups by it.
 # No `rollups:` — a brief is a leaf. What it cost is written straight onto it
 # by core when a worker run naming this record ends, the same way a task's
-# actual is written; there is no child type to sum. When the software factory
-# is also on, a `request` this brief answers rolls up its own tasks, and the
-# brief sits beside them rather than inside them.
+# actual is written; there is no child type to sum.
 classificationPrompt: >-
   Given a message, a request or a note — somebody asking for a page, a
   complaint that the site does not answer a question, a search term nobody

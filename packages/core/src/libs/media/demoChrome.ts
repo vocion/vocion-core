@@ -7,9 +7,7 @@
  * it clicks, a thin outline in the accent round the area a line is about, and a keycap for a
  * key press. Injected into a demo context only; a check tab records the page as it is.
  *
- * Two recorders use it: QA's live browser (`services/factory/liveBrowser.ts`) and the runner's
- * preview demo from the branch (`packages/runner/src/qa.mjs`), which fetches it from
- * `GET /api/demo-chrome` so there is one definition. The page API it installs is
+ * The browser runs' engine uses it (`services/browser/browserEngine.ts`). The page API it installs is
  * `window.__vocionDemo`: `moveTo(x, y)`, `ripple(x, y)`, `spotlight(rect | null)`,
  * `keycap(label | null)`, `focusRect()`.
  */

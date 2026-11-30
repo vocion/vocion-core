@@ -12,12 +12,12 @@ const { readPageForOrg } = await import('./PluginService');
 const { invalidateCurrentContextShaCache } = await import('@/libs/workspace/current-version');
 
 // The production shape: WORKSPACE_PATH mounts one project's folder
-// (metacto-revenue, no software-factory) while another project on the same
-// deployment (squatch-factory) has `plugins: [software-factory]` applied, so
+// (metacto-revenue, no production-watch) while another project on the same
+// deployment (larkfield-ops) has `plugins: [production-watch]` applied, so
 // its row's enabled_plugins names the plugin the folder never will — and the
-// folder's own pages (revenue's wiki) are not squatch-factory's to show.
+// folder's own pages (revenue's wiki) are not larkfield-ops's to show.
 
-const FACTORY_ORG = 'proj_pages_squatch';
+const LARKFIELD_ORG = 'proj_pages_larkfield';
 const PLAIN_ORG = 'proj_pages_plain';
 const dirs: string[] = [];
 let prevPath: string | undefined;
@@ -25,7 +25,7 @@ let prevPath: string | undefined;
 beforeAll(async () => {
   await db.insert(tenantAccountSchema).values({ id: 'acct-pages', name: 'MetaCTO', slug: 'metacto-pages' });
   await db.insert(projectSchema).values([
-    { id: FACTORY_ORG, accountId: 'acct-pages', slug: 'squatch-factory', name: 'Squatch', enabledPlugins: ['software-factory'] },
+    { id: LARKFIELD_ORG, accountId: 'acct-pages', slug: 'larkfield-ops', name: 'Larkfield Systems', enabledPlugins: ['production-watch'] },
     { id: PLAIN_ORG, accountId: 'acct-pages', slug: 'plain', name: 'Plain' },
   ]);
 });
@@ -55,10 +55,10 @@ afterEach(() => {
 
 describe('readPageForOrg', () => {
   it('finds a page from a plugin only the project turned on', async () => {
-    const work = await readPageForOrg('work', FACTORY_ORG);
+    const incidents = await readPageForOrg('incidents', LARKFIELD_ORG);
 
-    expect(work?.origin).toBe('plugin:software-factory');
-    expect(work?.archetype).toBe('list');
+    expect(incidents?.origin).toBe('plugin:production-watch');
+    expect(incidents?.archetype).toBe('list');
   });
 
   it('shows the mounted folder\'s pages — its own and its plugins\' — to the project the folder belongs to', async () => {
@@ -67,15 +67,15 @@ describe('readPageForOrg', () => {
   });
 
   it('hides the mounted folder\'s pages from another project under the same mount', async () => {
-    // squatch-factory never authored revenue's wiki or its pages/ — only its
+    // larkfield-ops never authored revenue's wiki or its pages/ — only its
     // own plugins' pages are its to see.
-    expect(await readPageForOrg('wiki', FACTORY_ORG)).toBeNull();
-    expect(await readPageForOrg('ours', FACTORY_ORG)).toBeNull();
-    expect((await readPageForOrg('work', FACTORY_ORG))?.origin).toBe('plugin:software-factory');
+    expect(await readPageForOrg('wiki', LARKFIELD_ORG)).toBeNull();
+    expect(await readPageForOrg('ours', LARKFIELD_ORG)).toBeNull();
+    expect((await readPageForOrg('incidents', LARKFIELD_ORG))?.origin).toBe('plugin:production-watch');
   });
 
   it('hides a plugin page from a project that has not turned the plugin on', async () => {
-    expect(await readPageForOrg('work', PLAIN_ORG)).toBeNull();
-    expect(await readPageForOrg('work', 'proj_pages_no_row')).toBeNull();
+    expect(await readPageForOrg('incidents', PLAIN_ORG)).toBeNull();
+    expect(await readPageForOrg('incidents', 'proj_pages_no_row')).toBeNull();
   });
 });

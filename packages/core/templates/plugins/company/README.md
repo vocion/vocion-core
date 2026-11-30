@@ -1,7 +1,7 @@
 # Company
 
 A **company function stood up in one move.** Turn Company on and the Company
-app joins the rail; its start page (`/dashboard/apps/company`) offers three
+app joins the rail; its start page (`/dashboard/apps/company`) offers two
 templates. Pick one, answer two or three questions, and the workspace gets the
 function running: teams with a lead and specialists, the measures each team is
 graded on, missions with schedules, the automations that keep them, trust rules
@@ -10,17 +10,15 @@ on conservative rungs and a spend cap on every seat — with you accountable.
 This plugin ships no agents of its own. What it gives a workspace is the door;
 the function arrives as the workspace's own files when a template is picked.
 
-**The three templates**
+**The two templates**
 
 | Template | Turns on | Stands up |
 |---|---|---|
-| **Software Company** | `software-factory`, as it ships | A leadership team (chief of staff, company analyst, customer voice) that reads the factory's week against the quarter's goal every Monday, turns what customers say into requests every weekday, and puts the founder's decisions in front of the founder as asks. |
 | **Marketing Agency** | `growth-loop`, as it ships | A client-services team (account director, intake coordinator, client reporter) that turns every client ask into a brief within a business day and drafts each client's Friday report from the loop's readings — a person sends it. |
 | **Support Org** | — | A support desk (support lead, ticket triager, reply drafter, escalation specialist) graded on customers answered inside a business day, with a weekday queue sweep and a Friday quality review. Every reply waits for a person. |
 
-The building and the making are never copied: Software Company reuses the
-software factory's five seats, and Marketing Agency reuses the growth loop's
-brief, production, quality gate and reading. The template adds the layer the
+The making is never copied: Marketing Agency reuses the growth loop's brief,
+production, quality gate and reading. The template adds the layer the
 plugin does not have.
 
 **The interview**

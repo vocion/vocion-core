@@ -15,7 +15,7 @@
 import type { PipelineRunRef, PullRequestRef, PullRequestSummary, RepoFile, RepoProvider, RepoTree, RepoTreeEntry, ReviewInput } from '../provider';
 import type { GithubCheckRun, GithubPullRequest, GithubReview } from '@/libs/github/events';
 import { parsePullUrl } from '@/services/agents/tools/githubPullRead';
-import { call, cancelWorkflowRuns, ghFor, parseRunUrl } from '@/services/factory/githubChecks';
+import { call, cancelWorkflowRuns, ghFor, parseRunUrl } from '@/services/repo/github/checks';
 
 const BODY_MAX = 20_000;
 const FILES_MAX = 200;
@@ -279,29 +279,29 @@ export const githubRepoProvider: RepoProvider = {
     return readPullHead(orgId, ref.url);
   },
   async readPullState(orgId, ref) {
-    const { readPull: readPullWithChecks } = await import('@/services/factory/githubChecks');
+    const { readPull: readPullWithChecks } = await import('@/services/repo/github/checks');
     return readPullWithChecks(orgId, ref.url);
   },
   async mergePull(orgId, ref, judgedSha) {
-    const { mergePull } = await import('@/services/factory/githubMerge');
+    const { mergePull } = await import('@/services/repo/github/merge');
     const { mergedPullEvent } = await import('@/libs/github/events');
     const res = await mergePull(orgId, ref.url, judgedSha);
     return { sha: res.sha, already: res.already, event: res.pull ? mergedPullEvent(res.repo, res.pull) : null };
   },
   async closePull(orgId, ref, comment) {
-    const { closePull } = await import('@/services/factory/githubMerge');
+    const { closePull } = await import('@/services/repo/github/merge');
     return closePull(orgId, ref.url, comment);
   },
   async revertPull(orgId, ref) {
-    const { revertPull } = await import('@/services/factory/githubMerge');
+    const { revertPull } = await import('@/services/repo/github/merge');
     return revertPull(orgId, ref.url);
   },
   async openChange(orgId, o) {
-    const { openChangePull } = await import('@/services/factory/githubChange');
+    const { openChangePull } = await import('@/services/repo/github/change');
     return openChangePull(orgId, { ...o, base: o.base ?? null, branch: o.branch ?? null });
   },
   async discardChange(orgId, o) {
-    const { discardChange } = await import('@/services/factory/githubChange');
+    const { discardChange } = await import('@/services/repo/github/change');
     return discardChange(orgId, o);
   },
 };

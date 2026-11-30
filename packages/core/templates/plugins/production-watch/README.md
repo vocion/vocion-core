@@ -9,9 +9,8 @@ Production errors from Sentry become **incidents** a person and an agent can act
   `unknown` — is read by a model from the evidence: the release it first appeared in and when,
   the project's releases, the exception and the app's frames.
 - **The on-call engineer** reads each new incident with `sentry_issue`, maps the stack to the
-  repository, writes what it found and what it did on the incident, and — when the software
-  factory is on and the bug is major (people see it, on a primary flow, recurring) — files a
-  factory `request` with the stack as evidence.
+  repository, and writes what it found and the fix it recommends on the incident (the file, the
+  line, the change), saying whether it is major (people see it, on a primary flow, recurring).
 - **One notification** per incident (kind `incident`) to the accountable person.
 
 ## What it watches
@@ -31,15 +30,8 @@ do:
       - {project: northwind-api, environment: production, product: northwind}
 ```
 
-`product` (a product's slug) links each incident to a product record, so it shows under the
-product's Related. Connect Sentry first: Connections → Sentry (host, organization, token).
+`product` names what each incident hurts, as a label on the incident. Connect Sentry first:
+Connections → Sentry (host, organization, token).
 
-## With the software factory
-
-Loose coupling, by events and existing tools only:
-
-- `incident.opened` with `cause: deploy` is answered by the factory's own `incident-deploy-caused`
-  automation, which wakes its Release engineer — the seat that owns reverts.
-- A major code bug becomes a factory `request` filed by the on-call engineer.
-
-Without the factory, the incident and the notification are the whole of it.
+`incident.opened` carries the incident's typed `cause`, so another automation in the workspace can
+answer a deploy-caused incident on that event.

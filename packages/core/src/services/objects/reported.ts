@@ -82,7 +82,7 @@ export async function reportedAttachments(orgId: string, record: { id: number; c
 /**
  * What the person reported with a record, as links the engineer can open:
  * each upload's page in Vocion and, when it is a picture, the picture itself.
- * The contract derived for a task lists them (`factory-dispatch.deriveContract`).
+ * A task's contract lists them.
  * @param orgId - Tenant.
  * @param objectId - The record.
  */

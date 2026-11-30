@@ -1,5 +1,4 @@
 import type { RelatedItem } from '@/libs/workspace/related';
-import { nounCode } from '@/libs/codes';
 
 /**
  * A RUN READS LIKE A RUNNER PAGE (backlog 036; Chris, 2026-09-28: "for live
@@ -91,10 +90,6 @@ export type RunHeader = {
   progress: { phase: string | null; note: string | null; log: string[] };
   checks: RunCheck[];
   failures: Array<{ scope: string; message: string }>;
-  /** What the factory did about this run when it stopped — "Recovered: …" or "Stopped after 3 attempts: …" (backlog 038). */
-  recovery?: string | null;
-  /** Where the run belongs: its feature, plan, attempt and acceptance (`RunContext`). */
-  context?: RunContext | null;
   /**
    * The worker's own id for the task (`send-t275`): a machine handle, shown
    * in the facts rows, never as the title (Chris, 2026-09-30, run #435).
@@ -105,88 +100,13 @@ export type RunHeader = {
 };
 
 /**
- * WHY THIS ATTEMPT, in one line under the header (Chris, 2026-09-30: the CI
- * failure that sent run #435 back was buried in its objective paragraph).
- * `ci` — CI failed on the last attempt's pull request; `review` — QA (or the
- * person who merges) sent it back; `note` — what the person pressing Build
- * asked of it; `recovery` — the factory's own reason for starting it again.
- * Absent on a first attempt.
- */
-export type RunWhy = {
-  kind: 'ci' | 'review' | 'note' | 'recovery';
-  /** The line: "CI failed on the pull request: test (unit)". */
-  line: string;
-  /** What failed, in the check's own words — its first line (the failing test and message). */
-  detail: string | null;
-  /** Where the evidence is: the last attempt's pull request. */
-  href: string | null;
-};
-
-/** One acceptance criterion and, when a verdict exists, whether it was proven. */
-export type RunCriterion = { text: string; state: 'proven' | 'open' | null };
-
-/**
- * WHERE A RUN BELONGS (Chris, 2026-09-29: "When I'm on the active run I
- * should have context of the implementation/plan/history"): the feature it
- * builds, the plan it follows, which attempt it is with the others one move
- * away, and what it must prove. Each part is null when the run's records do
- * not say it.
- */
-export type RunContext = {
-  /** `code` is what a person reads each by — FE-294, PL-295 (`libs/codes.ts`). */
-  feature: { id: number; code?: string; title: string; href: string } | null;
-  plan: { id: number; code?: string; title: string; href: string } | null;
-  /** The engineering task the run builds, the record behind the machine id. */
-  task?: { id: number; href: string } | null;
-  /**
-   * Which automatic attempt this is, from the SAME count the feature page
-   * reads (`request.metadata.recovery`, per stage, against its limit), so the
-   * run and its feature never show two counters. Null for a build a person
-   * started: it is not one of the automatic attempts.
-   */
-  attempt: { n: number; of: number } | null;
-  /** The feature's other engineering runs, oldest first. */
-  others?: Array<{ runId: number; status: string; href: string }>;
-  acceptance: { count: number; href: string; criteria?: RunCriterion[] } | null;
-  /** The branch the work is on, linked to its repository when the repository says where. */
-  branch?: { name: string; href: string | null } | null;
-  why?: RunWhy | null;
-  /** The chat the feature was requested in (`services/objects/related.recordOrigin`). */
-  origin?: { conversationId: number; title: string; href: string | null; by: string | null; at: string | null } | null;
-};
-
-/**
  * WHAT A RUN IS CONNECTED TO, as the one Related block draws it
- * (`components/patterns/Related`): the chat its feature started in, the
- * feature, its plan, the other attempts, its branch and pull request. Read
- * off the run's own context; the page and the pane both draw it.
+ * (`components/patterns/Related`): the pull request it opened. The page and
+ * the pane both draw it.
  * @param h - The run's header.
  */
 export function runRelatedItems(h: RunHeader): RelatedItem[] {
-  const c = h.context;
-  if (!c) {
-    return h.prUrl ? [linkItem('pr', 'Pull request', h.prUrl, prName(h.prUrl))] : [];
-  }
-  const items: RelatedItem[] = [];
-  if (c.origin) {
-    items.push({ key: `origin:${c.origin.conversationId}`, relation: 'origin', label: 'Started in chat', title: c.origin.title, href: c.origin.href, external: false, preview: { type: 'conversation', id: String(c.origin.conversationId) }, kind: 'conversation', note: c.origin.by, at: c.origin.at });
-  }
-  if (c.feature) {
-    items.push({ key: `feature:${c.feature.id}`, relation: 'feature', label: 'Feature', title: `${c.feature.code ?? `#${c.feature.id}`} ${c.feature.title}`, href: c.feature.href, external: false, preview: { type: 'object', id: String(c.feature.id) }, kind: 'record', note: null, at: null });
-  }
-  if (c.plan) {
-    items.push({ key: `plan:${c.plan.id}`, relation: 'plan', label: 'Plan', title: `${c.plan.code ?? `#${c.plan.id}`} ${c.plan.title}`, href: c.plan.href, external: false, preview: { type: 'object', id: String(c.plan.id) }, kind: 'record', note: null, at: null });
-  }
-  for (const o of c.others ?? []) {
-    items.push({ key: `attempt:${o.runId}`, relation: 'attempts', label: 'Other attempts', title: nounCode('run', o.runId), href: o.href, external: false, preview: { type: 'worker_run', id: String(o.runId) }, kind: 'run', note: o.status, at: null });
-  }
-  if (c.branch) {
-    items.push(c.branch.href ? linkItem('branch', 'Branch', c.branch.href, c.branch.name) : { key: `branch:${c.branch.name}`, relation: 'branch', label: 'Branch', title: c.branch.name, href: null, external: false, preview: null, kind: 'link', note: null, at: null });
-  }
-  if (h.prUrl) {
-    items.push(linkItem('pr', 'Pull request', h.prUrl, prName(h.prUrl)));
-  }
-  return items;
+  return h.prUrl ? [linkItem('pr', 'Pull request', h.prUrl, prName(h.prUrl))] : [];
 }
 
 function linkItem(relation: string, label: string, href: string, title: string): RelatedItem {
@@ -678,7 +598,7 @@ export function startingFireId(causedBy: unknown): number | null {
 
 /**
  * A run whose fire errored, in the fire's words: "failed: run #5737 ended
- * without record_verdict". The mission run under a failed review can finish
+ * without <the required tool>". The mission run under a failed review can finish
  * cleanly — the review failed when its verdict did not land — so the fire's
  * status is the one a person reads (backlog 032: review rows read
  * "completed" over five failed reviews).

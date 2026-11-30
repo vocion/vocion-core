@@ -54,14 +54,14 @@ describe('connect_system', () => {
   });
 
   it('wears the lead\'s own words, composed from the facts it was handed (founder, 2026-10-09: "not hard coded … that gets stale")', async () => {
-    plan.mockResolvedValue({ candidates: [{ ...candidate('github', 'GitHub'), evidence: [{ kind: 'app', app: 'software-factory', appName: 'Software Factory', needed: true }] }], connected: [], question: null, scope: { app: 'software-factory', appName: 'Software Factory' }, refused: null });
+    plan.mockResolvedValue({ candidates: [{ ...candidate('github', 'GitHub'), evidence: [{ kind: 'app', app: 'production-watch', appName: 'Production Watch', needed: true }] }], connected: [], question: null, scope: { app: 'production-watch', appName: 'Production Watch' }, refused: null });
     const c = ctx();
 
-    const said = await connectSystem(c, { app: 'software-factory', title: 'Connect GitHub so the factory can read your repos?', why: 'The release engineer tried to map northwind/api this morning and had no access.' });
+    const said = await connectSystem(c, { app: 'production-watch', title: 'Connect GitHub so the watch can read your deploys?', why: 'The on-call engineer tried to match an incident to northwind/api\'s last deploy this morning and had no access.' });
 
-    expect(c.emitted[0]).toMatchObject({ card: { title: 'Connect GitHub so the factory can read your repos?', body: 'The release engineer tried to map northwind/api this morning and had no access.' } });
+    expect(c.emitted[0]).toMatchObject({ card: { title: 'Connect GitHub so the watch can read your deploys?', body: 'The on-call engineer tried to match an incident to northwind/api\'s last deploy this morning and had no access.' } });
     // Facts for the agent's own line, not copy to paste.
-    expect(said).toContain('- GitHub: Software Factory needs it');
+    expect(said).toContain('- GitHub: Production Watch needs it');
   });
 
   it('shows no card to someone who cannot connect, and says why', async () => {
@@ -79,7 +79,7 @@ describe('connect_system', () => {
     const said = await connectSystem(c, {
       named: ['github', 'jira', 'slack'],
       steps: [
-        { connector: 'github', why: 'The factory reads your pull requests here.' },
+        { connector: 'github', why: 'The watch reads your deploys here.' },
         { connector: 'jira', why: 'Agents tried to file the Northwind bug three times this week.' },
         // Not in the walk: dropped rather than carried.
         { connector: 'hubspot', why: 'Not walked.' },
@@ -90,7 +90,7 @@ describe('connect_system', () => {
 
     expect(connectSystemsInputOfHref(href)).toEqual({
       named: ['github', 'jira', 'slack'],
-      say: { github: 'The factory reads your pull requests here.', jira: 'Agents tried to file the Northwind bug three times this week.' },
+      say: { github: 'The watch reads your deploys here.', jira: 'Agents tried to file the Northwind bug three times this week.' },
     });
     expect(said).toContain('Your lines lead the steps for GitHub, Jira. Slack shows its evidence.');
   });

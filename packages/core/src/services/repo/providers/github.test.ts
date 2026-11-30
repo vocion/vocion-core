@@ -7,8 +7,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const call = vi.fn();
 const cancelWorkflowRuns = vi.fn(async (_org: string, _repo: string, ids: number[]) => ({ cancelled: ids, finished: [] as number[] }));
-vi.mock('@/services/factory/githubChecks', async () => {
-  const actual = await vi.importActual<typeof import('@/services/factory/githubChecks')>('@/services/factory/githubChecks');
+vi.mock('@/services/repo/github/checks', async () => {
+  const actual = await vi.importActual<typeof import('@/services/repo/github/checks')>('@/services/repo/github/checks');
   return { ...actual, call, cancelWorkflowRuns, ghFor: vi.fn(async (_org: string, full: string) => ({ owner: full.split('/')[0], repo: full.split('/')[1], token: 't' })) };
 });
 

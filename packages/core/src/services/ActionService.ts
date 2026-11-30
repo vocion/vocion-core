@@ -931,7 +931,7 @@ export async function ladderVerdict(
   // Done for you, by default (`libs/actions/autoAccept.ts`): a reversible,
   // low-risk kind runs on its own above its bar; an automating rung runs at
   // its trust rule's floor; everything else waits for a person. The ladder's
-  // key is the one for THIS input (`git.merge` → `git.merge.<riskClass>`).
+  // key is the one for THIS input (`objects.update_meta` → `objects.update_meta.<objectType>`).
   const policyKey = policyKeyForRun(action.id, parsed);
   const { effectivePolicy } = await import('@/services/autonomy/AutonomyService');
   const policy = await effectivePolicy(orgId, policyKey);
@@ -1647,7 +1647,7 @@ function agentSlugFromInvoker(invokedBy: string | null | undefined): string | un
 
 /**
  * A candidate of a type that declares itself internal work (`x-moderation:
- * none` on its schema, e.g. the software factory's request): moderation is for
+ * none` on its schema, e.g. an incident): moderation is for
  * records extracted from outside, which must never publish unread. Internal
  * work is filed like any other action, under its own trust key.
  * @param orgId - The workspace.

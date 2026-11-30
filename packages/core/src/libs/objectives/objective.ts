@@ -1,7 +1,7 @@
 /**
  * AN OBJECTIVE — what a conversation is in the middle of, said in one line.
  *
- * Founder, 2026-10-09, on a phone, mid "setup my software factory": "Does it
+ * Founder, 2026-10-09, on a phone, mid "set up my app": "Does it
  * give or should I have context mid objective?" It did not: a walk said
  * "3 of 5", its summary "Connected 0 of 5", the dock "1 of 4", and none of
  * them said what the whole thing was, what was done, what was next, or how
@@ -13,7 +13,7 @@
  *
  * So a conversation can carry ONE objective (`conversation.objective`), and
  * while it runs the composer carries one quiet line above the dock:
- * "Setting up Software Factory · 2 of 3 · Stop". Tapping it lists the steps.
+ * "Setting up GTM · 2 of 3 · Stop". Tapping it lists the steps.
  * The steps and what is done are never stored here: they are read live from
  * what the plugin declares and what the workspace holds
  * (`services/plugins/setupState.ts`), so a reload, the drawer, another tab or
@@ -76,7 +76,7 @@ export type ObjectiveView = {
   plugin: string;
   /** The goal, for a goal. */
   goalId?: number;
-  /** "Software Factory". */
+  /** "GTM". */
   name: string;
   state: ConversationObjective['state'] | 'done';
   steps: ObjectiveStep[];
@@ -155,8 +155,8 @@ export function objectiveView(conversationId: number, objective: SetupObjective,
 }
 
 /**
- * The one line: "Setting up Software Factory · 2 of 3", "Paused setting up
- * Software Factory · 2 of 3", "Software Factory is set up".
+ * The one line: "Setting up GTM · 2 of 3", "Paused setting up
+ * GTM · 2 of 3", "GTM is set up".
  * @param view - The objective.
  */
 export function progressLine(view: ObjectiveView): string {

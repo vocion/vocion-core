@@ -16,7 +16,7 @@ describe('payloadPreview', () => {
 
   it('shows a command as it will run, anything else as its JSON, and nothing for no input', () => {
     expect(payloadPreview({ command: 'npm run deploy' })).toBe('$ npm run deploy');
-    expect(payloadPreview({ app: 'software-factory' })).toBe('{\n  "app": "software-factory"\n}');
+    expect(payloadPreview({ app: 'production-watch' })).toBe('{\n  "app": "production-watch"\n}');
     expect(payloadPreview({})).toBeNull();
   });
 });

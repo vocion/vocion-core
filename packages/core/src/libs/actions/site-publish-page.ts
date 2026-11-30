@@ -132,7 +132,7 @@ export const sitePublishPageAction: Action<typeof publishPageInput> = {
     if (!Number.isInteger(pageId) || pageId <= 0) {
       return 'only a page a person signed off publishes without its own card';
     }
-    const [{ readRecord }, { artifactWords, signedOff }] = await Promise.all([import('./factory-dispatch'), import('@/services/seo/records')]);
+    const [{ readRecord }, { artifactWords, signedOff }] = await Promise.all([import('@/services/objects/recordMeta'), import('@/services/seo/records')]);
     const record = await readRecord(ctx.orgId, pageId);
     if (record?.typeSlug !== 'seo_page') {
       return 'only an SEO page a person signed off publishes without its own card';
@@ -323,7 +323,7 @@ export const sitePublishPageAction: Action<typeof publishPageInput> = {
     if (result?.kind !== 'github' || typeof result.url !== 'string' || typeof result.branch !== 'string' || typeof result.repo !== 'string') {
       return { note: result?.kind === 'webflow' ? 'The item was there before this save, so it is left in Webflow: change it there if it should go.' : 'A Squarespace post is the site\'s once saved: delete it in the Squarespace editor if it should go.' };
     }
-    const { discardChange } = await import('@/services/factory/githubChange');
+    const { discardChange } = await import('@/services/repo/github/change');
     // The page's project's work, as the publish was: its connection closes it.
     const { withWorkProject } = await import('@/services/connect/connectionScope');
     const projectId = typeof result.projectId === 'number' ? result.projectId : undefined;
@@ -350,7 +350,7 @@ type SquarespacePost = { pageRecordId: number; title: string; siteUrl: string; b
  * @param ids - The pages.
  */
 async function draftedPosts(orgId: string, ids: number[]) {
-  const { readRecord } = await import('@/libs/actions/factory-dispatch');
+  const { readRecord } = await import('@/services/objects/recordMeta');
   const { resolvePublishTarget, webflowPostUrl } = await import('@/libs/publish/targets');
   const posts: SquarespacePost[] = [];
   const webflow: import('@/services/publish/webflowPublish').WebflowLivePost[] = [];

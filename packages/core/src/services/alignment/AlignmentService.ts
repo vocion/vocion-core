@@ -172,8 +172,8 @@ export async function recordActionAlignment(opts: { orgId: string; runId: number
     await recordDecision({
       orgId: opts.orgId,
       subjectKind: 'action',
-      // The ladder's key, not always the action id: a merge earns per risk
-      // class, so its evidence files under `git.merge.<class>` — the same key
+      // The ladder's key, not always the action id: an update earns per
+      // object type, so its evidence files under `objects.update_meta.<type>` — the same key
       // the gate reads (`libs/actions/policyKey.ts`).
       subjectKey: policyKeyForRun(run.actionId, run.input),
       subjectId: opts.runId,

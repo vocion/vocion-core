@@ -70,19 +70,19 @@ describe('pluginNav', () => {
 
   it('a link page is a row for its href, in the plugin\'s section, and is claimed like any page', () => {
     const nav = pluginNav({
-      plugins: [plugin({ slug: 'software-factory' })],
-      pages: [{ slug: 'team-report', title: 'Team report', icon: 'bar-chart-3', nav: { section: 'Software factory', order: 9, hidden: false }, origin: 'plugin:software-factory', href: '/dashboard/team-report' }],
+      plugins: [plugin({ slug: 'builder' })],
+      pages: [{ slug: 'team-report', title: 'Team report', icon: 'bar-chart-3', nav: { section: 'Builder', order: 9, hidden: false }, origin: 'plugin:builder', href: '/dashboard/team-report' }],
       routes,
     });
 
-    expect(nav.sections).toEqual([{ label: 'Software factory', items: [{ title: 'Team report', url: '/dashboard/team-report', icon: 'bar-chart-3', plugin: 'software-factory', order: 9 }] }]);
+    expect(nav.sections).toEqual([{ label: 'Builder', items: [{ title: 'Team report', url: '/dashboard/team-report', icon: 'bar-chart-3', plugin: 'builder', order: 9 }] }]);
     expect(nav.claimedPages).toEqual(['team-report']);
   });
 
   it('a page that declares nav.secondary sits under More in its section (Runs, 2026-09-28)', () => {
     const nav = pluginNav({
-      plugins: [plugin({ slug: 'software-factory' })],
-      pages: [{ slug: 'runs', title: 'Runs', icon: 'activity', nav: { section: 'Software factory', order: 6, hidden: false, secondary: true }, origin: 'plugin:software-factory' }],
+      plugins: [plugin({ slug: 'builder' })],
+      pages: [{ slug: 'runs', title: 'Runs', icon: 'activity', nav: { section: 'Builder', order: 6, hidden: false, secondary: true }, origin: 'plugin:builder' }],
       routes,
     });
 
@@ -91,12 +91,12 @@ describe('pluginNav', () => {
 
   it('a core route a plugin OFFERS lists last and secondary in its section, and is not claimed — its own group keeps it', () => {
     const nav = pluginNav({
-      plugins: [plugin({ slug: 'software-factory', nav: { section: 'Software factory', order: 0, pinByDefault: [] } })],
+      plugins: [plugin({ slug: 'builder', nav: { section: 'Builder', order: 0, pinByDefault: [] } })],
       pages: [],
-      routes: [...routes, { url: '/dashboard/evals', title: 'Evals', offeredBy: 'software-factory' }],
+      routes: [...routes, { url: '/dashboard/evals', title: 'Evals', offeredBy: 'builder' }],
     });
 
-    expect(nav.sections).toEqual([{ label: 'Software factory', items: [{ title: 'Evals', url: '/dashboard/evals', icon: 'folder-open', plugin: 'software-factory', order: 99, secondary: true }] }]);
+    expect(nav.sections).toEqual([{ label: 'Builder', items: [{ title: 'Evals', url: '/dashboard/evals', icon: 'folder-open', plugin: 'builder', order: 99, secondary: true }] }]);
     expect(nav.claimedRoutes).toEqual([]);
   });
 
@@ -133,10 +133,10 @@ describe('nav.pinByDefault', () => {
     const nav = pluginNav({
       plugins: [
         plugin({ slug: 'data-rooms' }),
-        plugin({ slug: 'software-factory', nav: { section: 'Software factory', order: 0, pinByDefault: ['/dashboard/rooms', '/dashboard/evals', '/dashboard/p/guide', '/dashboard/romos'] } }),
+        plugin({ slug: 'builder', nav: { section: 'Builder', order: 0, pinByDefault: ['/dashboard/rooms', '/dashboard/evals', '/dashboard/p/guide', '/dashboard/romos'] } }),
       ],
-      pages: [{ slug: 'guide', title: 'Guide', nav: { section: 'Software factory', order: 1, hidden: true }, origin: 'plugin:software-factory' }],
-      routes: [...routes, { url: '/dashboard/evals', title: 'Evals', offeredBy: 'software-factory' }],
+      pages: [{ slug: 'guide', title: 'Guide', nav: { section: 'Builder', order: 1, hidden: true }, origin: 'plugin:builder' }],
+      routes: [...routes, { url: '/dashboard/evals', title: 'Evals', offeredBy: 'builder' }],
     });
 
     expect(nav.pinnedByDefault).toEqual([]);

@@ -4,16 +4,14 @@
  * part of a rag lookup or context on major product decisions"). Nothing names
  * a page: the decision's own words are searched against the workspace wiki
  * (`wikiIndex.ts`), and the pages that bear on it are handed to the turn once,
- * before it files — a request, a plan, a product, or a ruling / recommendation
- * put to a person. The turn then files again, changed if a page says so.
+ * before it files a ruling or a recommendation put to a person. The turn then
+ * files again, changed if a page says so.
  */
 
 import type { RuntimeContext } from './types';
 import { noteTurnRead, readsThisTurn } from '@/services/gates/turnReads';
 import { persistToolCall } from './toolCallRecord';
 
-/** Record types whose filing is a product decision. */
-const DECISION_TYPES = new Set(['request', 'architecture_plan', 'product']);
 /** Ask kinds that put a product decision to a person. */
 const DECISION_ASKS = new Set(['ruling', 'recommendation']);
 
@@ -25,10 +23,6 @@ const text = (v: unknown): string => (typeof v === 'string' ? v : Array.isArray(
  * @param input - Its input.
  */
 export function decisionText(actionId: string, input: Record<string, unknown>): string | null {
-  if (actionId === 'objects.propose_candidate' && DECISION_TYPES.has(String(input.objectType ?? ''))) {
-    const f = (input.fields ?? {}) as Record<string, unknown>;
-    return [input.title, f.title, f.story, f.outcome, f.acceptance, f.approach, f.mainRisk, f.components].map(text).filter(Boolean).join(' \n').slice(0, 1_500) || null;
-  }
   if (actionId === 'ask.file' && DECISION_ASKS.has(String(input.kind ?? ''))) {
     return [input.title, input.body, input.options].map(text).filter(Boolean).join(' \n').slice(0, 1_500) || null;
   }

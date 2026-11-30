@@ -1,6 +1,6 @@
 import type { AutomationListRow } from './AutomationsList';
 import { cronToText } from '@/features/dashboard/TriggerBadge';
-import { pausedSince } from '@/libs/factory/delivery';
+import { pausedSince } from '@/libs/time/pausedSince';
 import { ageLabel } from '@/libs/timeAgo';
 
 /** An automation row, as the page reads it. */

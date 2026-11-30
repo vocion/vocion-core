@@ -9,7 +9,7 @@ vi.mock('@/libs/DB');
 vi.mock('@/services/ApiTokenService', () => ({ authenticateBearer: vi.fn() }));
 vi.mock('@/libs/Auth', () => ({ clerkAuth: vi.fn() }));
 vi.mock('@/services/objects/recordHref', () => ({
-  recordLinksForOrg: async () => ({ pages: new Map([['request', '/dashboard/p/feature/{id}']]), workspaceSlug: null, reports: new Set(['request']) }),
+  recordLinksForOrg: async () => ({ workspaceSlug: null }),
 }));
 
 const { db } = await import('@/libs/DB');
@@ -43,15 +43,15 @@ describe('GET /api/v1/conversations/:id/records', () => {
   });
 
   it('404s a thread in another workspace', async () => {
-    const [conv] = await db.insert(conversationSchema).values({ orgId: 'org_elsewhere_records', agentSlug: 'product-manager', title: 'x', createdBy: 'usr-kestrel' } as never).returning({ id: conversationSchema.id });
+    const [conv] = await db.insert(conversationSchema).values({ orgId: 'org_elsewhere_records', agentSlug: 'account-lead', title: 'x', createdBy: 'usr-kestrel' } as never).returning({ id: conversationSchema.id });
     mockBearer.mockResolvedValue(token(ORG) as never);
 
     expect((await call(conv!.id)).status).toBe(404);
   });
 
   it('returns the records the thread filed', async () => {
-    const [type] = await db.insert(businessObjectTypeSchema).values({ orgId: ORG, slug: 'request', label: 'Request', schema: { type: 'object', properties: {} } } as never).returning({ id: businessObjectTypeSchema.id });
-    const [conv] = await db.insert(conversationSchema).values({ orgId: ORG, agentSlug: 'product-manager', title: 'Fix the header', createdBy: 'usr-kestrel' } as never).returning({ id: conversationSchema.id });
+    const [type] = await db.insert(businessObjectTypeSchema).values({ orgId: ORG, slug: 'ticket', label: 'Ticket', schema: { type: 'object', properties: {} } } as never).returning({ id: businessObjectTypeSchema.id });
+    const [conv] = await db.insert(conversationSchema).values({ orgId: ORG, agentSlug: 'account-lead', title: 'Fix the header', createdBy: 'usr-kestrel' } as never).returning({ id: conversationSchema.id });
     const [rec] = await db.insert(businessObjectSchema).values({ orgId: ORG, typeId: type!.id, title: 'Fix the header overflow', metadata: {} } as never).returning({ id: businessObjectSchema.id });
     await db.insert(actionRunSchema).values({ orgId: ORG, actionId: 'objects.create', status: 'done', input: {}, result: { objectId: rec!.id }, proposal: { origin: { conversationId: conv!.id } } } as never);
     mockBearer.mockResolvedValue(token(ORG) as never);
@@ -59,6 +59,6 @@ describe('GET /api/v1/conversations/:id/records', () => {
     const res = await call(conv!.id);
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ records: [{ id: rec!.id, code: `REQ-${rec!.id}`, title: 'Fix the header overflow', href: `/dashboard/p/feature/${rec!.id}`, filed: true, change: null, hasStatus: true }] });
+    expect(await res.json()).toEqual({ records: [{ id: rec!.id, code: `TIC-${rec!.id}`, title: 'Fix the header overflow', href: `/dashboard/objects/${rec!.id}`, filed: true, change: null }] });
   });
 });

@@ -38,11 +38,11 @@ describe('object type codes', () => {
     expect(new Set([codes.proposal, codes.product]).size).toBe(2);
   });
 
-  it('settles the software-factory plugin\'s declared codes', () => {
-    const ws = loadWorkspace(workspace({}, ['software-factory']));
+  it('settles a plugin\'s declared codes beside the workspace\'s own', () => {
+    const ws = loadWorkspace(workspace({ deal: '' }, ['production-watch']));
     const codes = Object.fromEntries(ws.objectTypes.map(t => [t.slug, t.resolvedCode]));
 
-    expect(codes).toMatchObject({ request: 'FE', architecture_plan: 'PL', engineering_task: 'TK', release: 'REL', environment: 'ENV', product: 'PROD', repo: 'REPO' });
+    expect(codes).toMatchObject({ incident: 'INC', deal: 'DEAL' });
   });
 
   it('refuses two types declaring one code, naming both', () => {
@@ -50,7 +50,7 @@ describe('object type codes', () => {
   });
 
   it('refuses a workspace type taking a plugin type\'s code', () => {
-    expect(() => loadWorkspace(workspace({ feature: 'code: FE\n' }, ['software-factory']))).toThrow(/both declare code FE/);
+    expect(() => loadWorkspace(workspace({ outage: 'code: INC\n' }, ['production-watch']))).toThrow(/both declare code INC/);
   });
 
   it('refuses a core noun\'s code and a malformed one', () => {

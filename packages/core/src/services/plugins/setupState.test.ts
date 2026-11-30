@@ -22,13 +22,13 @@ vi.mock('@/services/objects/recordCounts', () => ({ countActiveRecordsByType: as
 
 const { setupStateForOrg } = await import('./setupState');
 
-const factory = { manifest: { slug: 'factory', name: 'Software factory', setup: { connectors: ['github'], records: ['product', 'repo'] } } };
+const builder = { manifest: { slug: 'builder', name: 'Builder', setup: { connectors: ['github'], records: ['codebase', 'ticket'] } } };
 const wiki = { manifest: { slug: 'wiki', name: 'Wiki', setup: { connectors: [], records: [] } } };
 
 describe('setupStateForOrg', () => {
   beforeEach(() => {
-    state.enabled = ['factory', 'wiki'];
-    state.plugins = [factory, wiki];
+    state.enabled = ['builder', 'wiki'];
+    state.plugins = [builder, wiki];
     state.credentials = { byConnectorSlug: {}, bySourceId: {} };
     state.sources = [{ id: 1, slug: 'github', kind: 'github', config: {} }];
     state.counts = {};
@@ -37,19 +37,19 @@ describe('setupStateForOrg', () => {
   it('lists only plugins that are on and declare setup, with every step undone on a fresh workspace', async () => {
     const out = await setupStateForOrg('org-1');
 
-    expect(out.map(p => p.plugin)).toEqual(['factory']);
+    expect(out.map(p => p.plugin)).toEqual(['builder']);
     expect(out[0]!.complete).toBe(false);
     expect(out[0]!.steps.map(s => [s.key, s.done])).toEqual([
       ['connector:github', false],
-      ['records:product', false],
-      ['records:repo', false],
+      ['records:codebase', false],
+      ['records:ticket', false],
     ]);
     expect(out[0]!.steps[0]).toMatchObject({ kind: 'connector', slug: 'github', sources: ['github'] });
   });
 
   it('is complete once the connector has a live credential and every record type has a record', async () => {
     state.credentials = { byConnectorSlug: { github: { connected: true } }, bySourceId: {} };
-    state.counts = { product: 1, repo: 4 };
+    state.counts = { codebase: 1, ticket: 4 };
 
     const [out] = await setupStateForOrg('org-1');
 

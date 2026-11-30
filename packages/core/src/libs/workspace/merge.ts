@@ -21,9 +21,8 @@
  *   - `harness.grantTools` ADDS to the base's grants: a plain list is the
  *     base list plus these. An override that pins a model or adds one tool
  *     must not silently take away a tool the plugin grants. On 2026-10-01
- *     the squatch-factory change-reviewer override (`grantTools:
- *     [record_verdict, product_access]`) dropped the plugin's `check_live`,
- *     and release REL-301 went unchecked. To drop grants, say so:
+ *     a reviewer override listing two tools dropped a third the plugin
+ *     granted, and a release went unchecked. To drop grants, say so:
  *     `grantToolsMode: replace` makes the list the whole list, and
  *     `{ $remove: [x] }` takes one away.
  *   - Arrays (skills, connectorSources, objectTypes) → default REPLACE;

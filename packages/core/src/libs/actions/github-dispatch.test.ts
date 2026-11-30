@@ -9,7 +9,7 @@ vi.mock('@/libs/DB');
 const dispatchWorkflow = vi.fn(async (_orgId: string, o: { repo: string; workflow: string; ref: string }) => ({ repo: o.repo, workflow: o.workflow, ref: o.ref, dispatchedAt: '2026-09-30T12:00:00Z', run: { id: 7001, runNumber: 52, url: 'https://github.com/Acme/northwind-core/actions/runs/7001' } }));
 const cancelWorkflowRuns = vi.fn(async () => ({ cancelled: [7001], finished: [] }));
 const listWorkflowRuns = vi.fn(async () => []);
-vi.mock('@/services/factory/githubChecks', () => ({ dispatchWorkflow, cancelWorkflowRuns, listWorkflowRuns }));
+vi.mock('@/services/repo/github/checks', () => ({ dispatchWorkflow, cancelWorkflowRuns, listWorkflowRuns }));
 
 const { db } = await import('@/libs/DB');
 const { agentSchema } = await import('@/models/Schema');

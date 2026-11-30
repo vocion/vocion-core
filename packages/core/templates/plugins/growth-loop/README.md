@@ -20,8 +20,8 @@ it is live.
 
 ## Is a brief a different noun from a task contract?
 
-The `software-factory` plugin already ships "a named request becomes a contract,
-a worker executes it, a check decides, a person merges". Marketing work looks
+Engineering work runs on a familiar loop: "a named ask becomes a contract, a
+worker executes it, a check decides, a person merges". Marketing work looks
 like the same loop with different checks, and shipping a second task system
 would be exactly the defect principle 6 warns about. So the question was asked
 first, and the answer is **the same contract, a different noun** — for one
@@ -30,7 +30,7 @@ reason, which is worth being precise about.
 **A task contract is decided at acceptance. A brief is decided after
 publication.**
 
-`engineering_task.requiredChecks` are commands: *"Deterministic and repeatable:
+A code task's required checks are commands: *"Deterministic and repeatable:
 a check no one can run again is not a check."* They run against the commit, and
 when they pass the work is accepted and finished. A brief cannot work that way.
 Everything checkable at acceptance — does it say what the brief asked, does it
@@ -53,7 +53,7 @@ Three more differences fall out of that one:
 - **The checker is a judgement, not an exit code.** The gate returns a verdict
   with quoted unsupported claims and at most three fixes. `requiredChecks`
   explicitly excludes that kind of check.
-- **Half of `engineering_task` is git.** `repoSlug`, `baseSha`, `branch`,
+- **Half of a code task is git.** `repoSlug`, `baseSha`, `branch`,
   `commitSha`, `prUrl`, `filesChanged`, and a `riskClass` enum that is a
   software blast-radius taxonomy. A brief fills none of them.
 
@@ -71,11 +71,8 @@ identically rather than paraphrased:
 
 And four things this plugin does **not** ship, on purpose:
 
-- **No second intake noun.** `request` is the software factory's — *"the single
-  intake noun… one object arriving on different channels"* — and it already
-  covers a customer asking for a comparison page. A brief carries an optional
-  `requestId` pointing at one; with only this plugin on, briefs come from the
-  demand map and the field is empty.
+- **No intake noun of its own.** Briefs come from the demand map: the question
+  people search for, the objection that keeps coming back.
 - **No second worker control plane.** `worker_run` is core's.
 - **No second cost pair, and no rollups of its own.** A brief is a leaf; core
   writes its actual when a run naming it ends.
@@ -165,15 +162,11 @@ the `publish-what-holds` playbook says what each needs behind it.
 
 Core registers no `growth.publish` action today, so the decision to release a
 deliverable is an **ask a person answers**, and the `growth.publish.<claimClass>`
-rules in `trust.yaml` bind to nothing yet. They are written anyway, exactly as
-`software-factory` writes its `product.authorize.*` rules ahead of the
+rules in `trust.yaml` bind to nothing yet. They are written anyway, ahead of the
 mechanism: the bar is a decision this plugin has made, the autonomy page shows
 it, and the day core registers `growth.publish` with a
-`policyKeyFor(claimClass)` — on the model of `git.merge.<riskClass>` — nothing
-here changes. **That is the named core follow-up.**
-
-Where a deliverable goes out as copy under the company's name, core's registered
-`release.announce` is the kind, and this plugin holds it at approval.
+`policyKeyFor(claimClass)` — on the model of `objects.propose_candidate.<type>` —
+nothing here changes. **That is the named core follow-up.**
 
 ## Customising it
 

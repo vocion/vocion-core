@@ -24,13 +24,13 @@ const { ChatComposer } = await import('../ChatComposer');
 const view: ObjectiveView = {
   conversationId: 12,
   kind: 'setup',
-  plugin: 'software-factory',
-  name: 'Software Factory',
+  plugin: 'production-watch',
+  name: 'Production Watch',
   state: 'running',
   steps: [
-    { key: 'connector:github', label: 'Connect GitHub', done: true },
-    { key: 'records:product', label: 'Create the first product record', done: false },
-    { key: 'records:repo', label: 'Create the first repo record', done: false },
+    { key: 'connector:sentry', label: 'Connect Sentry', done: true },
+    { key: 'records:watch', label: 'Pick the projects to watch', done: false },
+    { key: 'records:incident', label: 'Open the first incident', done: false },
   ],
   done: 1,
   total: 3,
@@ -42,7 +42,7 @@ describe('the objective\'s line', () => {
   it('says what, which step of how many, and Stop — in one line', async () => {
     await render(<ObjectiveStrip view={view} onStop={() => {}} onResume={() => {}} />);
 
-    await expect.element(page.getByTestId('objective-line')).toHaveTextContent(/Setting up Software Factory · 2 of 3/);
+    await expect.element(page.getByTestId('objective-line')).toHaveTextContent(/Setting up Production Watch · 2 of 3/);
     await expect.element(page.getByTestId('objective-stop')).toHaveTextContent('Stop');
     expect(page.getByTestId('objective-steps').elements()).toHaveLength(0);
   });
@@ -53,7 +53,7 @@ describe('the objective\'s line', () => {
 
     const steps = page.getByTestId('objective-step').elements();
 
-    expect(steps.map(s => s.textContent)).toEqual(['Connect GitHub(done)', 'Create the first product record(you are here)', 'Create the first repo record(next)']);
+    expect(steps.map(s => s.textContent)).toEqual(['Connect Sentry(done)', 'Pick the projects to watch(you are here)', 'Open the first incident(next)']);
     expect(steps[1]!.dataset.current).toBe('true');
     await expect.element(page.getByTestId('objective-line')).toHaveAttribute('aria-expanded', 'true');
   });
@@ -68,7 +68,7 @@ describe('the objective\'s line', () => {
 
     await screen.rerender(<ObjectiveStrip view={{ ...view, state: 'stopped' }} onStop={onStop} onResume={onResume} />);
 
-    await expect.element(page.getByTestId('objective-line')).toHaveTextContent(/Paused setting up Software Factory · 2 of 3/);
+    await expect.element(page.getByTestId('objective-line')).toHaveTextContent(/Paused setting up Production Watch · 2 of 3/);
 
     await page.getByTestId('objective-resume').click();
 
@@ -78,7 +78,7 @@ describe('the objective\'s line', () => {
   it('says once that it is set up, and can be put away', async () => {
     await render(<ObjectiveStrip view={{ ...view, state: 'done', done: 3, current: 3, steps: view.steps.map(s => ({ ...s, done: true })) }} onStop={() => {}} onResume={() => {}} />);
 
-    await expect.element(page.getByTestId('objective-line')).toHaveTextContent('Software Factory is set up');
+    await expect.element(page.getByTestId('objective-line')).toHaveTextContent('Production Watch is set up');
     expect(page.getByTestId('objective-stop').elements()).toHaveLength(0);
 
     await page.getByTestId('objective-dismiss').click();

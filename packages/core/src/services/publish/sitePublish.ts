@@ -9,7 +9,7 @@
  *
  * - **github**: the page file, its frontmatter mirrored from the site's own,
  *   as one commit on `vocion/seo-<slug>` and a pull request
- *   (`services/factory/githubChange.ts`, generalised, not forked). Never
+ *   (`services/repo/github/change.ts`, generalised, not forked). Never
  *   merged from here: the client's team merges it.
  * - **squarespace**: two browser runs, a draft and then going live, the second
  *   click held for the person (`services/publish/squarespaceTask.ts`), followed
@@ -145,7 +145,7 @@ async function projectHasSeoPages(orgId: string, projectId: number): Promise<boo
  * @param now - The clock.
  */
 export async function planPublish(orgId: string, input: PublishRequest, now: Date = new Date()): Promise<{ ok: true; plan: PublishPlan } | { ok: false; why: string }> {
-  const { readRecord } = await import('@/libs/actions/factory-dispatch');
+  const { readRecord } = await import('@/services/objects/recordMeta');
   const { resolvePublishTarget, SLUG_RE } = await import('@/libs/publish/targets');
 
   let pageMeta: Meta = {};
@@ -363,7 +363,7 @@ export async function recordOnPage(orgId: string, recordId: number | null | unde
   if (!recordId) {
     return;
   }
-  const { readRecord, writeMeta } = await import('@/libs/actions/factory-dispatch');
+  const { readRecord, writeMeta } = await import('@/services/objects/recordMeta');
   await writeMeta(orgId, recordId, set);
   // An SEO page's batch keeps its counts and gate line in step with its pages.
   const record = await readRecord(orgId, recordId).catch(() => null);
@@ -452,7 +452,7 @@ export function checksOf(status: CommitStatus | null, runs: CheckRuns | null): {
  * @param follow - The pull request and the page.
  */
 export async function settlePull(follow: PullFollow): Promise<{ done: boolean; line?: string }> {
-  const { call, ghFor } = await import('@/services/factory/githubChecks');
+  const { call, ghFor } = await import('@/services/repo/github/checks');
   const gh = await ghFor(follow.orgId, follow.repo);
   const res = await call<{ state?: string; merged?: boolean; merged_at?: string | null; closed_at?: string | null; head?: { sha?: string } }>(gh, `/pulls/${follow.number}`);
   if (!res.ok) {
@@ -465,7 +465,7 @@ export async function settlePull(follow: PullFollow): Promise<{ done: boolean; l
       call<CheckRuns>(gh, `/commits/${sha}/check-runs`),
     ]);
     const checks = checksOf(status.ok ? status.data : null, runs.ok ? runs.data : null);
-    const { readRecord } = await import('@/libs/actions/factory-dispatch');
+    const { readRecord } = await import('@/services/objects/recordMeta');
     const prior = follow.pageRecordId ? ((await readRecord(follow.orgId, follow.pageRecordId))?.meta.pullRequestChecks ?? null) as Record<string, unknown> | null : null;
     if (!prior || prior.state !== checks.state || prior.preview !== checks.preview || prior.sha !== sha) {
       await recordOnPage(follow.orgId, follow.pageRecordId, { pullRequestChecks: { ...checks, sha, at: new Date().toISOString() }, ...(checks.preview ? { previewUrl: checks.preview } : {}) });
@@ -514,8 +514,8 @@ async function githubPreflightInScope(orgId: string, plan: PublishPlan): Promise
   }
   const file = await pageFileFor(plan);
   const branch = pageBranchOf(plan);
-  const { call, ghFor } = await import('@/services/factory/githubChecks');
-  const { defaultBranch } = await import('@/services/factory/githubChange');
+  const { call, ghFor } = await import('@/services/repo/github/checks');
+  const { defaultBranch } = await import('@/services/repo/github/change');
   const repo = plan.target.config.repo;
   let base = plan.target.config.baseBranch ?? '';
   let exists: boolean | null = null;
@@ -559,7 +559,7 @@ async function publishToGithubInScope(orgId: string, plan: PublishPlan, by: stri
   if (plan.target.kind !== 'github') {
     throw new Error('not a GitHub target');
   }
-  const { openChangePull, PAGE_BRANCH_PREFIX } = await import('@/services/factory/githubChange');
+  const { openChangePull, PAGE_BRANCH_PREFIX } = await import('@/services/repo/github/change');
   const pre = await githubPreflight(orgId, plan);
   if (pre.why) {
     throw new Error(pre.why);

@@ -18,7 +18,6 @@ const { applyWorkspace } = await import('./applier');
 const { composeNotifications, loadWorkspace } = await import('./loader');
 const { listPlugins } = await import('./plugins');
 const { PluginManifestSchema, WorkspaceManifestSchema } = await import('./schemas');
-const { FACTORY_STOPPED, RELEASE_LINKED } = await import('@/services/EventService');
 
 const ORG = 'proj_notifications_apply';
 const dirs: string[] = [];
@@ -65,14 +64,17 @@ describe('the notifications: block', () => {
     expect(() => PluginManifestSchema.parse({ ...base, notifications: [rule('a', { channels: ['email'] })] })).toThrow();
   });
 
-  it('the software factory declares exactly two kinds, on events core raises', () => {
-    const factory = listPlugins().find(p => p.manifest.slug === 'software-factory')!;
+  it('production watch declares exactly one kind, on the event its own watch raises', () => {
+    const watch = listPlugins().find(p => p.manifest.slug === 'production-watch')!;
 
-    expect(factory.manifest.notifications.map(n => [n.kind, n.event])).toEqual([
-      ['needs-person', FACTORY_STOPPED],
-      ['released', RELEASE_LINKED],
-    ]);
-    expect(factory.manifest.notifications.find(n => n.kind === 'released')!.filter).toEqual({ userFacing: true });
+    expect(watch.manifest.notifications.map(n => [n.kind, n.event])).toEqual([['incident', 'incident.opened']]);
+    expect(watch.manifest.notifications[0]!.dedupe).toBe('incident:{incidentId}');
+
+    // The event is the one the watch's core job is told to raise: a kind on
+    // an event nothing raises would look finished and never fire.
+    const ws = loadWorkspace(workspaceWith('plugins: [production-watch]\naccountableUser: ops@northwind.example\n'));
+
+    expect(ws.automations.find(a => a.slug === 'error-watch')?.do.input).toMatchObject({ events: { opened: 'incident.opened' } });
   });
 });
 

@@ -109,9 +109,9 @@ describe('ranking from evidence', () => {
   });
 
   it('walks only what the person named: evidence never adds a system to a plan they scoped', async () => {
-    // Founder, 2026-10-09: "setup my software factory" walked GitHub, then
-    // Gmail, Calendar and Drive on his mail host — and HubSpot, which an
-    // added app needs — none of them the factory's.
+    // Founder, 2026-10-09: setting up one app walked GitHub, then Gmail,
+    // Calendar and Drive on his mail host — and HubSpot, which an added app
+    // needs — none of them that app's.
     offers = [{ id: 'gtm', name: 'GTM', added: true, connectors: [{ slug: 'hubspot', name: 'HubSpot', connected: false, needed: true }], features: [{ slug: 'pipeline', name: 'Pipeline review' }] }];
 
     const plan = await recommendConnections({ orgId: SALES, userId: DANA }, { named: ['slack'] }, { resolveMx: mailAtSuite });
@@ -158,7 +158,7 @@ describe('ranking from evidence', () => {
 
   it('names no app the workspace has not added as what connecting unlocks (2026-10-29)', async () => {
     offers = [
-      { id: 'factory', name: 'Build Shop', added: false, connectors: [{ slug: 'github', name: 'GitHub', connected: false, needed: true }], features: [] },
+      { id: 'production-watch', name: 'Production Watch', added: false, connectors: [{ slug: 'github', name: 'GitHub', connected: false, needed: true }], features: [] },
       { id: 'seo', name: 'Search', added: true, connectors: [{ slug: 'github', name: 'GitHub', connected: false, needed: false }], features: [] },
     ];
 

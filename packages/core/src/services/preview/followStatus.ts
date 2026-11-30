@@ -4,13 +4,9 @@
  * states a person can read at a glance: queued, running, done, failed — and
  * `waiting` for a question in front of a person. Read from the rows
  * themselves, never from what the answer said about them.
- *
- * A request's state is its latest engineering run's while one exists, so the
- * chip under "I've started it" says "running · RUN-419" and follows it.
  */
 
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
-import { nounCode } from '@/libs/codes';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '@/libs/DB';
 import { batchProgress, needsYou } from '@/libs/routines/display';
 import { askSchema, browserRunSchema, businessObjectSchema, businessObjectTypeSchema, missionRunSchema, routineBatchSchema, routineRunSchema, routineSchema, workerRunSchema } from '@/models/Schema';
@@ -139,20 +135,6 @@ export async function followStatuses(orgId: string, refs: FollowRef[]): Promise<
       const meta = (r.meta ?? {}) as Record<string, unknown>;
       // One name per thing: its code, which says what kind of thing it is (FE-294).
       const name = recordCodeFrom(links, { objectType: r.type, id: r.id });
-      if (r.type === 'request') {
-        // A request follows its latest engineering run while it has one.
-        const [run] = await db
-          .select({ id: workerRunSchema.id, status: workerRunSchema.status })
-          .from(workerRunSchema)
-          .where(and(eq(workerRunSchema.orgId, orgId), sql`${workerRunSchema.input}->'task'->>'request_id' = ${String(r.id)}`))
-          .orderBy(desc(workerRunSchema.id))
-          .limit(1);
-        const word = typeof meta.state === 'string' ? meta.state : r.status;
-        out[key({ type: 'object', id: String(r.id) })] = run && followStateOf(run.status) !== 'done'
-          ? { state: followStateOf(run.status), label: `${run.status} · ${nounCode('run', run.id)}`, name }
-          : { state: followStateOf(word), label: word ?? 'open', name };
-        continue;
-      }
       const word = typeof meta.status === 'string' ? meta.status : r.status;
       out[key({ type: 'object', id: String(r.id) })] = { state: followStateOf(word), label: word ?? 'open', name };
     }

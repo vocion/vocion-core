@@ -4,7 +4,7 @@ import type { PreviewFailure } from './previewFetch';
 import type { PreviewDoc } from '@/libs/preview/types';
 import type { RunStep } from '@/libs/worker/runLog';
 import type { RecordRef, RecordType } from '@/services/chat/pageContext';
-import { Activity, ArrowLeft, Bot, ChevronLeft, ExternalLink, FileText, History, Inbox, LayoutGrid, ListTree, MessageSquareText, Newspaper, Play, Repeat, Rocket, RotateCw, SquareArrowOutUpRight, Target, User, Users } from 'lucide-react';
+import { Activity, ArrowLeft, Bot, ChevronLeft, ExternalLink, FileText, History, Inbox, LayoutGrid, MessageSquareText, Newspaper, Play, Repeat, Rocket, RotateCw, SquareArrowOutUpRight, Target, User, Users } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -16,12 +16,10 @@ import { ARTIFACT_KIND_ICON } from '@/features/dashboard/artifacts/kinds';
 import { SharePicker } from '@/features/dashboard/artifacts/SharePicker';
 import { requestAgentSurface, stashChatAbout } from '@/features/dashboard/chat/agentSurface';
 import { ConversationWorkPane } from '@/features/dashboard/chat/work/RunningWork';
-import { FeatureTimeline } from '@/features/dashboard/factory/FeatureTimeline';
-import { RunStepList } from '@/features/dashboard/factory/RunDetail';
-import { RunGlanceView } from '@/features/dashboard/factory/RunGlanceView';
-import { LiveWorkStatus } from '@/features/dashboard/factory/WorkStatus';
 import { RecordHistory } from '@/features/dashboard/objects/RecordHistory';
 import { RecordLifecycle } from '@/features/dashboard/objects/RecordLifecycle';
+import { RunStepList } from '@/features/dashboard/runs/RunDetail';
+import { RunGlanceView } from '@/features/dashboard/runs/RunGlanceView';
 import { useVersionRefresh } from '@/features/dashboard/versions/VersionWatch';
 import { RoutineBatchView } from '@/features/routines/RoutineBatchView';
 import { RoutineView } from '@/features/routines/RoutineView';
@@ -86,7 +84,6 @@ const RECORD_ICON: Partial<Record<RecordType, typeof FileText>> = {
   lead: User,
   conversation: MessageSquareText,
   record_history: History,
-  feature_section: ListTree,
 };
 
 /**
@@ -252,15 +249,6 @@ function Body(props: { doc: PreviewDoc }) {
   if (doc.unresolved) {
     return <CouldNotLoad label={doc.title} reason={doc.unresolved.reason} href={doc.href} reference={doc.unresolved.reference} />;
   }
-  // A feature's Timeline draws as its page draws it, every row (one list,
-  // two densities — `FeatureTimeline`).
-  if (doc.timeline) {
-    return (
-      <div className="px-4 py-3">
-        <FeatureTimeline rows={doc.timeline.rows} cost={doc.timeline.cost} density="full" />
-      </div>
-    );
-  }
   // The work behind a conversation draws as the thread's panel did: what runs, with Stop, and what finished.
   if (doc.work) {
     return <ConversationWorkPane key={doc.work.conversationId} conversationId={doc.work.conversationId} initial={doc.work.view} />;
@@ -298,9 +286,6 @@ function Body(props: { doc: PreviewDoc }) {
   }
   return (
     <div className="px-4 py-3">
-      {/* WHERE IT IS, first: the same You / Now / Next as its page, kept
-          current while something runs (`WorkStatus`). */}
-      {doc.status && <LiveWorkStatus key={doc.status.record.id} recordId={doc.status.record.id} initial={doc.status} className="mb-4 border-b border-border/60 pb-3" />}
       {doc.subtitle && <p className="mb-3 text-sm leading-relaxed text-foreground">{doc.subtitle}</p>}
       {doc.facts && doc.facts.length > 0 && (
         // One muted line by default; the kind, version and dates are a

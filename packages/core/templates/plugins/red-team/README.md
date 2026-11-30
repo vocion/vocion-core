@@ -55,11 +55,10 @@ the card. Connect a second vendor's key on **Connections** to let it read.
 
 ## Which actions it reads
 
-`gmail.send`, `release.announce`, `notify.requester` and `chat.post_message` —
-the registered actions that put words outside the workspace under the
-company's name. The critic reads the card each one draws (the one definition
-of how a proposal reads), so it reads an announcement's words from its
-release, exactly as the person approving it would.
+`gmail.send` and `chat.post_message` — the registered actions that put words
+outside the workspace under the company's name. The critic reads the card each
+one draws (the one definition of how a proposal reads), exactly as the person
+approving it would.
 
 ## Where you see it
 

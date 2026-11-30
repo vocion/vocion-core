@@ -383,12 +383,9 @@ export function usePaneCollapsed(): boolean {
   return useSyncExternalStore(subscribe, readCollapsed, () => false);
 }
 
-/** Ref types that name one `business_object` by id — one record, two spellings. */
-const RECORD_REF_TYPES: ReadonlySet<string> = new Set(['object', 'request']);
-
 /**
  * Whether a ref is the record the page at this path is about
- * (`recordFromPath`) — a record by either spelling, or the run on a run's page.
+ * (`recordFromPath`) — the record on a record's page, or the run on a run's page.
  * @param ref - What would open.
  * @param path - The page's path.
  */
@@ -397,7 +394,7 @@ export function isPageRecord(ref: Pick<RecordRef, 'type' | 'id'>, path: string):
   if (!here || String(here.id) !== String(ref.id)) {
     return false;
   }
-  return here.type === ref.type || (RECORD_REF_TYPES.has(here.type) && RECORD_REF_TYPES.has(ref.type));
+  return here.type === ref.type;
 }
 
 /** Close the open preview and hand focus back to whatever opened it. */

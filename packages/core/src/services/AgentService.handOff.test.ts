@@ -54,8 +54,8 @@ type StreamConfig = { signal?: AbortSignal; callbacks?: Array<{ handleChatModelS
 
 let modelCallsStarted = 0;
 
-const CONNECT_CARD = { type: 'card', card: { id: 'card-1', kind: 'link', title: 'Connect GitHub', rationale: 'Read the repositories.', actions: [], source: {}, href: '/dashboard/connectors?add=github', hrefLabel: 'Connect GitHub', state: 'proposed' } };
-const RECOMMENDATION = { type: 'recommended_action', recommendation: { id: 'rec-1', label: 'Approve the build', actionId: 'factory.dispatch_task', input: {} } };
+const CONNECT_CARD = { type: 'card', card: { id: 'card-1', kind: 'link', title: 'Connect Sentry', rationale: 'Read the production errors.', actions: [], source: {}, href: '/dashboard/connectors?add=sentry', hrefLabel: 'Connect Sentry', state: 'proposed' } };
+const RECOMMENDATION = { type: 'recommended_action', recommendation: { id: 'rec-1', label: 'Approve the reply', actionId: 'gmail.send', input: {} } };
 const PENDING_CARD = { type: 'card', card: { id: 'card-2', kind: 'action', title: 'Propose candidate: northwind/send-api', actions: [{ label: 'Approve', actionId: 'objects.propose_candidate', input: {}, style: 'primary' }], source: {}, runId: 77, state: 'filed' } };
 
 /**
@@ -78,9 +78,9 @@ function stream(cardAfter: number, card: unknown, config: StreamConfig): AsyncIt
       if (call === cardAfter) {
         // The card tool runs as the step's tool: its end event is what the
         // loop logs as a tool call, and it emits the card through the turn.
-        yield { event: 'on_tool_start', name: 'offer_connection', run_id: 'run-offer', metadata: { checkpoint_ns: 'tools:t1' }, data: { input: { connector: 'github' } } };
+        yield { event: 'on_tool_start', name: 'offer_connection', run_id: 'run-offer', metadata: { checkpoint_ns: 'tools:t1' }, data: { input: { connector: 'sentry' } } };
         turnEmit.fn!(card);
-        yield { event: 'on_tool_end', name: 'offer_connection', run_id: 'run-offer', metadata: { checkpoint_ns: 'tools:t1' }, data: { input: { connector: 'github' }, output: { content: 'Card up.', status: 'success' } } };
+        yield { event: 'on_tool_end', name: 'offer_connection', run_id: 'run-offer', metadata: { checkpoint_ns: 'tools:t1' }, data: { input: { connector: 'sentry' }, output: { content: 'Card up.', status: 'success' } } };
       }
     }
   } };
@@ -91,7 +91,7 @@ async function run(opts: { userId?: string; missionRunId?: number } = {}) {
   const outcome = await runAgentDeep({
     orgId: ORG,
     agentSlug: 'product-manager',
-    message: 'Set up my software factory',
+    message: 'Set up Production Watch',
     conversationId: 91,
     onEvent: e => void events.push(e),
     ...opts,
@@ -131,7 +131,7 @@ describe('a turn that puts a card in front of a person', () => {
   it('is not armed for a person\'s turn outside a conversation (a briefing, an eval, a workflow)', async () => {
     streamEvents.mockReset().mockImplementation(async (_input: unknown, config: StreamConfig) => stream(1, CONNECT_CARD, config));
 
-    const { error } = await runAgentDeep({ orgId: ORG, agentSlug: 'product-manager', message: 'Set up my software factory', userId: 'eval-runner', onEvent: () => {} }).then(() => ({ error: null }), (e: unknown) => ({ error: e }));
+    const { error } = await runAgentDeep({ orgId: ORG, agentSlug: 'product-manager', message: 'Set up Production Watch', userId: 'eval-runner', onEvent: () => {} }).then(() => ({ error: null }), (e: unknown) => ({ error: e }));
 
     expect(error).toBeNull();
     expect(modelCallsStarted).toBe(3);

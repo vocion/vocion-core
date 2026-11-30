@@ -197,9 +197,8 @@ async function resolveObject(ref: RecordRef, ctx: { orgId: string; userId: strin
         ...(cut ? { truncated: true } : {}),
       };
     }
-    // Any other business object: its status and summary, with the page its
-    // workspace opens it at one move away — a release at its release page, a
-    // request at its feature page (`services/objects/recordHref.ts`).
+    // Any other business object: its status and summary, with its record
+    // page one move away (`services/objects/recordHref.ts`).
     const { getBusinessObject } = await import('@/services/BusinessObjectService');
     const obj = await getBusinessObject(Number.parseInt(ref.id, 10), ctx.orgId);
     if (obj) {
@@ -207,7 +206,7 @@ async function resolveObject(ref: RecordRef, ctx: { orgId: string; userId: strin
       // type's declaration (`recordPreview.ts`): a request previewed as
       // "approved · No text was synced" over a full record (journey 4).
       const { recordHref } = await import('@/services/objects/recordHref');
-      const { openRecordLabel, recordPreviewParts } = await import('./recordPreview');
+      const { recordPreviewParts } = await import('./recordPreview');
       const typeSlug = obj.type?.slug ?? null;
       const meta = (obj.metadata ?? {}) as Record<string, unknown>;
       const parts = recordPreviewParts({ id: obj.id, title: obj.title, status: obj.status ?? null, createdAt: obj.createdAt ?? null, meta }, obj.type?.schema ?? null);
@@ -219,11 +218,6 @@ async function resolveObject(ref: RecordRef, ctx: { orgId: string; userId: strin
       const bodyRow = await recordBody(ctx.orgId, obj.id).catch(() => null);
       // A first version has no history worth a link: the version fact is enough.
       const historyLink = bodyRow && bodyRow.currentVersion > 1 ? `[History — v${bodyRow.currentVersion}](?preview=${encodeURIComponent(`record_history:${obj.id}`)})` : '';
-      // WHERE IT IS, at the top — the same three lines its page draws, for
-      // a record whose type has a report page. A status that cannot be read
-      // leaves the preview as it was rather than failing it.
-      const { loadRecordStatus } = await import('@/services/objects/recordStatus');
-      const status = await loadRecordStatus(ctx.orgId, obj.id).catch(() => null);
       // A record that moves through its own lifecycle carries its verbs
       // (`RecordLifecycle`): what is owed reads as something to do, not only
       // to read. Its age leads the facts — a three-month-old owed touch is a
@@ -232,19 +226,14 @@ async function resolveObject(ref: RecordRef, ctx: { orgId: string; userId: strin
       const { timeAgo } = await import('@/libs/timeAgo');
       const lifecycle = await recordActionsOf(ctx.orgId, obj).catch(() => null);
       const opened = lifecycle && obj.createdAt ? { label: 'Opened', value: `opened ${timeAgo(new Date(obj.createdAt), Date.now())}` } : null;
-      const hrefLabel = openRecordLabel(href);
       return {
         ref,
-        ...(status?.ok ? { status: status.status } : {}),
         ...(lifecycle ? { lifecycle } : {}),
         title: obj.title,
         sourceLabel: obj.type?.label ?? 'Record',
         facts: facts(opened, ...parts.facts, !lifecycle && obj.status && { label: 'Status', value: obj.status }, bodyRow && { label: 'Version', value: `v${bodyRow.currentVersion}` }),
         ...body([summary, parts.body, historyLink].filter(Boolean).join('\n\n')),
         href,
-        // The header's icon already opens the record; a link under the body
-        // is worth its words only when it names a page ("Open feature").
-        ...(hrefLabel === 'Open record' ? {} : { hrefLabel }),
       };
     }
   }
@@ -639,7 +628,7 @@ registerPreview('worker_run', {
       // The feature's name, as the run page's title — never the worker's task id.
       title: glance?.header.title ?? input.task?.task_id ?? `Engineering run ${run.id}`,
       sourceLabel: 'Run',
-      href: `/dashboard/p/runs/${run.id}`,
+      href: `/dashboard/runs/${run.id}`,
       ...(glance ? { run: glance } : {}),
       facts: facts(
         { label: 'Run', value: nounCode('run', run.id) },
@@ -678,7 +667,7 @@ const RUN_STATUS_WORD: Record<string, string> = {
 // what the run was told, not what it did.
 registerPreview('mission_run', {
   sourceLabel: 'Agent run',
-  href: ref => (/^\d+$/.test(ref.id) ? `/dashboard/p/runs/agent-${ref.id}` : null),
+  href: ref => (/^\d+$/.test(ref.id) ? `/dashboard/runs/agent-${ref.id}` : null),
   resolve: async (ref, ctx) => {
     const id = Number.parseInt(ref.id, 10);
     if (!Number.isSafeInteger(id) || id <= 0) {
@@ -730,7 +719,7 @@ registerPreview('mission_run', {
       ref,
       title: run.title,
       sourceLabel: 'Agent run',
-      href: `/dashboard/p/runs/agent-${run.id}`,
+      href: `/dashboard/runs/agent-${run.id}`,
       subtitle: outcome,
       facts: facts(
         { label: 'Status', value: fireFailed !== null ? 'Failed' : RUN_STATUS_WORD[run.status] ?? run.status },
@@ -893,34 +882,6 @@ registerPreview('page', {
       facts: facts({ label: 'Address', value: ref.id }),
       externalHref: ref.id,
     };
-  },
-});
-
-/**
- * A feature page's drawer — `feature_section:<requestId>.<key>`. The page
- * shows each stage as a few lines; the full record of that stage (the plan's
- * steps and approval history, every attempt, each criterion's evidence, the
- * whole activity log) opens here, in the same pane every other peek uses,
- * rather than in a second drawer system (Chris, 2026-09-28). The link out is
- * the record the drawer summarises — the plan record, the latest run — when
- * it has one; otherwise there is none, since the feature page is where the
- * reader is standing.
- */
-registerPreview('feature_section', {
-  sourceLabel: 'Feature',
-  resolve: async (ref, ctx) => {
-    const { featureDrawer, parseFeatureDrawerId } = await import('@/services/factory/featureDrawer');
-    const parsed = parseFeatureDrawerId(ref.id);
-    if (!parsed) {
-      return null;
-    }
-    const { loadFeatureReport } = await import('@/services/factory/featureReportData');
-    const report = await loadFeatureReport(ctx.orgId, parsed.requestId);
-    const drawer = report ? featureDrawer(report, parsed.key) : null;
-    if (!drawer) {
-      return null;
-    }
-    return { ref, sourceLabel: 'Feature', title: drawer.title, subtitle: drawer.subtitle, facts: drawer.facts, ...(drawer.href ? { href: drawer.href } : {}), ...(drawer.timeline ? { timeline: drawer.timeline } : {}), ...body(drawer.body, LOG_LIMIT) };
   },
 });
 

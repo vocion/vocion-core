@@ -46,8 +46,6 @@ import { describeSetupTool } from './describeSetup';
 import { describeSourcesTool } from './describeSources';
 import { discoveryTools } from './discovery';
 import { documentTools } from './documents';
-import { drawArchitectureTools } from './drawArchitecture';
-import { drawMockupTools } from './drawMockup';
 import { driveTools } from './driveFile';
 import { editArtifactTools } from './editArtifacts';
 import { extractRecordsTool } from './extractRecords';
@@ -80,7 +78,6 @@ import {
   updateLearningTool,
 } from './learnings';
 import { listTools } from './lists';
-import { liveBrowserTools } from './liveBrowser';
 import { lookupObjectsTool } from './lookupObjects';
 import { lookupPersonTools } from './lookupPerson';
 import { mcpTools } from './mcpDirect';
@@ -94,15 +91,12 @@ import { peopleTools } from './peopleTools';
 import { personalConnectionTools } from './personalConnections';
 import { personalizationTools } from './personalization';
 import { posthogCountTools } from './posthogCounts';
-import { productAccessTools } from './productAccess';
 import { projectTools } from './projects';
 import { proposeActionTool } from './proposeAction';
 import { queryStateTool } from './queryState';
 import { readAttachmentTool } from './readAttachment';
 import { readObjectTools } from './readObject';
 import { recommendActionTool } from './recommendAction';
-import { recordLiveCheckTools } from './recordLiveCheck';
-import { recordVerdictTools } from './recordVerdict';
 import { renderArtifactTools } from './renderArtifacts';
 import { repoTools } from './repoTools';
 import { restTools } from './restDirect';
@@ -248,12 +242,6 @@ function baseDomainTools(ctx: RuntimeContext): StructuredToolInterface[] {
     ...inFamily('Setup and connections', [describeSetupTool(ctx)]),
     ...inFamily('Images', [generateImageTool(ctx)]),
     ...inFamily('Images', [findScreenshotsTool(ctx)]),
-    // A mockup is the real screen with only the change drawn in, filed on the
-    // request it is for (request #224, 2026-09-29). For agents with requests.
-    ...inFamily('Mockups and diagrams', drawMockupTools(ctx)),
-    // A product's architecture, as a typed graph the platform draws and files
-    // on the product (plugin 3.31.0). Granted to the seat that maps the code.
-    ...inFamily('Mockups and diagrams', drawArchitectureTools(ctx)),
     ...inFamily('Code and files', [runCodeTool(ctx)]),
     ...inFamily('Charts and artifacts', [createArtifactTool(ctx)]),
     lookupObjectsTool(ctx),
@@ -267,23 +255,12 @@ function baseDomainTools(ctx: RuntimeContext): StructuredToolInterface[] {
     // an agent with no object types.
     ...inFamily('Records', readObjectTools(ctx)),
     ...inFamily('Records', updateObjectTools(ctx)),
-    // Granted-only: QA's verdict on a pull request, bound to its head, and the
-    // merge card on approve — one call, so the review cannot end unrecorded.
-    ...inFamily('Records', recordVerdictTools(ctx)),
-    // Granted-only: a product's production URLs and QA sign-in (never the
-    // password, which only the worker reads, over the API).
-    ...inFamily('Product access', productAccessTools(ctx)),
-    // Granted-only: a shipped release looked at on the live product as the QA
-    // account (the browser tools), and what QA saw, line by line with its
-    // evidence, written on the release and its features (record_live_check).
-    ...inFamily('Browser', liveBrowserTools(ctx)),
     // Granted or switched on (`VOCION_BROWSER_RUNS`): a task handed to the person's own browser,
     // watched live beside the conversation, with its steps that submit held for their approval.
     ...inFamily('Browser', browserTaskTools(ctx)),
     // The automations plugin (or `VOCION_ROUTINES`): teach an automation from a Slate recording, approve it,
     // run it for many rows at once, follow the batch, write its report.
     ...inFamily('Routines', routineTools(ctx)),
-    ...inFamily('Product access', recordLiveCheckTools(ctx)),
     // Granted-only: production errors from the workspace's Sentry — issues by
     // project, environment, release and time, and one issue's latest event
     // (sentry_issues, sentry_issue).

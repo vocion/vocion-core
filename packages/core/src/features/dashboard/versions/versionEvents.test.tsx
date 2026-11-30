@@ -34,11 +34,10 @@ afterEach(() => {
 });
 
 describe('which surfaces a version is for', () => {
-  it('matches a record by id whether the page calls it object or request, an artifact by id or by its body', () => {
+  it('matches a record by id or by its history, an artifact by id or by its body', () => {
     const v = { ref: { type: 'object' as const, id: '41' }, artifactId: 7, from: 2, to: 3 };
 
     expect(versionMatches(v, [{ type: 'object', id: '41' }])).toBe(true);
-    expect(versionMatches(v, [{ type: 'request', id: '41' }])).toBe(true);
     expect(versionMatches(v, [{ type: 'record_history', id: '41@2' }])).toBe(true);
     expect(versionMatches(v, [{ type: 'artifact', id: '7' }])).toBe(true);
     expect(versionMatches(v, [{ type: 'object', id: '42' }])).toBe(false);
@@ -60,12 +59,12 @@ describe('a page refetches for its own ref only', () => {
   });
 
   it('the preview pane refetches its record in place and keeps it on screen meanwhile', async () => {
-    get.mockResolvedValueOnce({ ref: { type: 'object', id: '41' }, title: 'Export the ledger as CSV', sourceLabel: 'Request', body: '- Existing exports keep working' });
+    get.mockResolvedValueOnce({ ref: { type: 'object', id: '41' }, title: 'Export the ledger as CSV', sourceLabel: 'Task', body: '- Existing exports keep working' });
     const screen = await render(<PreviewPane recordRef={{ type: 'object', id: '41' }} />);
 
     await expect.element(screen.getByText('Existing exports keep working')).toBeInTheDocument();
 
-    get.mockResolvedValueOnce({ ref: { type: 'object', id: '41' }, title: 'Export the ledger as CSV', sourceLabel: 'Request', body: '- Existing PDF exports still download' });
+    get.mockResolvedValueOnce({ ref: { type: 'object', id: '41' }, title: 'Export the ledger as CSV', sourceLabel: 'Task', body: '- Existing PDF exports still download' });
     announceVersionWritten({ ref: { type: 'object', id: '99' }, from: 1, to: 2 });
     announceVersionWritten({ ref: { type: 'object', id: '41' }, from: 1, to: 2 });
 
@@ -96,7 +95,7 @@ describe('marking what changed', () => {
   });
 
   it('marks the innermost region, not the page around it', () => {
-    document.body.innerHTML = '<div id="root"><section id="report-story"><div data-record-field="acceptance"><p>old</p></div></section></div>';
+    document.body.innerHTML = '<div id="root"><section data-version-section="story"><div data-record-field="acceptance"><p>old</p></div></section></div>';
     const before = snapshotSections(document.getElementById('root'));
     document.querySelector('[data-record-field] p')!.textContent = 'new';
 
@@ -105,13 +104,13 @@ describe('marking what changed', () => {
 
   it('a clock ticking is not a change: a region whose only difference is a data-clock is not marked (#269)', () => {
     const view = (ago: string, status: string) => {
-      document.body.innerHTML = `<div id="root"><section id="report-activity"><p>Engineering run <span data-clock>${ago}</span></p></section><section id="report-state"><p>${status}</p></section></div>`;
+      document.body.innerHTML = `<div id="root"><section data-version-section="activity"><p>Worker run <span data-clock>${ago}</span></p></section><section data-version-section="state"><p>${status}</p></section></div>`;
       return document.getElementById('root')!;
     };
-    const before = snapshotSections(view('3m ago', 'Merged'));
-    const root = view('4m ago', 'Deploying');
+    const before = snapshotSections(view('3m ago', 'Running'));
+    const root = view('4m ago', 'Completed');
 
-    expect(changedSections(root, before).map(el => el.id)).toEqual(['report-state']);
+    expect(changedSections(root, before).map(el => el.dataset.versionSection)).toEqual(['state']);
   });
 
   it('fades the mark and removes it after two seconds', () => {

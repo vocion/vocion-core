@@ -221,16 +221,16 @@ deployments that serve the directory behind their own auth.
 
 ## Images that arrive as a link are kept in Vocion
 
-An image artifact written with an external http(s) `url` — a QA screenshot
-the factory worker posts to `POST /api/v1/artifacts` as an S3 presigned GET,
+An image artifact written with an external http(s) `url` — a screenshot an
+external worker posts to `POST /api/v1/artifacts` as an S3 presigned GET,
 say — has its bytes copied into the same store as it is written
 (`libs/tools/artifacts/ingest.ts`). `url`, and every top-level spec field that
 carried the same link (`href` on a link artifact), then name the stored copy
-under `/api/artifacts/…`, so the card, the artifact page, the feature and
-release thumbnails, `fetch_image` and the recording pass all read Vocion's
-copy. The link it arrived with is kept on `source_url` (`sourceUrl` on the
-payload). Why: SigV4 caps a presigned URL at seven days, and evidence has to
-last as long as the release it proves (2026-09-28).
+under `/api/artifacts/…`, so the card, the artifact page, the record's
+thumbnails and `fetch_image` all read Vocion's copy. The link it arrived with
+is kept on `source_url` (`sourceUrl` on the payload). Why: SigV4 caps a
+presigned URL at seven days, and evidence has to last as long as the record it
+proves (2026-09-28).
 
 The fetch is `fetch_image`'s: public addresses only on every redirect hop
 (never loopback, private ranges or the metadata address), the body capped

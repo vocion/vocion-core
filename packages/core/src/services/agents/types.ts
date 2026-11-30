@@ -376,12 +376,11 @@ export type AgentEvent
     | { type: 'record_links'; links: Array<{ text: string; href: string }> }
     /**
      * The records this turn filed or changed, once the answer is done — one
-     * microcard each under the turn, with the record's live status where its
-     * type has a report page (`libs/factory/liveStatus.ts`). Typed from the
+     * microcard each under the turn. Typed from the
      * turn's own `record_created` and `version_written` events, never read
      * from the answer's words.
      */
-    | { type: 'turn_records'; records: import('@/libs/factory/liveStatus').TurnRecord[] }
+    | { type: 'turn_records'; records: import('@/libs/chat/turnRecord').TurnRecord[] }
     | { type: 'run_meta'; model: string; provider: string; strength: 'fast' | 'balanced' | 'deep'; thinking: 'off' | 'low' | 'medium' | 'high'; effort?: { level: 'quick' | 'standard' | 'deep'; chosenBy: 'person' | 'agent' | 'auto'; reason?: string }; tools?: import('./toolLoading').ToolLoadingSummary }
     /**
      * What the turn's effort level bought (`services/agents/effort.ts`), sent
@@ -469,15 +468,6 @@ export type RuntimeContext = {
   missionSlug?: string;
   /** The mission_run driving this turn — audit trails (`assessed_by`) point back to it. */
   missionRunId?: number;
-  /**
-   * Set by the automations' recording pass when it has fetched the task's
-   * screenshots and put them in front of the model: evidence opened in this
-   * turn, which record_verdict's "opened none" rule accepts without reading
-   * tool_call rows back.
-   */
-  evidenceOpened?: boolean;
-  /** A verdict in this run has been shown the task's stored run of its named tests (record_verdict). */
-  testRunShown?: boolean;
   /**
    * The sources this turn has opened (`wiki:<slug>`, `artifact:<id>`), noted
    * as each read returns — the evidence a gate's `readThisTurn` checks

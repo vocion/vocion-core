@@ -1,7 +1,7 @@
 {
   "turns": [
     {
-      "match": "The person, latest message: setup my software factory",
+      "match": "The person, latest message: set up my finance app",
       "steps": [
         {
           "tool": "report_consent",
@@ -14,35 +14,35 @@
       "reply": ""
     },
     {
-      "match": "answered] which repositories should the factory include?",
+      "match": "answered] which entities should finance keep the books for?",
       "steps": [],
-      "reply": "Including the Northwind API. The factory maps it next."
+      "reply": "Filing Northwind Trading LLC first. The Controller writes its account rules next."
     },
     {
-      "match": "setup my software factory",
+      "match": "set up my finance app",
       "steps": [
         {
           "tool": "file_ask",
           "args": {
-            "title": "Which repositories should the factory include?",
-            "body": "GitHub grants two repositories. The factory builds only the ones you name.",
+            "title": "Which entities should Finance keep the books for?",
+            "body": "Two Northwind companies share this workspace. Finance keeps the books only for the ones you name.",
             "kind": "ruling",
             "options": [
               {
-                "id": "api",
-                "label": "Northwind API",
-                "description": "Requests land as changes to northwind/api.",
+                "id": "trading",
+                "label": "Northwind Trading LLC",
+                "description": "The operating company: its bank feeds and payroll run here.",
                 "recommended": true
               },
               {
-                "id": "portal",
-                "label": "Northwind Portal",
-                "description": "Requests land as changes to the customer portal."
+                "id": "holdings",
+                "label": "Northwind Holdings Inc.",
+                "description": "The parent: it owns the operating company."
               },
               {
                 "id": "both",
                 "label": "Both",
-                "description": "One product, two repositories."
+                "description": "Two entities, one consolidated close."
               }
             ],
             "confidence": 0.9
@@ -65,7 +65,7 @@
       "reply": ""
     },
     {
-      "match": "Open decision: Which repo should the factory build in?",
+      "match": "Open decision: Which repo should the viewer export be built in?",
       "steps": [
         {
           "tool": "report_decision_answer",
@@ -83,13 +83,13 @@
       "reply": ""
     },
     {
-      "match": "The person, latest message: add the software factory app",
+      "match": "The person, latest message: turn on the wiki",
       "steps": [
         {
           "tool": "report_consent",
           "args": {
             "said": true,
-            "quote": "add the software factory app"
+            "quote": "turn on the wiki"
           }
         }
       ],
@@ -101,17 +101,18 @@
       "reply": "Holding the follow-up; nothing went out."
     },
     {
-      "match": "add the software factory app",
+      "match": "turn on the wiki",
       "steps": [
         {
           "tool": "recommend_action",
           "args": {
-            "action_id": "app.install",
+            "action_id": "plugin.enable",
             "action_input": {
-              "app": "software-factory"
+              "slug": "wiki",
+              "enabled": true
             },
-            "label": "Add Software Factory",
-            "rationale": "Customer requests become fixes the asker hears about.",
+            "label": "Turn on Wiki",
+            "rationale": "The house style and the standing rules are retyped in every conversation; the wiki keeps them where every agent reads them.",
             "suggested_decision": "approve"
           }
         }
@@ -141,7 +142,7 @@
         {
           "tool": "file_ask",
           "args": {
-            "title": "Which repo should the factory build in?",
+            "title": "Which repo should the viewer export be built in?",
             "body": "Two repos match \"Northwind\" and the request names neither.",
             "kind": "ruling",
             "options": [
@@ -169,7 +170,7 @@
       "reply": "Building the export in the Northwind Portal, as you said."
     },
     {
-      "match": "answered] which repo should the factory build in?",
+      "match": "answered] which repo should the viewer export be built in?",
       "steps": [],
       "reply": "Building the export in the Northwind API now."
     }

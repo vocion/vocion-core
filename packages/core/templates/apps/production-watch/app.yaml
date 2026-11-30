@@ -1,0 +1,11 @@
+# Production Watch: production errors become incidents with a cause and an
+# on-call answer. Installed in a workspace when its plugin is on there.
+id: production-watch
+name: Production Watch
+icon: siren
+tint: rose
+order: 2
+description: Production errors become incidents, each with its cause and an on-call engineer's answer.
+plugins: [production-watch]
+entry: /dashboard/p/incidents
+nav: [Production Watch]

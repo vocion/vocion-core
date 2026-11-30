@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { formatProgress, PageManifestSchema, toDate } from './pages';
 
 // A list page can stay current while someone looks at it (`live`), and two
-// formats make a worker's heartbeat legible in a row: `relative` for the
-// heartbeat and the lease, `progress` for the `{phase, note}` it reports.
+// formats make a heartbeat legible in a row: `relative` for when it was last
+// seen, `progress` for the `{phase, note}` it reports.
 
-const list = (extra: Record<string, unknown>) => PageManifestSchema.safeParse({ slug: 'log', title: 'Log', archetype: 'list', source: { kind: 'workerRuns' }, ...extra });
+const list = (extra: Record<string, unknown>) => PageManifestSchema.safeParse({ slug: 'log', title: 'Log', archetype: 'list', source: { kind: 'skillRuns' }, ...extra });
 
 describe('live', () => {
   it('is an interval in seconds, bounded 5–120, whole', () => {
@@ -19,7 +19,7 @@ describe('live', () => {
   });
 
   it('follows what the page is made of on the live stream — a type\'s records and the workspace feeds — with every as the fallback', () => {
-    expect(list({ live: { follow: ['list:request', 'runs'] } }).success).toBe(true);
+    expect(list({ live: { follow: ['list:incident', 'runs'] } }).success).toBe(true);
     expect(list({ live: { follow: ['cards', 'asks', 'events'], every: 30 } }).success).toBe(true);
 
     // One thing by id is not a page's to follow: the page is a list.

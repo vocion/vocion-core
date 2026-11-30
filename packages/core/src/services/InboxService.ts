@@ -19,7 +19,6 @@ import { humaniseActionId, recordTitle } from '@/services/inbox/describeActionRu
 import { escalationsFrom } from '@/services/inbox/failureEscalation';
 import { inboxHref } from '@/services/inbox/inboxRef';
 import { INBOX_KINDS, kindForAsk } from '@/services/inbox/kinds';
-import { planApprovalRows } from '@/services/inbox/planApprovalRows';
 import { chainReAsks, chaseLine } from '@/services/inbox/reAskChain';
 import { askGroupHref, recordKeyOf, recordSheetHref } from '@/services/inbox/recordKey';
 import { reviewAgenda } from '@/services/inbox/reviewAgenda';
@@ -569,12 +568,11 @@ async function openItems(orgId: string): Promise<InboxItem[]> {
       .where(and(eq(learningCandidateSchema.orgId, orgId), eq(learningCandidateSchema.status, 'pending'))),
   ]);
 
-  const [plans, parked, clocks] = await Promise.all([planApprovalRows(orgId), parkedRunIds(orgId), runningClocks(orgId)]);
+  const [parked, clocks] = await Promise.all([parkedRunIds(orgId), runningClocks(orgId)]);
 
   return withClocks(clocks, [
     ...askItems(asks),
     ...proposalItems(actions, 'open'),
-    ...plans,
     // A run parked on its questions is one decision — its resume-gate ask —
     // not that AND a "run paused" row (`needsYou/ResumeGateService.ts`).
     ...missions.filter(m => !parked.mission.has(m.id)).map((m): InboxItem => ({

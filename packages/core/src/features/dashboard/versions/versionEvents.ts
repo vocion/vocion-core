@@ -64,13 +64,13 @@ export function announceVersionWritten(v: VersionWritten): void {
   window.dispatchEvent(new CustomEvent<VersionWritten>(EVENT, { detail: v }));
 }
 
-/** Ref types that name a `business_object` by id — one record, two spellings. */
-const RECORD_TYPES: ReadonlySet<string> = new Set(['object', 'request']);
+/** Ref types that name a `business_object` by id. */
+const RECORD_TYPES: ReadonlySet<string> = new Set(['object']);
 
 /**
- * Is this version about one of these refs? A record is the same record
- * whether the page calls it `object` or `request`; an artifact matches by
- * id, and a record's body artifact matches the record's artifact id too.
+ * Is this version about one of these refs? A record matches by id; an
+ * artifact matches by id, and a record's body artifact matches the record's
+ * artifact id too.
  * @param v - The version written.
  * @param refs - What the surface shows.
  */
@@ -154,7 +154,7 @@ function liveFollows(key: string): { topics: string[]; refsOf: (n: LiveNotice) =
 /* ------------------------------------------------------------------ */
 
 /** The regions a page is made of, for a before/after comparison. */
-export const SECTION_SELECTOR = '[data-record-field],[data-version-section],[data-comment-field],[id^="report-"]';
+export const SECTION_SELECTOR = '[data-record-field],[data-version-section],[data-comment-field]';
 
 /** How long a change stays marked. */
 export const MARK_MS = 2000;

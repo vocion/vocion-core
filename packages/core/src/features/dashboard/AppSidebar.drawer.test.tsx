@@ -18,7 +18,7 @@ import '@/styles/global.css';
 vi.mock('@/libs/Orpc', () => ({
   client: {
     projects: { list: vi.fn(async () => ({ projects: [{ id: 'p-nw', accountId: 'acct-nw', slug: 'northwind', name: 'Northwind', agentCount: 4 }], accounts: [{ id: 'acct-nw', name: 'Northwind', slug: 'northwind' }], account: { id: 'acct-nw', name: 'Northwind' }, orgsMode: 'single' })) },
-    apps: { forUser: vi.fn(async () => ({ apps: [{ id: 'software-factory', name: 'Software Factory', icon: 'git-branch', tint: 'mint', order: 2, core: false }], workspacesByApp: {} })) },
+    apps: { forUser: vi.fn(async () => ({ apps: [{ id: 'production-watch', name: 'Production Watch', icon: 'siren', tint: 'rose', order: 2, core: false }], workspacesByApp: {} })) },
     nav: { getPrefs: vi.fn(async () => ({ pins: [], dismissed: [] })), setPins: vi.fn(), dismiss: vi.fn(), gettingStarted: vi.fn(async () => ({ steps: [{ id: 'connect', done: true }, { id: 'app', done: true }, { id: 'hire', done: false }, { id: 'invite', done: false }, { id: 'brand', done: false }], done: 2, total: 5, fresh: true })) },
   },
 }));

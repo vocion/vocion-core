@@ -162,7 +162,7 @@ describe('a GitHub token under scope', () => {
   });
 
   it('every GitHub call through the factory\'s one entry point is refused by name', async () => {
-    const { ghFor } = await import('@/services/factory/githubChecks');
+    const { ghFor } = await import('@/services/repo/github/checks');
 
     await expect(scope.withWorkProject(kestrel, () => ghFor(ORG, REPO))).rejects.toThrow('connected for project Northwind Home Services, not for this work');
     await expect(scope.withWorkProject(northwind, () => ghFor(ORG, REPO))).resolves.toMatchObject({ token: 'pat-tok-northwind' });

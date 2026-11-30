@@ -2,11 +2,11 @@
  * `repo.comment_pull` — A LINE ON THE PULL REQUEST, WHERE THE ENGINEERS READ.
  *
  * The engineer's run report (what changed, the checks, the assumptions, what
- * is still broken), the Release engineer's two lines on why a check is red,
- * a pointer from the factory to the record that asked for the change: each
+ * is still broken), two lines on why a check is red, a pointer to the record
+ * that asked for the change: each
  * belongs on the pull request itself, because that is the page a repository's
  * own engineers open. Reversible by nature — Undo deletes the comment — so
- * the plugin's trust ladder runs it done for you; a workspace that wants a
+ * a trust ladder can run it done for you; a workspace that wants a
  * person to read every word first holds it in trust.yaml.
  *
  * The provider is chosen from the URL (`services/repo/provider.ts`); the
@@ -32,7 +32,7 @@ export const repoCommentPullAction: Action<typeof commentPullInput> = {
   name: 'Comment on a pull request',
   description: 'Post a comment on a pull request on a connected code host, with the workspace\'s own credential: the engineer\'s run report, why a check is red, where the request is. Undo deletes the comment.',
   inputSchema: commentPullInput,
-  grant: 'factory_write',
+  grant: 'engineering_write',
   external: true,
   // One comment per pull request and wording: the same words proposed twice are one card.
   dedupKeyFor: input => `${COMMENT_PULL_ACTION_ID}:${input.url}:${contentHash(undefined, input.body)}`,
@@ -76,7 +76,7 @@ export const repoCommentPullAction: Action<typeof commentPullInput> = {
     const posted = await provider.commentPull(ctx.orgId, ref, input.body);
     const line = `Commented on ${ref.repo}#${ref.number}: ${input.body.split('\n')[0]!.slice(0, 160)}`;
     if (input.recordId) {
-      const { noteOnRecord } = await import('@/services/factory/environments');
+      const { noteOnRecord } = await import('@/services/objects/recordMeta');
       await noteOnRecord(ctx.orgId, input.recordId, line, { runId: ctx.runId ?? null, url: posted.url }).catch(() => undefined);
     }
     return { commented: true, repo: ref.repo, number: ref.number, commentId: posted.commentId, url: posted.url, ...(input.recordId ? { objectId: input.recordId } : {}), line };

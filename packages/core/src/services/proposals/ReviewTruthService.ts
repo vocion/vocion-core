@@ -1,7 +1,7 @@
 import type { RecordLinker } from '@/libs/workspace/recordHref';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '@/libs/DB';
-import { NO_RECORD_PAGES, recordLinker } from '@/libs/workspace/recordHref';
+import { BARE_RECORD_LINKS, recordLinker } from '@/libs/workspace/recordHref';
 import { actionRunSchema, askSchema, businessObjectSchema, businessObjectTypeSchema } from '@/models/Schema';
 import { inboxHref } from '@/services/inbox/inboxRef';
 
@@ -384,7 +384,7 @@ function askTruth(ask: AskForTruth, facts: Facts): Truth {
  * @param now - The clock.
  * @param link - How a record is linked; the generic record view when omitted.
  */
-export async function assessReviewItems(orgId: string, items: { runs: RunForTruth[]; asks: AskForTruth[] }, now: Date = new Date(), link: RecordLinker = recordLinker(NO_RECORD_PAGES)): Promise<Map<string, Truth>> {
+export async function assessReviewItems(orgId: string, items: { runs: RunForTruth[]; asks: AskForTruth[] }, now: Date = new Date(), link: RecordLinker = recordLinker(BARE_RECORD_LINKS)): Promise<Map<string, Truth>> {
   const out = new Map<string, Truth>();
   if (items.runs.length === 0 && items.asks.length === 0) {
     return out;
@@ -455,7 +455,7 @@ export async function sweepReviewQueue(opts: { now?: Date; orgId?: string; still
     // approved" links where a person reads the plan. Never fails the sweep.
     const link = await import('@/services/objects/recordHref')
       .then(m => m.recordLinkerForOrg(orgId))
-      .catch(() => recordLinker(NO_RECORD_PAGES));
+      .catch(() => recordLinker(BARE_RECORD_LINKS));
     const truth = await assessReviewItems(orgId, { runs: orgRuns, asks: orgAsks }, now, link);
 
     for (const run of orgRuns) {

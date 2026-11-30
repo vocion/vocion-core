@@ -3,7 +3,7 @@
  * code writes sorts into one outcome (a rejected key is `auth`, distinct from
  * a timeout or an unsure answer); each decision type is read from the record
  * it already writes, a turn once however many calls it made; the outcomes on
- * record are joined (runs, another agent answering later, Undo on links); the
+ * record are joined (another agent answering later, Undo on links); the
  * live check proves the key without returning it; another Org's rows are never
  * read. Jev is never called: fetch is a fake. Every name is invented.
  */
@@ -79,20 +79,13 @@ describe('jevHealth and jevOutcomes', () => {
     await db.insert(S.tenantAccountSchema).values([{ id: 'acct_jh', name: 'Acme', slug: 'acme-jh' }, { id: 'acct_jh2', name: 'Other', slug: 'other-jh' }]);
     await db.insert(S.projectSchema).values([{ id: WS, accountId: 'acct_jh', slug: 'jh', name: 'JH' }, { id: OTHER, accountId: 'acct_jh2', slug: 'jh2', name: 'JH2' }]);
 
-    // Factory: one run Jev routed that merged, one that fell back on a 401 and was rerun.
-    await db.insert(S.engineRunSchema).values([
-      { orgId: WS, engine: 'claude-cli', status: 'done', outcome: 'merged', routeSelector: 'jev', routeDetail: { asked: true, fallback: null, latencyMs: 110, questionVersion: V('engineering') }, prUrl: 'https://example.test/pr/1', qaVerdict: 'approve', merged: true, createdAt: at(10) },
-      { orgId: WS, engine: 'claude-cli', status: 'done', outcome: 'failed', routeSelector: 'static', routeDetail: { asked: true, fallback: 'Jev (typesafe) answered HTTP 401', latencyMs: 40, questionVersion: V('engineering') }, qaVerdict: 'changes', attempt: 2, createdAt: at(5) },
-      { orgId: WS, engine: 'claude-cli', status: 'done', outcome: 'merged', createdAt: at(4) }, // no key: not Jev's
-      { orgId: OTHER, engine: 'claude-cli', status: 'done', outcome: 'merged', routeSelector: 'jev', routeDetail: { asked: true, fallback: null }, createdAt: at(3) },
-    ] as never);
-
     // Turns: one turn of two calls Jev routed, one that timed out.
     await db.insert(S.modelCallSchema).values([
       { orgId: WS, feature: 'agent.turn', model: 'm', traceId: 't1', routeSelector: 'jev', routeDetail: { asked: true, fallback: null, latencyMs: 95, questionVersion: V('turn') }, createdAt: at(9) },
       { orgId: WS, feature: 'agent.turn', model: 'm', traceId: 't1', routeSelector: 'jev', routeDetail: { asked: true, fallback: null, latencyMs: 95, questionVersion: V('turn') }, createdAt: at(8) },
       { orgId: WS, feature: 'agent.turn', model: 'm', traceId: 't2', routeSelector: 'configured', routeDetail: { asked: true, fallback: 'no answer within 1500 ms', latencyMs: 1500, questionVersion: V('turn') }, createdAt: at(7) },
       { orgId: WS, feature: 'agent.turn', model: 'm', traceId: 't3', createdAt: at(6) },
+      { orgId: OTHER, feature: 'agent.turn', model: 'm', traceId: 't4', routeSelector: 'jev', routeDetail: { asked: true, fallback: null, latencyMs: 80, questionVersion: V('turn') }, createdAt: at(5) },
     ] as never);
 
     // First messages: Jev picked qa and another agent answered later; the model read picked pm.
@@ -108,17 +101,16 @@ describe('jevHealth and jevOutcomes', () => {
 
     // Duplicates: Jev linked #11 (undone by a person), the exact match linked #12, Jev was skipped once.
     await db.insert(S.recordDuplicateCheckSchema).values([
-      { orgId: WS, objectType: 'request', objectId: 11, judge: 'jev', verdict: 'duplicate', duplicateOf: 3, confidence: 0.9, candidates: 4, inputsHash: 'h', latencyMs: 101, questionVersion: V('duplicate'), linked: true, createdAt: at(30) },
-      { orgId: WS, objectType: 'request', objectId: 12, judge: 'exact', verdict: 'duplicate', duplicateOf: 4, confidence: 1, candidates: 4, inputsHash: 'h', latencyMs: 0, linked: true, createdAt: at(29) },
-      { orgId: WS, objectType: 'request', objectId: 13, judge: 'jev', verdict: 'failed', candidates: 4, inputsHash: 'h', latencyMs: null, fallback: 'breaker open', questionVersion: V('duplicate'), createdAt: at(28) },
+      { orgId: WS, objectType: 'ticket', objectId: 11, judge: 'jev', verdict: 'duplicate', duplicateOf: 3, confidence: 0.9, candidates: 4, inputsHash: 'h', latencyMs: 101, questionVersion: V('duplicate'), linked: true, createdAt: at(30) },
+      { orgId: WS, objectType: 'ticket', objectId: 12, judge: 'exact', verdict: 'duplicate', duplicateOf: 4, confidence: 1, candidates: 4, inputsHash: 'h', latencyMs: 0, linked: true, createdAt: at(29) },
+      { orgId: WS, objectType: 'ticket', objectId: 13, judge: 'jev', verdict: 'failed', candidates: 4, inputsHash: 'h', latencyMs: null, fallback: 'breaker open', questionVersion: V('duplicate'), createdAt: at(28) },
     ]);
-    await db.insert(S.actionRunSchema).values({ orgId: WS, actionId: 'objects.update_meta', status: 'undone', input: {}, dedupKey: 'objects.update_meta:request:11:duplicateOf' } as never);
+    await db.insert(S.actionRunSchema).values({ orgId: WS, actionId: 'objects.update_meta', status: 'undone', input: {}, dedupKey: 'objects.update_meta:ticket:11:duplicateOf' } as never);
   });
 
   it('reads each decision type from its record, one Org only', async () => {
     const byType = Object.fromEntries((await health.jevHealth({ scope: { orgId: WS }, from: FROM, to: TO })).map(h => [h.type, h]));
 
-    expect(byType.factory).toMatchObject({ decisions: 2, used: 1, failed: 1, status: 'failing', byOutcome: { auth: 1 }, versions: [{ version: V('engineering'), decisions: 2 }] });
     expect(byType.turn).toMatchObject({ decisions: 2, used: 1, failed: 1, byOutcome: { timeout: 1 }, latencyMs: { p50: 95 } });
     expect(byType.agent).toMatchObject({ decisions: 2, used: 1, answered: 2, failed: 0, status: 'live', byOutcome: { unsure: 1 } });
     expect(byType.duplicate).toMatchObject({ decisions: 2, asked: 1, used: 1, byOutcome: { breaker: 1 }, status: 'live' });
@@ -126,10 +118,7 @@ describe('jevHealth and jevOutcomes', () => {
 
   it('joins the outcomes already on record', async () => {
     const o = await health.jevOutcomes({ scope: { orgId: WS }, from: FROM, to: TO });
-    const f = Object.fromEntries(o.factory.map(r => [r.selector, r]));
 
-    expect(f.jev).toMatchObject({ runs: 1, prs: 1, qaApproved: 1, qaJudged: 1, merged: 1, reruns: 0 });
-    expect(f.static).toMatchObject({ runs: 1, prs: 0, qaApproved: 0, qaJudged: 1, merged: 0, reruns: 1 });
     expect(Object.fromEntries(o.agent.map(r => [r.decidedBy, r]))).toEqual({
       jev: { decidedBy: 'jev', firstMessages: 1, anotherAgentLater: 1 },
       model: { decidedBy: 'model', firstMessages: 1, anotherAgentLater: 0 },
@@ -141,9 +130,9 @@ describe('jevHealth and jevOutcomes', () => {
   });
 
   it('an Org scope covers its workspaces and no other', async () => {
-    const factory = (await health.jevHealth({ scope: { accountId: 'acct_jh2' }, from: FROM, to: TO })).find(h => h.type === 'factory');
+    const turn = (await health.jevHealth({ scope: { accountId: 'acct_jh2' }, from: FROM, to: TO })).find(h => h.type === 'turn');
 
-    expect(factory).toMatchObject({ decisions: 1, used: 1 });
+    expect(turn).toMatchObject({ decisions: 1, used: 1 });
   });
 });
 

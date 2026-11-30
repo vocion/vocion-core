@@ -38,7 +38,7 @@ function signedInAs(projectId: string) {
 }
 
 const REVENUE = 'proj_toggle_revenue';
-const FACTORY = 'proj_toggle_factory';
+const LARKFIELD = 'proj_plugins_larkfield';
 const dirs: string[] = [];
 let prevPath: string | undefined;
 let prevMap: string | undefined;
@@ -67,14 +67,14 @@ beforeAll(async () => {
   await db.insert(tenantAccountSchema).values({ id: 'acct-toggle', name: 'MetaCTO', slug: 'metacto-toggle' });
   await db.insert(projectSchema).values([
     { id: REVENUE, accountId: 'acct-toggle', slug: 'metacto-revenue', name: 'Metacto Revenue' },
-    { id: FACTORY, accountId: 'acct-toggle', slug: 'squatch-factory', name: 'Squatch', enabledPlugins: ['software-factory'] },
+    { id: LARKFIELD, accountId: 'acct-toggle', slug: 'larkfield-ops', name: 'Larkfield Systems', enabledPlugins: ['production-watch'] },
   ]);
 });
 
 beforeEach(async () => {
-  // Squatch is applied from its folder in the workspace repo, like every
+  // Larkfield is applied from its folder in the workspace repo, like every
   // project on a self-hosted box, so a toggle never sets a bundle up for it.
-  await db.insert(workspaceVersionSchema).values({ orgId: FACTORY, sha: 'repo-sha', status: 'applied', sourcePath: '/workspace/squatch-factory', appliedBy: 'deploy' });
+  await db.insert(workspaceVersionSchema).values({ orgId: LARKFIELD, sha: 'repo-sha', status: 'applied', sourcePath: '/workspace/larkfield-ops', appliedBy: 'deploy' });
   prevPath = process.env.WORKSPACE_PATH;
   prevMap = process.env.VOCION_WORKSPACE_MAP;
   delete process.env.VOCION_WORKSPACE_MAP;
@@ -91,7 +91,7 @@ afterEach(async () => {
   while (dirs.length > 0) {
     rmSync(dirs.pop()!, { recursive: true, force: true });
   }
-  await db.update(projectSchema).set({ enabledPlugins: ['software-factory'] }).where(eq(projectSchema.id, FACTORY));
+  await db.update(projectSchema).set({ enabledPlugins: ['production-watch'] }).where(eq(projectSchema.id, LARKFIELD));
   await db.update(projectSchema).set({ enabledPlugins: [] }).where(eq(projectSchema.id, REVENUE));
   await db.delete(workspaceVersionSchema);
   invalidateCurrentContextShaCache();
@@ -104,9 +104,9 @@ describe('plugins.list', () => {
 
     expect(await call<{ writes: string; writeBlocker: string | null }>(list)).toMatchObject({ writes: 'workspace', writeBlocker: null });
 
-    signedInAs(FACTORY);
+    signedInAs(LARKFIELD);
 
-    expect(await call<{ writes: string; writeBlocker: string | null; repoFile: string; enabled: string[] }>(list)).toMatchObject({ writes: 'project', writeBlocker: null, repoFile: 'workspace/squatch-factory/workspace.yaml', enabled: ['software-factory'] });
+    expect(await call<{ writes: string; writeBlocker: string | null; repoFile: string; enabled: string[] }>(list)).toMatchObject({ writes: 'project', writeBlocker: null, repoFile: 'workspace/larkfield-ops/workspace.yaml', enabled: ['production-watch'] });
   });
 });
 
@@ -114,13 +114,13 @@ describe('plugins.set', () => {
   it('from another project under the mount: the folder is untouched, the project\'s list changes, the response says so', async () => {
     const dir = mount(REVENUE, 'plugins: [wiki]\n');
     const before = manifest(dir);
-    signedInAs(FACTORY);
+    signedInAs(LARKFIELD);
     const res = await call<{ mode: string; after: string[]; note?: string; applied: unknown }>(set, { slug: 'wiki', enabled: true });
 
-    expect(res).toMatchObject({ mode: 'project', applied: null, after: ['software-factory', 'wiki'] });
-    expect(res.note).toContain('workspace/squatch-factory/workspace.yaml');
+    expect(res).toMatchObject({ mode: 'project', applied: null, after: ['production-watch', 'wiki'] });
+    expect(res.note).toContain('workspace/larkfield-ops/workspace.yaml');
     expect(manifest(dir)).toBe(before);
-    expect(await enabledOf(FACTORY)).toEqual(['software-factory', 'wiki']);
+    expect(await enabledOf(LARKFIELD)).toEqual(['production-watch', 'wiki']);
     expect(await enabledOf(REVENUE)).toEqual([]);
   });
 
@@ -137,7 +137,7 @@ describe('plugins.set', () => {
 
   it('still refuses a plugin this core does not ship', async () => {
     mount(REVENUE);
-    signedInAs(FACTORY);
+    signedInAs(LARKFIELD);
 
     await expect(call(set, { slug: 'ghost', enabled: true })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });

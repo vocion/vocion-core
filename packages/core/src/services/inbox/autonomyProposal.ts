@@ -33,7 +33,7 @@ export const AUTONOMY_THRESHOLD = 3;
 /** One decision already made, as the ledger remembers it. */
 export type SettledJudgment = {
   /**
-   * What KIND of thing this was: an action id (`notify.requester`), or an ask
+   * What KIND of thing this was: an action id (`gmail.send`), or an ask
    * kind plus its topic. Two judgments are comparable only inside one class.
    */
   class: string;

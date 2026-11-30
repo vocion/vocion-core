@@ -5,10 +5,10 @@ import { enabledPluginsForOrg } from '@/services/PluginService';
 /**
  * A plugin's schedules wait for its setup.
  *
- * The software factory's two-hourly reply pass woke on a workspace whose
- * setup had not begun, found Jira unconnected and asked a person about it —
- * a card about a factory that did not exist yet (Jamie, 2026-10-07: "The
- * jira card shouldn't show until I start 'set up the software factory'").
+ * A plugin's two-hourly reply pass woke on a workspace whose setup had not
+ * begun, found Jira unconnected and asked a person about it — a card about
+ * an app that did not exist yet (2026-10-07: "The jira card shouldn't show
+ * until I start setting it up").
  * A schedule is the plugin waking on its own to look around; while the
  * plugin's `setup:` steps are not all done there is nothing real for it to
  * look at, so the tick is held and the hold is written in the automation's

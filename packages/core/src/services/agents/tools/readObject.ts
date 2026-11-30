@@ -21,105 +21,12 @@
 
 import type { StructuredToolInterface } from '@langchain/core/tools';
 import type { RuntimeContext } from '../types';
-import type { WorkFacts } from '@/libs/factory/workFacts';
 import { tool } from '@langchain/core/tools';
 import { z } from 'zod';
-import { nowLine } from '@/libs/factory/liveStatus';
 import { recordStateLine } from '@/libs/objects/rowLifecycle';
 import { getBusinessObject } from '@/services/BusinessObjectService';
 import { codeForRecord } from '@/services/codes';
-import { readRecovery } from '@/services/factory/recovery';
-import { loadRecordStatus } from '@/services/objects/recordStatus';
 import { recordIdArg, recordIdOf } from './recordIdArg';
-
-/**
- * THE RECORD'S HISTORY, COUNTED, AT THE TOP.
- *
- * Conversation 364 (2026-09-29 05:12Z): the product manager read request
- * #224 and said "the plan gate has fired twice" — true: action runs 5016
- * (03:22:41Z) and 5018 (03:23:09Z), both logged on `metadata.recovery`.
- * On "go" the next turn disowned it ("That wasn't in the record; I asserted
- * it … No gate") — false. The record was 3,452 characters and `recovery`
- * began at character 1,225; the replay of that read keeps 1,200
- * (`chat/historyTools.ts`), so the next turn saw a record with no history in
- * it and believed the cut. The history is now counted and dated in a few
- * hundred characters before the fields, so it survives any cut and no turn
- * has to count log lines to state it.
- * @param meta - The record's metadata.
- */
-export function recoverySummary(meta: Record<string, unknown>): Record<string, unknown> | undefined {
-  if (!meta.recovery || typeof meta.recovery !== 'object') {
-    return undefined;
-  }
-  const r = readRecovery(meta);
-  if (r.log.length === 0 && r.attempts.length === 0) {
-    return undefined;
-  }
-  const byKind: Record<string, number> = {};
-  for (const a of r.attempts) {
-    byKind[a.kind] = (byKind[a.kind] ?? 0) + 1;
-  }
-  const last = r.attempts.at(-1);
-  return {
-    from: 'metadata.recovery — the factory\'s own account of this record; these counts are exact',
-    automaticAttempts: r.attempts.length,
-    ...(r.attempts.length > 0 ? { byKind, attemptsAt: r.attempts.map(a => `${a.kind} #${a.n} at ${a.at}${a.runId ? ` (run ${a.runId})` : ''}`) } : {}),
-    ...(last ? { lastAttemptWhy: last.line.slice(0, 200) } : {}),
-    countedSince: r.since ?? 'the record was filed',
-    limit: r.limit,
-    stage: r.stage,
-    logEntries: r.log.length,
-    ...(r.log.length > 0 ? { firstLoggedAt: r.log[0]!.at, lastLoggedAt: r.log.at(-1)!.at } : {}),
-  };
-}
-
-/**
- * The delivery facts as an agent reads them: each on its own typed field, with
- * the line it reads as (`libs/factory/workFacts.ts`, backlog 044). A finished
- * run is not a merge, a merge is not a release, and "not reported" is not a
- * pass — each field says only what its record says.
- * @param f - The report's facts.
- */
-function factsForAgent(f: WorkFacts): Record<string, unknown> {
-  return {
-    request: { id: f.request.id, stage: f.request.stage, recordState: f.request.recordState, line: f.request.line },
-    attempt: f.taskId === null ? null : { taskId: f.taskId },
-    verdict: { value: f.verdict.value, proven: f.verdict.proven, total: f.verdict.total, line: f.verdict.line },
-    pullRequest: { url: f.pullRequest.url, merge: f.pullRequest.merge, line: f.pullRequest.line },
-    ci: { state: f.ci.state, failedChecks: f.ci.failedChecks, line: f.ci.line },
-    mergeRule: { runsItself: f.mergeRule.runsItself, riskClass: f.mergeRule.riskClass, line: f.mergeRule.line },
-    shipped: f.shipped,
-    next: f.next,
-  };
-}
-
-/**
- * The record's three-line status for an agent: the stage, whether it needs a
- * person, what is running (as a line and as the run), and what is next — and
- * the delivery facts under it.
- * @param orgId - Tenant.
- * @param id - The record.
- */
-export async function liveStatusOf(orgId: string, id: number): Promise<Record<string, unknown> | null> {
-  try {
-    const read = await loadRecordStatus(orgId, id);
-    if (!read.ok) {
-      return null;
-    }
-    const s = read.status;
-    return {
-      stage: s.stage.label,
-      you: s.you.line,
-      ...(s.you.why ? { why: s.you.why } : {}),
-      now: nowLine(s.live, new Date(s.readAt)),
-      ...(s.live ? { run: { label: s.live.runLabel, href: s.live.runHref, since: s.live.startedAt } } : {}),
-      next: s.next,
-      ...(s.facts ? { facts: factsForAgent(s.facts) } : {}),
-    };
-  } catch {
-    return null;
-  }
-}
 
 export function readObjectTool(ctx: RuntimeContext) {
   const readable = ctx.objectTypeSlugs;
@@ -145,14 +52,8 @@ export function readObjectTool(ctx: RuntimeContext) {
       }
       // The whole record as JSON, which is what a caller that asked for one
       // record in full wants. It is data to work from, never text to paste
-      // back — the same rule lookup_objects carries. The record's history
-      // comes counted, up front (`recoverySummary`).
+      // back — the same rule lookup_objects carries.
       const meta = (row.metadata ?? {}) as Record<string, unknown>;
-      const summary = recoverySummary(meta);
-      // WHERE IT IS NOW, the same read its page draws (parity rule): for a
-      // record whose type has a report page, You / Now / Next. A status that
-      // cannot be read is left off rather than failing the read.
-      const live = await liveStatusOf(ctx.orgId, row.id);
       // A field the type derives from other records (`x-derived`) reads as
       // those records say, the same value its page shows; a stored value
       // that disagrees comes back as drift, never in its place.
@@ -165,8 +66,6 @@ export function readObjectTool(ctx: RuntimeContext) {
         status: row.status,
         // The record's own lifecycle in words, beside fields that may sound like one.
         record_state: recordStateLine(row.status, row.snoozedUntil, Date.now(), (row.provenance as { decision?: unknown } | null)?.decision),
-        ...(live ? { liveStatus: live } : {}),
-        ...(summary ? { recoverySummary: summary } : {}),
         ...meta,
         ...derived.values,
         ...(Object.keys(derived.drift).length > 0 ? { derivedDrift: derived.drift } : {}),

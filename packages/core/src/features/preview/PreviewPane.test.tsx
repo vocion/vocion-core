@@ -19,7 +19,7 @@ vi.mock('@/libs/Orpc', () => ({ client: { preview: { get: (...args: unknown[]) =
 vi.mock('@/libs/I18nNavigation', () => ({
   Link: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
   useRouter: () => ({ push: () => {}, replace: () => {} }),
-  usePathname: () => '/dashboard/p/feature/41',
+  usePathname: () => '/dashboard/objects/41',
 }));
 // The real backoff is 1s, 2s, 4s…; the contract is the same at a few milliseconds.
 vi.mock('./previewFetch', async importOriginal => ({ ...(await importOriginal<typeof import('./previewFetch')>()), RETRY_DELAYS_MS: [10, 10, 10] }));
@@ -52,7 +52,7 @@ const run = {
   ref: { type: 'mission_run', id: '5974' },
   title: 'Triage the export request',
   sourceLabel: 'Agent run',
-  href: '/dashboard/p/runs/agent-5974',
+  href: '/dashboard/runs/agent-5974',
   subtitle: 'Filed request #41 as in scope.',
   facts: [{ label: 'Status', value: 'Completed' }, { label: 'Took', value: '3m 12s' }, { label: 'Cost', value: 'no cost recorded' }],
   body: '**What it filed or changed**\n\n- [Updated request #41](/dashboard/objects/41)',
@@ -109,15 +109,15 @@ describe('while the server restarts', () => {
 describe('a reference that truly cannot be read', () => {
   it('after a restart, a real 404 says what it is in words and links its page', async () => {
     get.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockRejectedValue(httpError(404));
-    render(<PreviewPane recordRef={{ type: 'feature_section', id: '126.plan' }} />);
+    render(<PreviewPane recordRef={{ type: 'worker_run', id: '126' }} />);
 
     const unresolved = page.getByTestId('preview-unresolved');
 
-    await expect.element(unresolved).toHaveTextContent('Could not load Plan for #126.');
+    await expect.element(unresolved).toHaveTextContent('Could not load RUN-126.');
     await expect.element(unresolved).toHaveTextContent('Nothing in this workspace has this reference.');
-    await expect.element(page.getByTestId('preview-unresolved-link')).toHaveAttribute('href', '/dashboard/p/feature/126');
-    await expect.element(page.getByTestId('preview-unresolved-link')).toHaveTextContent('Open Plan for #126');
-    await expect.element(page.getByTestId('preview-panel')).not.toHaveTextContent('126.plan');
+    await expect.element(page.getByTestId('preview-unresolved-link')).toHaveAttribute('href', '/dashboard/runs/126');
+    await expect.element(page.getByTestId('preview-unresolved-link')).toHaveTextContent('Open RUN-126');
+    await expect.element(page.getByTestId('preview-panel')).not.toHaveTextContent('Could not load 126');
   });
 
   it('a 403 says it is not shared with you, naming the run in words', async () => {
@@ -126,7 +126,7 @@ describe('a reference that truly cannot be read', () => {
 
     await expect.element(page.getByTestId('preview-unresolved')).toHaveTextContent('Could not load RUN-5974.');
     await expect.element(page.getByTestId('preview-unresolved')).toHaveTextContent('It is not shared with you.');
-    await expect.element(page.getByTestId('preview-unresolved-link')).toHaveAttribute('href', '/dashboard/p/runs/agent-5974');
+    await expect.element(page.getByTestId('preview-unresolved-link')).toHaveAttribute('href', '/dashboard/runs/agent-5974');
     expect(get).toHaveBeenCalledTimes(1);
   });
 });
@@ -144,7 +144,7 @@ describe('an agent run', () => {
     const order = ['Filed request #41 as in scope.', 'Completed · 3m 12s · no cost recorded', 'What it filed or changed', 'Read the request', 'Write the verdict', 'The brief it was given'];
 
     expect(order.map(s => text.indexOf(s)).every((at, i, all) => at >= 0 && (i === 0 || at > all[i - 1]!))).toBe(true);
-    await expect.element(page.getByTestId('preview-detail-link')).toHaveAttribute('href', '/dashboard/p/runs/agent-5974');
+    await expect.element(page.getByTestId('preview-detail-link')).toHaveAttribute('href', '/dashboard/runs/agent-5974');
 
     // Only the failed step is open; the brief is closed.
     const rows = panel.element().querySelectorAll('[data-pattern="accordion-row"]');
@@ -159,7 +159,7 @@ describe('the sources of an answer still being written', () => {
     const { setLiveSources } = await import('@/libs/preview/liveSources');
     get.mockReset();
     get.mockResolvedValue({ ref: { type: 'conversation', id: '381.sources' }, title: 'Sources · 0', sourceLabel: 'Sources', body: 'No sources were kept for this answer.' });
-    setLiveSources(381, [{ document_id: 'req-201', semantic_identifier: 'Request #201 — Document detail page scope', link: '/dashboard/p/feature/201', source_type: 'record', blurb: 'The request as it stands.' }]);
+    setLiveSources(381, [{ document_id: 'req-201', semantic_identifier: 'Request #201 — Document detail page scope', link: '/dashboard/objects/201', source_type: 'record', blurb: 'The request as it stands.' }]);
 
     await render(<PreviewPane recordRef={{ type: 'conversation', id: '381.sources' }} />);
 

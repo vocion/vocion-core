@@ -8,7 +8,7 @@
  * phrase or an imperative a person would put on a ticket ("Sort the library
  * by name, date or last opened"). The words are never cut by code: a title
  * truncated at a character count keeps its first clause and loses its point.
- * The release name (`services/factory/releaseName.ts`) is the same read for a
+ * A release name is the same read for a
  * release.
  *
  * Two callers: the typed filing tool, when it is handed a long title

@@ -11,8 +11,8 @@ import type { SQL } from 'drizzle-orm';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { summarizeResult } from '@/features/dashboard/automationResult';
 import { db } from '@/libs/DB';
-import { runTitle } from '@/libs/factory/runTitle';
 import { hasOwnLabel, RUN_LABEL_KEY, runLabel } from '@/libs/work/runLabel';
+import { runTitle } from '@/libs/worker/runTitle';
 import {
   automationRunSchema,
   automationSchema,

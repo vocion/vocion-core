@@ -4,7 +4,7 @@ import { givenRunLabel, hasOwnLabel, isMachineTitle, isSlugName, isTitledSlug, R
 describe('isSlugName and isTitledSlug', () => {
   it('knows a slug, and a slug with its hyphens turned to spaces', () => {
     expect(isSlugName('seo-continue')).toBe(true);
-    expect(isSlugName('software-factory/request')).toBe(true);
+    expect(isSlugName('production-watch/incident')).toBe(true);
     expect(isSlugName('')).toBe(true);
     expect(isTitledSlug('Seo continue', 'seo-continue')).toBe(true);
     expect(isTitledSlug('SEO Continue', 'seo-continue')).toBe(true);

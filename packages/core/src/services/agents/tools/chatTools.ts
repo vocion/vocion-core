@@ -106,7 +106,7 @@ function readFileTool(ctx: RuntimeContext): StructuredToolInterface {
         if (IMAGE_EXT[file.mimeType]) {
           const { saveArtifact } = await import('@/libs/tools/artifacts/store');
           const saved = await saveArtifact({ orgId: ctx.orgId, data: file.bytes, ext: IMAGE_EXT[file.mimeType]!, contentType: file.mimeType });
-          return JSON.stringify({ ok: true, id: file.id, name: file.name, mimeType: file.mimeType, size: file.size, url: saved.url, note: 'Stored as an image in this workspace; open it by its url, or hand the url to draw_mockup as a reference.' });
+          return JSON.stringify({ ok: true, id: file.id, name: file.name, mimeType: file.mimeType, size: file.size, url: saved.url, note: 'Stored as an image in this workspace; open it by its url, or use the url as a reference image.' });
         }
         if (TEXT_TYPES.test(file.mimeType)) {
           const text = file.bytes.toString('utf8');
@@ -120,7 +120,7 @@ function readFileTool(ctx: RuntimeContext): StructuredToolInterface {
     },
     {
       name: CHAT_READ_FILE_TOOL,
-      description: 'A file attached to a message in the connected chat, downloaded with the chat\'s own token. An image is stored in this workspace and its url returned (a reference for draw_mockup); a text, markdown, CSV or JSON file is returned as text; anything else is described. Give the file id from chat_read_thread, or a permalink to a message that carries exactly one file.',
+      description: 'A file attached to a message in the connected chat, downloaded with the chat\'s own token. An image is stored in this workspace and its url returned; a text, markdown, CSV or JSON file is returned as text; anything else is described. Give the file id from chat_read_thread, or a permalink to a message that carries exactly one file.',
       schema: z.object({
         file_id: z.string().optional().describe('The file\'s id, from chat_read_thread.'),
         permalink: z.string().url().optional().describe('A link to the message carrying the file, when it carries one file.'),

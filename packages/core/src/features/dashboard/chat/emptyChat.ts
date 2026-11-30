@@ -44,7 +44,7 @@ export function mayDockCard(input: { messageCount: number; personStarted: boolea
  * WHAT A CONVERSATION'S DOCK DRAWS — its own Decisions, and what waits on the
  * person elsewhere — by the one rule every surface reads.
  *
- * Founder, 2026-10-09, on a phone, after typing "setup my software factory":
+ * Founder, 2026-10-09, on a phone, after typing "set up my app":
  * "I am confused with two prompts in different areas with diff load in and
  * scroll behavior." A tracker review filed from no conversation docked 400ms
  * after he sent, while the lead was still choosing who answers; the setup

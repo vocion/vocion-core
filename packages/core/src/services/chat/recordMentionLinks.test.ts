@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/libs/DB');
 vi.mock('@/services/objects/recordHref', () => ({
-  recordLinksForOrg: async () => ({ pages: new Map([['request', '/dashboard/p/feature/{id}']]), workspaceSlug: 'kestrel' }),
+  recordLinksForOrg: async () => ({ workspaceSlug: 'kestrel', codes: new Map([['ticket', 'TIC'], ['deal', 'DEAL']]) }),
 }));
 
 const { db } = await import('@/libs/DB');
@@ -18,23 +18,25 @@ async function record(slug: string, label: string, title: string): Promise<numbe
 }
 
 describe('the answer\'s record mentions, resolved against the workspace', () => {
-  it('links a real request by #id, by its type and by its page name; leaves a wrong kind and a missing id alone', async () => {
-    const req = await record('request', 'Request', 'Link expiry');
+  it('links a real ticket by #id, by its type\'s slug, label and code; leaves a wrong kind and a missing id alone', async () => {
+    const ticket = await record('ticket', 'Issue', 'Link expiry');
     const deal = await record('deal', 'Deal', 'Northwind renewal');
     // Ids this small are ranks as often as records; pad the text to real ids.
-    const text = `Build #${req} next (request ${req}, feature ${req}). Deal ${req} is not a deal; deal ${deal} is. #999999 does not exist.`;
+    const text = `Fix #${ticket} next (ticket ${ticket}, issue ${ticket}, TIC-${ticket}). Deal ${ticket} is not a deal, nor is DEAL-${ticket}; deal ${deal} is. #999999 does not exist.`;
 
     const links = await recordMentionLinks(ORG, text);
     const byText = Object.fromEntries(links.map(l => [l.text, l.href]));
-    const feature = `/w/kestrel/dashboard/p/feature/${req}`;
+    const href = `/w/kestrel/dashboard/objects/${ticket}`;
 
-    expect(byText[`request ${req}`]).toBe(feature);
-    expect(byText[`feature ${req}`]).toBe(feature);
-    expect(byText[`Deal ${req}`]).toBeUndefined();
+    expect(byText[`ticket ${ticket}`]).toBe(href);
+    expect(byText[`issue ${ticket}`]).toBe(href);
+    expect(byText[`TIC-${ticket}`]).toBe(href);
+    expect(byText[`Deal ${ticket}`]).toBeUndefined();
+    expect(byText[`DEAL-${ticket}`]).toBeUndefined();
     expect(byText[`deal ${deal}`]).toBe(`/w/kestrel/dashboard/objects/${deal}`);
     expect(byText['#999999']).toBeUndefined();
     // A bare #id below ten is left alone (a rank more often than a record).
-    expect(byText[`#${req}`]).toBe(req >= 10 ? feature : undefined);
+    expect(byText[`#${ticket}`]).toBe(ticket >= 10 ? href : undefined);
   });
 
   it('links an artifact the answer names when it is this workspace\'s, and never as a record of the same number', async () => {

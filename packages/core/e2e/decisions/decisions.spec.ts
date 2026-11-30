@@ -25,7 +25,7 @@ import { ADMIN, seedDecisionsWorkspace } from './support/seed';
  */
 
 const SHOTS = process.env.DECISIONS_SHOTS;
-const QUESTION = 'Which repo should the factory build in?';
+const QUESTION = 'Which repo should the viewer export be built in?';
 
 test.beforeAll(() => {
   seedDecisionsWorkspace();
@@ -158,12 +158,12 @@ test('an answer typed in the composer is read against the open Decision before i
 test('what the person told it to do just runs: no card, one Done line named as they saw it, and its Undo takes it back', async ({ page }) => {
   await signIn(page);
   await freshChat(page);
-  await say(page, 'add the software factory app');
+  await say(page, 'turn on the wiki');
 
-  const done = page.getByTestId('done-receipts').locator('li').filter({ hasText: 'Add Software Factory' });
+  const done = page.getByTestId('done-receipts').locator('li').filter({ hasText: 'Turn on Wiki' });
 
   await expect(done).toContainText('Done', { timeout: 120_000 });
-  await expect(page.getByRole('dialog', { name: 'Add Software Factory' })).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Turn on Wiki' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Stop generating' })).toBeHidden({ timeout: 60_000 });
 
   await shot(page, 'after-06-done-as-told');
@@ -175,7 +175,7 @@ test('what the person told it to do just runs: no card, one Done line named as t
   // Read back, it still says what it is now.
   await page.reload();
 
-  await expect(page.getByTestId('done-receipts').locator('li').filter({ hasText: 'Add Software Factory' })).toContainText('Undone', { timeout: 60_000 });
+  await expect(page.getByTestId('done-receipts').locator('li').filter({ hasText: 'Turn on Wiki' })).toContainText('Undone', { timeout: 60_000 });
 });
 
 test('the approval gate is the same card, asked as a permission prompt: the payload shown, Esc denies, typed', async ({ page }) => {

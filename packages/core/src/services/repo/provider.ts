@@ -1,7 +1,7 @@
 /**
  * THE REPO FAMILY — a code host, named for its constructs.
  *
- * A software factory reads and writes a few things on whatever hosts its
+ * An engineering agent reads and writes a few things on whatever hosts its
  * repositories: a pull request and its diff, a file at a ref, the checks on a
  * head and the pipeline runs on a branch, a comment or a review on the pull
  * request, a pipeline run cancelled or started again. GitHub is the first

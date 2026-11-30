@@ -7,21 +7,22 @@ import { ADMIN, seedDecisionsWorkspace } from '../decisions/support/seed';
  * CONTEXT MID-OBJECTIVE, END TO END (founder, 2026-10-09: "Does it give or
  * should I have context mid objective?").
  *
- * Software Factory is added from its app page, as a person adds it. "setup my
- * software factory": the scripted lead reads the setup (`describe_setup`),
- * which starts the objective, and asks one Decision. Asserted, on a phone and
- * on a desktop: one quiet line above the docked Decision, "Setting up
- * Software Factory · 1 of 3 · Stop"; tapping it lists the steps; it survives a
- * reload and a trip through the drawer; Stop pauses it ("Paused …", Resume);
- * and a new chat opens on the one hint "Resume Software Factory setup",
- * which opens the conversation where it stands.
+ * Finance is added from its app page, as a person adds it; its plugin
+ * declares three setup steps (connect the finance system, a first entity, a
+ * first account rule). "set up my finance app": the scripted lead reads the
+ * setup (`describe_setup`), which starts the objective, and asks one
+ * Decision. Asserted, on a phone and on a desktop: one quiet line above the
+ * docked Decision, "Setting up Finance · 1 of 3 · Stop"; tapping it lists the
+ * steps; it survives a reload and a trip through the drawer; Stop pauses it
+ * ("Paused …", Resume); and a new chat opens on the one hint "Resume Finance
+ * setup", which opens the conversation where it stands.
  *
  * Run with the scripted model (`npm run e2e:objectives`). `OBJECTIVES_SHOTS`
  * names a directory for the screenshots. Fixtures are fictional (Northwind).
  */
 
 const SHOTS = process.env.OBJECTIVES_SHOTS;
-const QUESTION = 'Which repositories should the factory include?';
+const QUESTION = 'Which entities should Finance keep the books for?';
 
 test.beforeAll(() => {
   seedDecisionsWorkspace();
@@ -41,13 +42,13 @@ async function shot(page: Page, name: string) {
   }
 }
 
-async function addTheFactory(page: Page) {
-  await page.goto('/dashboard/apps/software-factory');
-  const add = page.getByTestId('add-app-software-factory');
+async function addFinance(page: Page) {
+  await page.goto('/dashboard/apps/finance');
+  const add = page.getByTestId('add-app-finance');
   if (await add.isVisible({ timeout: 30_000 }).catch(() => false)) {
     await add.click();
 
-    await expect(page.getByRole('link', { name: /Open Software Factory/ })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole('link', { name: /Open Finance/ })).toBeVisible({ timeout: 60_000 });
   }
 }
 
@@ -60,14 +61,14 @@ for (const device of [
 
     test(`one line says what the conversation is in the middle of, and the next visit offers to resume it (${device.name})`, async ({ page }) => {
       await signIn(page);
-      await addTheFactory(page);
+      await addFinance(page);
 
       await page.goto('/dashboard/chat?new=1');
       const box = page.locator('textarea[data-agent-composer]').last();
 
       await expect(box).toBeVisible({ timeout: 120_000 });
 
-      await box.fill('setup my software factory');
+      await box.fill('set up my finance app');
       await page.getByRole('button', { name: 'Send message' }).last().click();
 
       const card = page.getByRole('dialog', { name: QUESTION });
@@ -75,7 +76,7 @@ for (const device of [
 
       await expect(card).toBeVisible({ timeout: 120_000 });
       await expect(strip).toBeVisible({ timeout: 30_000 });
-      await expect(page.getByTestId('objective-line')).toContainText(/Setting up Software factory/i);
+      await expect(page.getByTestId('objective-line')).toContainText(/Setting up Finance/i);
       await expect(page.getByTestId('objective-progress')).toHaveText('1 of 3');
       await expect(page.getByTestId('objective-stop')).toBeVisible();
 
@@ -101,8 +102,8 @@ for (const device of [
       await page.getByTestId('objective-line').click();
 
       await expect(page.getByTestId('objective-step')).toHaveCount(3);
-      await expect(page.getByTestId('objective-step').first()).toContainText('Connect GitHub');
-      await expect(page.locator('[data-testid=objective-step][data-current]')).toContainText('Connect GitHub');
+      await expect(page.getByTestId('objective-step').first()).toContainText('Connect your finance system');
+      await expect(page.locator('[data-testid=objective-step][data-current]')).toContainText('Connect your finance system');
 
       await shot(page, `${device.name}-02-steps`);
 
@@ -121,12 +122,12 @@ for (const device of [
       // Stop pauses it — and says so — and Resume takes it back up.
       await page.getByTestId('objective-stop').click();
 
-      await expect(page.getByTestId('objective-line')).toContainText(/Paused setting up Software factory/i);
+      await expect(page.getByTestId('objective-line')).toContainText(/Paused setting up Finance/i);
 
       await shot(page, `${device.name}-03-paused`);
       await page.getByTestId('objective-resume').click();
 
-      await expect(page.getByTestId('objective-line')).toContainText(/^Setting up Software factory/i);
+      await expect(page.getByTestId('objective-line')).toContainText(/^Setting up Finance/i);
 
       await page.getByTestId('objective-stop').click();
 
@@ -135,7 +136,7 @@ for (const device of [
       // The next visit opens on the one hint, and it opens the conversation where it stands.
       await page.goto('/dashboard/chat?new=1');
       // The opening hint ranker's own chip (#1272), its setup candidate resumed.
-      const hint = page.getByTestId('opening-hint').filter({ hasText: /Resume Software factory setup/i });
+      const hint = page.getByTestId('opening-hint').filter({ hasText: /Resume Finance setup/i });
 
       await expect(hint).toBeVisible({ timeout: 60_000 });
       await expect(page.getByTestId('opening-hint')).toHaveCount(1);
@@ -144,7 +145,7 @@ for (const device of [
       await hint.getByRole('button').first().click();
 
       await expect(page.getByRole('dialog', { name: QUESTION })).toBeVisible({ timeout: 60_000 });
-      await expect(page.getByTestId('objective-line')).toContainText(/Paused setting up Software factory/i);
+      await expect(page.getByTestId('objective-line')).toContainText(/Paused setting up Finance/i);
 
       await page.getByTestId('objective-resume').click();
       await shot(page, `${device.name}-05-resumed`);

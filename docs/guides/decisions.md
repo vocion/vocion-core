@@ -82,7 +82,7 @@ from the chat route for every producer event that used to draw a card —
   prompt (below). A proposal waiting on approval **is** its own approval: the
   pending `action_run`, read as a Decision, answered through Review's own
   `decide` path — never a second row.
-- **A step of setting up** → a *setup* Decision: "Add Software Factory" runs its
+- **A step of setting up** → a *setup* Decision: "Add Finance" runs its
   one action as the person, with Undo; "Connect GitHub" has options that **open**
   the sign-in or the token form (in-app links), and the step is answered, typed,
   when the person lands back in the conversation (`useAnswerOnConnectReturn`). A
@@ -184,7 +184,7 @@ Either way the answer goes to **the agent that asked**, as a typed decision even
 it binds by id:
 
 ```text
-[decision #41 answered] Which repo should the factory build in?
+[decision #41 answered] Which repo should the watch map this incident to?
 Chosen: Northwind API (option api) — its action ran as theirs
 This is their answer to the question you asked. Act on it now; do not ask it again.
 ```
@@ -275,7 +275,7 @@ The "Learned from this" toast speaks only when it has news, in plain words: a de
   (`DecisionService.waitingElsewhere`) — is the one soft, dismissible chip,
   "3 things waiting on you →", to Review (`WaitingNudge`). **What waits
   elsewhere never docks by itself** (`dockPlan`, 2026-10-09: a tracker review
-  docked 400ms after "setup my software factory" and came back between setup
+  docked 400ms after a person asked to set a plugin up and came back between setup
   steps, beside the lead's own question — "two prompts in different areas").
   In a conversation under way it is the same chip, shown only while nothing of
   the conversation's own is waiting and no turn runs; it opens Review, where
@@ -296,7 +296,7 @@ The "Learned from this" toast speaks only when it has news, in plain words: a de
 
 ## Context mid-objective (step 3)
 
-Founder, 2026-10-09, on a phone, mid "setup my software factory": *"Does it
+Founder, 2026-10-09, on a phone, in the middle of setting a plugin up: *"Does it
 give or should I have context mid objective?"* It did not. A walk said "3 of
 5", its summary "Connected 0 of 5" and the dock "1 of 4", and none of them said
 what the whole thing was, what was done, what came next, or how to stop and
@@ -305,9 +305,9 @@ come back.
 **One quiet line, pinned above the dock while an objective runs.**
 
 ```text
-● Setting up Software factory · 2 of 3                       Stop
-┌ PRODUCT MANAGER ASKS ───────────────────────────────────────┐
-│ Which repositories should the factory include?              │
+● Setting up Finance · 2 of 3                                Stop
+┌ CONTROLLER ASKS ────────────────────────────────────────────┐
+│ Which entities should the month-end close cover?            │
 └─────────────────────────────────────────────────────────────┘
 [ Or reply directly…                                           ]
 ```

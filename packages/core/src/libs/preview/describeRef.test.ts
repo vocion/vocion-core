@@ -8,11 +8,8 @@ import { describeRef } from './describeRef';
  */
 describe('a reference, in words', () => {
   it.each([
-    [{ type: 'mission_run', id: '5974' }, 'RUN-5974', '/dashboard/p/runs/agent-5974'],
-    [{ type: 'worker_run', id: '501' }, 'RUN-501', '/dashboard/p/runs/501'],
-    [{ type: 'feature_section', id: '126.plan' }, 'Plan for #126', '/dashboard/p/feature/126'],
-    [{ type: 'feature_section', id: '126.implementation' }, 'Implementation of #126', '/dashboard/p/feature/126'],
-    [{ type: 'feature_section', id: '126.criterion-0' }, 'Criterion 1 of #126', '/dashboard/p/feature/126'],
+    [{ type: 'mission_run', id: '5974' }, 'RUN-5974', '/dashboard/runs/agent-5974'],
+    [{ type: 'worker_run', id: '501' }, 'RUN-501', '/dashboard/runs/501'],
     [{ type: 'artifact', id: '700' }, 'ART-700', '/dashboard/artifacts/700'],
     [{ type: 'conversation', id: '12' }, 'CHAT-12', '/dashboard/chat?c=12'],
     [{ type: 'object', id: '31' }, 'Record #31', '/dashboard/objects/31'],
@@ -22,11 +19,9 @@ describe('a reference, in words', () => {
   });
 
   it('never answers with a bare id, whatever the type', () => {
-    for (const type of ['mission_run', 'worker_run', 'artifact', 'briefing', 'conversation', 'object', 'document', 'record_history', 'request', 'ask', 'mission', 'deal'] as const) {
+    for (const type of ['mission_run', 'worker_run', 'artifact', 'briefing', 'conversation', 'object', 'document', 'record_history', 'ask', 'mission', 'deal'] as const) {
       expect(describeRef({ type, id: '5974' }).label).not.toBe('5974');
     }
-
-    expect(describeRef({ type: 'feature_section', id: '126.plan' }).label).not.toContain('126.plan');
   });
 
   it('keeps a name and a page the caller already holds', () => {

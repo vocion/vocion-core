@@ -816,10 +816,6 @@ export async function POST(request: Request): Promise<Response> {
                     agentSlug,
                     ...(cost ? { cost } : {}),
                   });
-              // The features this turn was about are re-totalled with it.
-              if (counted.cost && counted.cost.microCents > 0) {
-                void import('@/services/factory/featureSpend').then(m => m.scheduleFeatureSpendRefresh(orgId)).catch(() => {});
-              }
               // The thread's name, once its first answer has landed — in the
               // background, after the row is written, so the stream never waits
               // on it. It only ever replaces a title nobody chose

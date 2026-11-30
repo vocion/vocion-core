@@ -440,7 +440,7 @@ async function effectOf(row: Ask): Promise<AnsweredDecision['effect']> {
   const { actionLabel, runIsUndoable } = await import('@/libs/actions/undoable');
   const chosen = row.options.find(o => o.id === row.decision);
   // The receipt names what was done: an approval or a setup step is its
-  // question ("Add Software Factory"), never the bare verb on its button; a
+  // question ("Add GTM"), never the bare verb on its button; a
   // choice is the question with the path taken.
   const label = row.kind === 'approval' || row.kind === 'gate' || row.kind === 'setup'
     ? row.title

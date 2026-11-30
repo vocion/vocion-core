@@ -27,11 +27,11 @@ beforeEach(async () => {
     { accountId: 'acct-northwind', userId: 'user-ada', role: 'admin' },
   ]);
   await db.insert(projectSchema).values([
-    { id: 'proj-build', accountId: 'acct-northwind', slug: 'build', name: 'Build', enabledPlugins: ['software-factory', 'wiki'] },
+    { id: 'proj-ops', accountId: 'acct-northwind', slug: 'ops', name: 'Ops', enabledPlugins: ['production-watch', 'wiki'] },
     { id: 'proj-sell', accountId: 'acct-northwind', slug: 'sell', name: 'Sell', enabledPlugins: [], enabledSurfaces: ['discovery'] },
     { id: 'proj-plain', accountId: 'acct-northwind', slug: 'plain', name: 'Plain' },
     // On an account Ada is not in: never in any picker of hers.
-    { id: 'proj-foreign', accountId: 'acct-contoso', slug: 'foreign', name: 'Foreign', enabledPlugins: ['software-factory'] },
+    { id: 'proj-foreign', accountId: 'acct-contoso', slug: 'foreign', name: 'Foreign', enabledPlugins: ['production-watch'] },
   ]);
 });
 
@@ -40,11 +40,11 @@ describe('appsForUser', () => {
     const r = await appsForUser('user-ada');
     const slugs = (id: string) => (r.workspacesByApp[id] ?? []).map(w => w.slug).sort();
 
-    expect(r.apps.map(a => a.id)).toEqual(['workforce', 'software-factory', 'gtm']);
-    expect(slugs('workforce')).toEqual(['build', 'plain', 'sell']);
-    expect(slugs('software-factory')).toEqual(['build']);
+    expect(r.apps.map(a => a.id)).toEqual(['workforce', 'production-watch', 'gtm']);
+    expect(slugs('workforce')).toEqual(['ops', 'plain', 'sell']);
+    expect(slugs('production-watch')).toEqual(['ops']);
     expect(slugs('gtm')).toEqual(['sell']);
-    expect(r.workspacesByApp['software-factory']).toEqual([{ projectId: 'proj-build', slug: 'build', name: 'Build' }]);
+    expect(r.workspacesByApp['production-watch']).toEqual([{ projectId: 'proj-ops', slug: 'ops', name: 'Ops' }]);
   });
 
   it('gives a person with no workspace the core app and nothing else', async () => {

@@ -51,11 +51,11 @@ function actionWords(actionId: string): string {
  * The JSON after "Result: " on a done `propose_action`, cut at 400 chars by the tool — read what survived.
  * @param output
  */
-function resultIds(output: string): { objectId: string | null; objectType: string | null; workerRunId: string | null; taskId: string | null; requestId: string | null } {
+function resultIds(output: string): { objectId: string | null; objectType: string | null; workerRunId: string | null } {
   const tail = output.slice(output.indexOf('Result:') + 7);
   const num = (key: string) => new RegExp(`"${key}"\\s*:\\s*(\\d+)`).exec(tail)?.[1] ?? null;
   const objectType = /"objectType"\s*:\s*"([\w-]+)"/.exec(tail)?.[1] ?? null;
-  return { objectId: num('objectId'), objectType, workerRunId: num('workerRunId'), taskId: num('taskId') ?? num('createdTaskId'), requestId: num('requestId') };
+  return { objectId: num('objectId'), objectType, workerRunId: num('workerRunId') };
 }
 
 /**
@@ -88,7 +88,7 @@ export function callChange(call: RunCallRow, link: RecordLinker = genericRecordL
       const action = str(input.action_id) ?? 'an action';
       if (/is DONE \((?:run #|ACT-)/.test(out)) {
         const ids = resultIds(out);
-        const href = ids.workerRunId ? `/dashboard/p/runs/${ids.workerRunId}` : ids.objectId ? objectHref(link, ids.objectType, ids.objectId) : ids.taskId ? objectHref(link, 'engineering_task', ids.taskId) : objectHref(link, 'request', ids.requestId);
+        const href = ids.workerRunId ? `/dashboard/runs/${ids.workerRunId}` : objectHref(link, ids.objectType, ids.objectId);
         const record = ids.objectId ? `${ids.objectType ? ids.objectType.replace(/_/g, ' ') : 'record'} #${ids.objectId}` : null;
         // A filed candidate is the record it created, said as that.
         if (action === 'objects.propose_candidate' && record) {
@@ -110,10 +110,6 @@ export function callChange(call: RunCallRow, link: RecordLinker = genericRecordL
         return { text: `${m[2] === 'filed' ? 'Filed' : 'Updated'} ask #${m[1]}${str(input.title) ? ` "${str(input.title)}"` : ''}`, href: `/dashboard/inbox/${encodeURIComponent(`ask:${m[1]}`)}` };
       }
       return pending ? { text: `Proposed an ask${str(input.title) ? ` "${str(input.title)}"` : ''}${wait}`, href: null } : null;
-    }
-    case 'record_verdict': {
-      const m = /^Verdict recorded on task #(\d+): (\w+)/.exec(out);
-      return m ? { text: `Recorded a verdict on task #${m[1]}: ${m[2]}`, href: objectHref(link, 'engineering_task', m[1]!) } : null;
     }
     case 'update_artifact': {
       const m = /^Updated "([^"]+)" to (v\d+)/.exec(out);

@@ -13,7 +13,7 @@ const markSignInNeeded = vi.fn(async () => {});
 
 vi.mock('@/services/browser/BrowserRunService', () => ({ getBrowserRun }));
 vi.mock('@/libs/sources/squarespace', () => ({ findPublishedPost: vi.fn(async () => ({ post: null })) }));
-vi.mock('@/libs/actions/factory-dispatch', () => ({ readRecord: vi.fn(async () => ({ typeSlug: 'note', meta: {} })), writeMeta }));
+vi.mock('@/services/objects/recordMeta', () => ({ readRecord: vi.fn(async () => ({ typeSlug: 'note', meta: {} })), writeMeta }));
 vi.mock('@/services/browser/keptSignIn', () => ({ markSignInNeeded }));
 
 const { editorSignedIn, freshSignInLine, needsFreshSignIn } = await import('./squarespaceSignIn');

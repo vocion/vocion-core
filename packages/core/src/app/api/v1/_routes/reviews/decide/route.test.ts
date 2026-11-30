@@ -1,8 +1,10 @@
 /**
  * The hand-off path over the write API, end to end: an external caller
- * proposes `deploy.provision` with a recipe, it lands on the queue, a person
+ * proposes a hand-off with a recipe, it lands on the queue, a person
  * approves it (released, nothing run), and whoever did the work marks it
- * done with a note and a result URL. PGlite; auth stubbed at the door.
+ * done with a note and a result URL. PGlite; auth stubbed at the door. No
+ * shipped action is a hand-off today, so the test registers one, built by
+ * the same `manualAction` helper a plugin's would be.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -24,6 +26,16 @@ const { POST: PROPOSE } = await import('../propose/route');
 const { GET: LIST } = await import('../route');
 const { GET: DETAIL } = await import('../[kind]/[id]/route');
 const { eq } = await import('drizzle-orm');
+const { registerAction } = await import('@/libs/actions/registry');
+const { manualAction } = await import('@/libs/actions/manual');
+
+registerAction(manualAction({
+  id: 'handoff_test.provision',
+  name: 'Provision infrastructure',
+  description: 'Create the ground a service runs on. Hand-off: a person applies the recipe, then marks it done.',
+  system: 'Deploy',
+  grant: 'engineering_write',
+}));
 
 const ORG = 'org_reviews_handoff';
 
@@ -48,15 +60,15 @@ function get(path: string): Request {
 }
 
 const proposal = {
-  actionId: 'deploy.provision',
+  actionId: 'handoff_test.provision',
   input: {
     title: 'Provision the staging ingest queue',
     summary: 'Task 17 cannot run without it; the contract names the queue.',
     recipe: 'aws sqs create-queue --queue-name vocion-staging-ingest --region us-west-2',
-    evidence: ['https://example.test/factory/tasks/17'],
+    evidence: ['https://example.test/tasks/17'],
     externalRef: { system: 'aws', id: 'sqs/vocion-staging-ingest' },
   },
-  agentSlug: 'factory-lead',
+  agentSlug: 'ops-lead',
   confidence: 1,
   rationale: 'the task contract names it',
   suggestedDecision: 'approve',
@@ -100,7 +112,7 @@ describe('a hand-off over /api/v1/reviews', () => {
       title: proposal.input.title,
       system: 'Deploy',
       content: [{ kind: 'text', id: 'recipe', body: proposal.input.recipe, preformatted: true }],
-      links: [{ href: 'https://example.test/factory/tasks/17' }],
+      links: [{ href: 'https://example.test/tasks/17' }],
     });
 
     // 3. Marking it done before anyone approved it is refused.
@@ -130,7 +142,7 @@ describe('a hand-off over /api/v1/reviews', () => {
 
     // 6. Whoever did the work — another token here — marks it done.
     vi.mocked(authenticateBearer).mockResolvedValue(tokenPrincipal(ORG, 'ci') as never);
-    const done = await DECIDE(post('/api/v1/reviews/decide', { kind: 'action', id: runId, action: 'done', reason: 'applied from the runner', resultUrl: 'https://example.test/sqs/vocion-staging-ingest' }));
+    const done = await DECIDE(post('/api/v1/reviews/decide', { kind: 'action', id: runId, action: 'done', reason: 'applied from the pipeline', resultUrl: 'https://example.test/sqs/vocion-staging-ingest' }));
 
     expect(done.status).toBe(200);
 
@@ -140,7 +152,7 @@ describe('a hand-off over /api/v1/reviews', () => {
     expect(row!.executedAt).toBeInstanceOf(Date);
     expect(row!.result).toMatchObject({
       handoff: { releasedBy: 'token:t1' },
-      executed: { by: 'token:ci', note: 'applied from the runner', resultUrl: 'https://example.test/sqs/vocion-staging-ingest' },
+      executed: { by: 'token:ci', note: 'applied from the pipeline', resultUrl: 'https://example.test/sqs/vocion-staging-ingest' },
     });
     // Deciding again is a 409: the run is closed.
     expect((await DECIDE(post('/api/v1/reviews/decide', { kind: 'action', id: runId, action: 'done' }))).status).toBe(409);

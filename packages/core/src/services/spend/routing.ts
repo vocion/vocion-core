@@ -10,8 +10,7 @@
  *     read decided);
  *   - spend by model, split by how the model was chosen.
  *
- * The factory's engines are on the Engines page (`engine_run`). With no Jev key
- * nothing is routed, and every count here is zero.
+ * With no Jev key nothing is routed, and every count here is zero.
  */
 
 import type { SpendScope } from './spend';

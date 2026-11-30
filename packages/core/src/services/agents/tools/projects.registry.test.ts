@@ -26,7 +26,7 @@ const ctx = (enabledPlugins: string[] | undefined): RuntimeContext => ({
 
 describe('the project tools', () => {
   it('are there with no plugin on, with the plugin on, and with no plugin list at all', () => {
-    for (const plugins of [[], ['data-rooms'], ['software-factory'], undefined]) {
+    for (const plugins of [[], ['data-rooms'], ['production-watch'], undefined]) {
       const names = buildDomainTools(ctx(plugins)).map(t => t.name);
 
       expect(names, String(plugins)).toEqual(expect.arrayContaining(['list_projects', 'read_project', 'create_project', 'update_project', 'file_to_project', 'unfile_from_project', 'add_open_item']));

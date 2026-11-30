@@ -24,7 +24,6 @@ import {
 import { createPlatformKeyRoute, createTokenRoute, listPlatformsRoute, listTokensRoute, revealPlatformKeyRoute, revokeTokenRoute } from './ApiTokens';
 import { forUser as appsForUserRoute, installTemplate as appsInstallTemplateRoute, templates as appsTemplatesRoute } from './Apps';
 import {
-  featureShare as artifactFeatureShareRoute,
   folders as artifactFoldersRoute,
   share as artifactShareRoute,
   exportPage as exportArtifactPageRoute,
@@ -35,7 +34,6 @@ import {
   versions as listArtifactVersionsRoute,
   remove as removeArtifactRoute,
   restore as restoreArtifactVersionRoute,
-  setFeatureShare as setArtifactFeatureShareRoute,
   setFolder as setArtifactFolderRoute,
   setShare as setArtifactShareRoute,
   update as updateArtifactRoute,
@@ -420,8 +418,6 @@ export const router = {
     exportPage: exportArtifactPageRoute,
     share: artifactShareRoute,
     setShare: setArtifactShareRoute,
-    featureShare: artifactFeatureShareRoute,
-    setFeatureShare: setArtifactFeatureShareRoute,
   },
   conversations: {
     intake: conversationIntake,

@@ -132,7 +132,7 @@ function stringsIn(value: unknown): string[] {
 /**
  * A path written relative to the repository's root: no leading slash, no
  * `..`, nothing under `.git/`. The same rule the change itself applies
- * (`services/factory/githubChange.ts` `cleanPath`).
+ * (`services/repo/github/change.ts` `cleanPath`).
  * @param path - The path.
  */
 function insideRepo(path: string): boolean {

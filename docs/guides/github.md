@@ -4,8 +4,8 @@ A workspace lists the repositories it cares about, and Vocion turns what happens
 on them — a pull request opened, its checks finishing, a review landing, the
 merge, a deploy run failing on `main` — into events. Automations already fire
 on events (`when: { event }`, see [Automation](../entities/automation.md)); this
-connector is what emits them, so the planner learns that a factory branch went
-red without a person polling GitHub by hand.
+connector is what emits them, so an automation learns that a branch went red
+without a person polling GitHub by hand.
 
 The connector only reads, it mirrors almost nothing (one small document per pull
 request so the PR is searchable), and it needs one credential per workspace: a
@@ -22,7 +22,7 @@ works across the lifecycle:
 | `number` | pull request number |
 | `url` | the pull request page |
 | `headSha` | the head commit at the time of the event |
-| `branch` | the head branch, e.g. `factory/task-042` |
+| `branch` | the head branch, e.g. `fix/checkout-total` |
 | `baseBranch` | what it targets, usually `main` |
 | `title`, `author` | as GitHub shows them; `author` is a login |
 | `state` | `open` or `closed` at the time of the event |
@@ -60,11 +60,10 @@ sha-only key; failed runs are keyed on run id and attempt
 (`github:<repo>:run.failed:<runId>:<attempt>`), so a re-run that fails again is
 a new event.
 
-A delivery GitHub failed to make is never redelivered. The software factory's
-`factory-reconcile` automation reads every open factory pull request back every
-five minutes and emits the event it earned with these same keys, so a missed
-webhook runs its automation late instead of never, and a delivered one is a
-no-op.
+A delivery GitHub failed to make is never redelivered. The poll reads every
+pull request updated since its last cutoff and emits the event it earned with
+these same keys, so a missed webhook runs its automation at the next poll
+instead of never, and a delivered one is a no-op.
 
 One consequence to know about: the poller cannot see individual pushes, only
 that a pull request moved. It emits `pr.synchronized` for the head sha it sees,
@@ -73,25 +72,23 @@ against the sha it already emitted.
 
 ## Example automation
 
-The software-factory plugin ships `factory-ci-failure`, wired to a placeholder
-event name because core had no CI adapter. With this source connected, a
-workspace overrides that file by slug and names the real event:
+With this source connected, a workspace's automation names the event and, if
+it wants, a filter:
 
 ```yaml
-# automations/factory-ci-failure.yaml
-slug: factory-ci-failure
-name: A failed check reopens the task
+# automations/ci-failure.yaml
+slug: ci-failure
+name: A failed check gets its cause on the pull request
 status: active
-agent: product-manager
 when:
   event: pr.checks_completed
   filter:
     conclusion: failure
 do:
-  checkMission: close-the-gap
+  checkMission: keep-main-green
   prompt: >-
     A required check failed on {{branch}} ({{url}}): {{failedChecks}}.
-    Find the engineering task whose branch carries it and decide the next attempt.
+    Read why with repo_read_check_logs and say it on the pull request.
 ```
 
 Other shapes that fall out of the same events:
@@ -111,7 +108,7 @@ when: {event: run.failed} # any failed deploy run on the deploy branch
    | Setting | Default | What it does |
    |---|---|---|
    | Repositories | required | `owner/name`, comma-separated. Nothing outside this list is read. |
-   | Only branches starting with | every branch | `factory/` keeps the source to what the factory pushed. `run.failed` ignores this — it is about the deploy branch. |
+   | Only branches starting with | every branch | `vocion/` keeps the source to the branches Vocion's own actions push. `run.failed` ignores this — it is about the deploy branch. |
    | Deploy branch | `main` | Whose failed Actions runs become `run.failed`. |
    | First sync looks back (days) | 7 | The window a first run — or a full sync — reads. After that, each run picks up from the previous run's cutoff. |
    | API base URL | `https://api.github.com` | GitHub Enterprise Server: `https://<host>/api/v3`. |
@@ -149,20 +146,19 @@ when: {event: run.failed} # any failed deploy run on the deploy branch
    from the `x-oauth-scopes` header.
 
 4. **Schedule it.** Polling interval is the source's `schedule`, like every
-   other connector. Every five minutes is a reasonable shape for a factory
+   other connector. Every five minutes is a reasonable shape for a workspace
    that wants to react to a red check inside the same hour:
 
    ```yaml
-   # sources/github-factory.yaml
-   slug: github-factory
-   name: GitHub — factory repositories
-   description: Pull request and deploy events on the repositories the factory may touch.
+   # sources/github-repos.yaml
+   slug: github-repos
+   name: GitHub — product repositories
+   description: Pull request and deploy events on the repositories the workspace watches.
    kind: github
    config:
      repos:
        - acme/api
        - acme/web
-     branchPrefix: factory/
      deployBranch: main
    schedule: '*/5 * * * *'
    reconcileSchedule: false
@@ -185,8 +181,8 @@ the app may see, and comes back. Nothing is pasted.
 The app's repository permissions are the deployment's to choose, and the
 person installing it sees and grants exactly that list. Reading the events
 above takes **Metadata**, **Pull requests**, **Checks**, **Contents** and
-**Actions**, all read. A deployment whose workers also act on the repositories
-— push a factory branch, open a pull request, start a workflow — grants
+**Actions**, all read. A deployment whose agents also act on the repositories
+— open a pull request, re-run or start a workflow — grants
 **Contents**, **Pull requests**, **Actions** and **Workflows** as read and
 write instead. The connector never writes with any of it: the only request it
 makes beyond reading is minting the installation token itself, and a write is
@@ -207,7 +203,7 @@ behalf mints an installation token from the app's private key
 minutes before it expires, so a poll over ten repositories mints once.
 
 The source's `config.repos` still bounds what is read, and must be a subset
-of what the installation was granted — the list is the factory's scope, the
+of what the installation was granted — the list is the workspace's scope, the
 installation is GitHub's. **Test connection** reports any repository listed
 in the source that the installation does not include, by name, so the fix
 is one click on GitHub's installation page or one line in the YAML.
@@ -245,7 +241,7 @@ Vocion cannot change the app's permissions; a person who administers the app
 does, under the app's settings on GitHub (**Permissions & events**), and every
 installation then asks its owner to accept the change.
 
-| Permission | SEO (publishing pages) | Software factory |
+| Permission | SEO (publishing pages) | Pipeline actions (`repo.*`) |
 |---|---|---|
 | Contents | Read and write | Read and write |
 | Pull requests | Read and write | Read and write |
@@ -257,8 +253,9 @@ installation then asks its owner to accept the change.
 
 SEO opens one branch and one pull request per page and reads the checks and
 the preview deployment on it; it never starts a workflow or edits one.
-**Actions** and **Workflows** write are only for the software factory, which
-starts and reruns workflows and may change workflow files. A deployment that
+**Actions** and **Workflows** write are only for the pipeline actions
+(`repo.rerun_failed_checks`, `repo.dispatch_pipeline`, `repo.open_pull`), which
+start and re-run workflows and may change a workflow file. A deployment that
 runs SEO alone should use an app without them, so the install screen asks the
 client's owner for no more than publishing needs.
 
@@ -318,7 +315,7 @@ Project (Connectors → Manage → **Scope**, or **Connect for this project** on
 the project's page). Its token then serves only that project's work: a chat
 scoped to the project, an SEO page or batch of it, a mission run started for
 it. Every other piece of work that reaches for one of its repositories — a
-pull request read, a repository page, the factory's `ghFor`, a publish — is
+pull request read, a repository page, a checks read (`ghFor`), a publish — is
 refused with the project named: "GitHub for example-org/northwind-site is
 connected for project Northwind Home Services, not for this work." A
 whole-workspace connection keeps serving every piece of work. The resolver is
@@ -358,7 +355,7 @@ and by a grant; a new run is recorded under the current id.
 | Action | What it does | Undo |
 |---|---|---|
 | `repo.comment_pull` | a comment on the pull request: the run report, why a check is red | deletes the comment |
-| `repo.submit_review` | a review — approve, request changes, comment — with findings inline on their lines; `record_verdict` proposes one for every verdict it records | dismisses an approval or a request for changes |
+| `repo.submit_review` | a review — approve, request changes, comment — with findings inline on their lines | dismisses an approval or a request for changes |
 | `repo.rerun_failed_checks` (`github.rerun_failed_jobs`) | re-runs the failed jobs of a red head once | cancels the re-run while it runs |
 | `repo.cancel_pipeline_run` | stops a run that should not be running: a duplicate deploy, a loop | starts the run again |
 | `repo.dispatch_pipeline` (`github.dispatch_workflow`) | starts a pipeline by hand: a deploy that should have run, a redeploy | cancels the run while it runs |
@@ -423,7 +420,7 @@ publishTargets:
   for a person. The Review card shows the target, the path, the branch, the
   title, the meta description, the page rendered, and the exact file. Approving
   writes one commit on `vocion/seo-<slug>-p<page record>` and opens its pull
-  request (`services/factory/githubChange.ts`, the same path `repo.open_pull`
+  request (`services/repo/github/change.ts`, the same path `repo.open_pull`
   uses). Publishing the same page again adds a commit to that pull request; a
   page from another batch with the same slug gets its own.
 - **No silent overwrite.** A file already at the path on the base branch is
@@ -505,5 +502,5 @@ An event that could not be dispatched holds the watermark back the same way.
 
 ## Related
 
-[Automation](../entities/automation.md) · [Source](../entities/source.md) · the
-software-factory plugin's `factory-ci-failure` automation
+[Automation](../entities/automation.md) · [Source](../entities/source.md) ·
+[GitLab](./gitlab.md)

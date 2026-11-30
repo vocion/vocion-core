@@ -52,7 +52,7 @@ vi.mock('@/libs/DB', () => {
   return { db: { select: () => chain } };
 });
 vi.mock('@/libs/tools/artifacts/media', () => ({ readMediaBytes: async (_org: string, url: string) => (url.includes('missing') ? null : { bytes: new Uint8Array([1, 2, 3]) }) }));
-vi.mock('@/services/factory/releaseAnnounce', () => ({ artifactImageBytes: async () => new Uint8Array([9]) }));
+vi.mock('@/services/artifacts/imageBytes', () => ({ artifactImageBytes: async () => new Uint8Array([9]) }));
 vi.mock('@/libs/surfaces/registry', () => ({ getSurface: (id: string) => (id === 'slack' ? { id: 'slack' } : undefined) }));
 vi.mock('@/services/ChatSurfaceService', () => ({
   postAnnouncementToChannel: async (_adapter: unknown, input: AnnouncementInput) => {

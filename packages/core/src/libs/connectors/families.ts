@@ -1,7 +1,7 @@
 /**
  * CONNECTOR FAMILIES — the kinds of system agents talk to, named for what
- * they are rather than for who sells them. The first three are the ones a
- * software factory talks to; `finance` and `people` are a business's books
+ * they are rather than for who sells them. The first three are the ones an
+ * engineering team works in; `finance` and `people` are a business's books
  * and its HR system of record.
  *
  * A `repo` is a code host: pull requests, checks, pipeline runs, reviews.

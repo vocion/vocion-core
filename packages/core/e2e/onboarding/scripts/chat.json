@@ -1,9 +1,9 @@
 {
   "turns": [
     {
-      "match": "answered] add software factory",
+      "match": "answered] turn on wiki",
       "steps": [],
-      "reply": "Software Factory is in."
+      "reply": "The wiki is on."
     },
     {
       "match": "answered] connect github",
@@ -48,9 +48,9 @@
           "args": {
             "steps": [
               {
-                "kind": "app",
-                "id": "software-factory",
-                "why": "Customer requests become fixes the asker hears about."
+                "kind": "plugin",
+                "id": "wiki",
+                "why": "So every agent answers customers from the same product facts and standing rules."
               },
               {
                 "kind": "connect",

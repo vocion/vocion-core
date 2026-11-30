@@ -17,7 +17,7 @@ vi.mock('@/services/personal/connections', () => ({
 
 const ACCOUNT = 'acct-starters';
 const HOME = 'proj-starters-home';
-const FACTORY = 'proj-starters-factory';
+const OPS = 'proj-starters-ops';
 const DANA = 'usr-starters-dana';
 
 const { db } = await import('@/libs/DB');
@@ -29,7 +29,7 @@ beforeAll(async () => {
   await db.insert(userSchema).values({ id: DANA, email: 'dana@northwind.example' });
   await db.insert(projectSchema).values([
     { id: HOME, accountId: ACCOUNT, slug: 'personal-starters', name: 'Personal', kind: 'personal', ownerUserId: DANA },
-    { id: FACTORY, accountId: ACCOUNT, slug: 'factory-starters', name: 'Northwind Factory', enabledPlugins: ['wiki', 'software-factory'] },
+    { id: OPS, accountId: ACCOUNT, slug: 'ops-starters', name: 'Northwind Ops', enabledPlugins: ['wiki', 'production-watch'] },
   ]);
 });
 
@@ -62,13 +62,13 @@ describe('a Personal workspace\'s starters', () => {
 
 describe('a shared workspace\'s starters come from its apps', () => {
   it('offers an app\'s starter only once what it needs is connected', async () => {
-    const without = (await starterInputs({ orgId: FACTORY, userId: DANA, credentials: { byConnectorSlug: {} } })).map(s => s.label);
+    const without = (await starterInputs({ orgId: OPS, userId: DANA, credentials: { byConnectorSlug: {} } })).map(s => s.label);
 
     expect(without).toContain('What does our wiki say about how we work?');
-    expect(without).not.toContain('What is the factory building right now?');
+    expect(without).not.toContain('Is anything broken in production?');
 
-    const withGithub = (await starterInputs({ orgId: FACTORY, userId: DANA, credentials: { byConnectorSlug: { github: { connected: true, broken: null } } } })).map(s => s.label);
+    const withSentry = (await starterInputs({ orgId: OPS, userId: DANA, credentials: { byConnectorSlug: { sentry: { connected: true, broken: null } } } })).map(s => s.label);
 
-    expect(withGithub).toContain('What is the factory building right now?');
+    expect(withSentry).toContain('Is anything broken in production?');
   });
 });

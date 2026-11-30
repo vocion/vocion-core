@@ -1,8 +1,9 @@
 import process from 'node:process';
 import { parseArgs } from 'node:util';
-import { and, eq, isNull, ne } from 'drizzle-orm';
+import { and, eq, gte, isNull, ne, sql } from 'drizzle-orm';
 import { db } from '@/libs/DB';
-import { accountMembershipSchema, agentSchema, apiTokenSchema, knowledgeSourceSchema, projectSchema, sourceSyncCheckpointSchema, userSchema } from '@/models/Schema';
+import { accountMembershipSchema, agentSchema, apiTokenSchema, knowledgeSourceSchema, projectSchema, sourceSyncCheckpointSchema, userActivityEventSchema, userSchema } from '@/models/Schema';
+import { CONNECTION_NEEDED_EVENT, TRIED_WINDOW_MS } from '@/services/connect/triedAndFailed';
 import 'dotenv/config';
 
 /**
@@ -14,7 +15,9 @@ import 'dotenv/config';
  *                     in each state the page words: Working (a crawl synced two
  *                     hours ago, read by an agent), Needs attention (Jira, never
  *                     signed in) and Paused (HubSpot) — and turn on an app
- *                     that needs GitHub, so one recommendation shows. Idempotent.
+ *                     that reads Sentry (Production Watch), whose agent tried
+ *                     Sentry this week, so Sentry is the first recommendation
+ *                     and shows with its reason. Idempotent.
  *   --mode revoke     Revoke the workspace's live credentials for one platform
  *                     (`--platform apollo`), the way the app itself revokes —
  *                     so the next load reads "access was revoked".
@@ -84,11 +87,29 @@ async function seedFixtures(orgId: string): Promise<void> {
   if (!agent) {
     await db.insert(agentSchema).values({ orgId, slug: 'support-lead', name: 'Support lead', systemPrompt: 'Answer from the Northwind docs.', connectorSources: ['northwind-docs'] });
   }
-  // An app that needs GitHub, so the page has a recommendation with a reason.
+  // An app that reads Sentry (its plugin recommends it), so the page has a
+  // recommendation with a reason.
   const [project] = await db.select({ enabledPlugins: projectSchema.enabledPlugins }).from(projectSchema).where(eq(projectSchema.id, orgId)).limit(1);
   const plugins = project?.enabledPlugins ?? [];
-  if (!plugins.includes('software-factory')) {
-    await db.update(projectSchema).set({ enabledPlugins: [...plugins, 'software-factory'] }).where(eq(projectSchema.id, orgId));
+  if (!plugins.includes('production-watch')) {
+    await db.update(projectSchema).set({ enabledPlugins: [...plugins, 'production-watch'] }).where(eq(projectSchema.id, orgId));
+  }
+  // "Reads it" alone ties Sentry with every connector the core app reads, and
+  // ties keep the registry's order, so it would sit below the three the page
+  // shows. Its on-call engineer having tried Sentry this week and failed puts
+  // it first (`triedAndFailed`); the reason the page gives is still the app's.
+  const [tried] = await db
+    .select({ id: userActivityEventSchema.id })
+    .from(userActivityEventSchema)
+    .where(and(
+      eq(userActivityEventSchema.orgId, orgId),
+      eq(userActivityEventSchema.eventType, CONNECTION_NEEDED_EVENT),
+      gte(userActivityEventSchema.createdAt, new Date(Date.now() - TRIED_WINDOW_MS / 2)),
+      sql`${userActivityEventSchema.metadata}->>'connector' = 'sentry'`,
+    ))
+    .limit(1);
+  if (!tried) {
+    await db.insert(userActivityEventSchema).values({ orgId, projectId: orgId, userId: 'system', agentSlug: 'on-call-engineer', eventType: CONNECTION_NEEDED_EVENT, metadata: { connector: 'sentry', tool: 'sentry_issue' } });
   }
   console.warn(`[connections fixtures] seeded workspace ${orgId}`);
 }

@@ -109,10 +109,10 @@ const row = (slug: string) => page.getByTestId('connected-section').element().qu
 
 describe('Connected', () => {
   it('is one row per connection: its status in words, who uses it and when it last synced', async () => {
-    renderList([source(1, 'web', { authKind: 'none' })], { usedBy: { web: ['Support lead', 'Software Factory'] } });
+    renderList([source(1, 'web', { authKind: 'none' })], { usedBy: { web: ['Support lead', 'Production Watch'] } });
 
     await expect.element(page.getByTestId('connection-status')).toHaveTextContent('Working');
-    await expect.element(page.getByText('Used by Support lead, Software Factory · Synced 2 hours ago')).toBeVisible();
+    await expect.element(page.getByText('Used by Support lead, Production Watch · Synced 2 hours ago')).toBeVisible();
     // A working connection has nothing to fix, so the row has no button but its menu.
     expect(row('web').querySelectorAll('button:not([data-testid="row-menu"])')).toHaveLength(1);
   });
@@ -252,7 +252,7 @@ describe('Connected', () => {
 
 describe('Recommended for this workspace', () => {
   const RECOMMENDED = [
-    { slug: 'github', name: 'GitHub', why: 'Software Factory needs it' },
+    { slug: 'github', name: 'GitHub', why: 'Production Watch reads it' },
     { slug: 'hubspot', name: 'HubSpot', why: 'Used in 2 other workspaces of your Org' },
     { slug: 'gmail', name: 'Gmail', why: 'Mail at northwind.example is hosted there' },
     { slug: 'zoom', name: 'Zoom', why: 'You named it' },
@@ -262,7 +262,7 @@ describe('Recommended for this workspace', () => {
     const { onConnectNew } = renderList([source(1, 'hubspot')], { recommended: RECOMMENDED });
     const section = page.getByTestId('recommended-section');
 
-    await expect.element(section.getByText('Software Factory needs it')).toBeVisible();
+    await expect.element(section.getByText('Production Watch reads it')).toBeVisible();
     expect(section.element().querySelectorAll('[data-recommended]')).toHaveLength(3);
     expect(section.element().textContent).not.toContain('HubSpot');
 

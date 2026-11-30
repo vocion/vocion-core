@@ -1436,7 +1436,7 @@ export const automationSchema = pgTable(
      */
     whenConfig: jsonb('when_config').$type<{ schedule?: string; timezone?: string; event?: string | string[]; filter?: Record<string, unknown>; maxFiresPer10m?: number }>().notNull(),
     /** `{workflow: '<slug>', input?}` | `{checkMission: '<slug>', prompt?}` (prompt = the authored execution orders for each check) | `{job: '<name>', input?}` (built-in server job). */
-    /** Also the run's words from the YAML — `label` ("Checked it live") and `doing` ("Checking it live") — which lists title its runs with (`libs/factory/runTitle.ts`). */
+    /** Also the run's words from the YAML — `label` ("Checked it live") and `doing` ("Checking it live") — which lists title its runs with (`libs/worker/runTitle.ts`). */
     doConfig: jsonb('do_config').$type<{ workflow?: string; checkMission?: string; job?: string; prompt?: string; requireTool?: string; input?: Record<string, unknown>; label?: string; doing?: string }>().notNull(),
     /** Owning agent slug. Nullable — `checkMission` inherits the owner from its mission; `job`/`workflow` set it here so the schedule rolls up to an agent. */
     ownerAgentSlug: text('owner_agent_slug'),
@@ -3709,13 +3709,13 @@ export const apiTokenSchema = pgTable(
     // TypeScript; `MANY_CREDENTIAL_PLATFORM_IDS` in
     // `src/libs/platforms/registry.ts` is the copy application code reads, and
     // `registry.test.ts` fails if this declaration, that list or the migration
-    // that last rebuilt the index drift apart. Migration 0153 is the current
+    // that last rebuilt the index drift apart. Migration 0237 is the current
     // one, and this predicate has to match it character for character in
     // membership — nothing applies the DDL from here, so a difference is
     // invisible until someone reads one and trusts it.
     uniqueIndex('api_token_org_platform_live_idx')
       .on(table.orgId, table.platform)
-      .where(sql`${table.revokedAt} is null and ${table.platform} not in ('vocion', 'granola', 'hubspot', 'jira', 'strapi', 'google', 'slack', 'zoom', 'rest', 'app-login')`),
+      .where(sql`${table.revokedAt} is null and ${table.platform} not in ('vocion', 'granola', 'hubspot', 'jira', 'strapi', 'google', 'slack', 'zoom', 'rest')`),
     // The two credential shapes must never mix. A `vocion` row carries a secret
     // hash, and either a complete set of encryption columns or none of them —
     // none being a token issued before minted tokens were stored encrypted.
@@ -5940,96 +5940,6 @@ export const routineRunSchema = pgTable(
     index('routine_run_batch_idx').on(table.batchId),
     index('routine_run_org_status_idx').on(table.orgId, table.status),
     index('routine_run_ledger_idx').on(table.orgId, table.routineId, table.idemKey),
-  ],
-);
-
-/**
- * The engine scoreboard (migration 0213, `services/factory/engineRun.ts`, ADR 0005): one row per
- * engineering run in one shape, whichever engine did it, so engines can be compared on the same
- * work. `source` is `factory` (from a worker_run, kept up to date as QA, merge and revert come in)
- * or `eval` (imported from the runner's eval harness). Facts only.
- */
-export const engineRunSchema = pgTable(
-  'engine_run',
-  {
-    id: serial('id').primaryKey(),
-    orgId: text('org_id').notNull(),
-    /** `factory` | `eval`. */
-    source: text('source').default('factory').notNull(),
-    /** The worker_run a factory row is read from; one row per run. */
-    workerRunId: integer('worker_run_id'),
-    /** An eval row's identity (`<label>:<case>:<run>`), so a re-import replaces it. */
-    evalKey: text('eval_key'),
-    /** `claude-cli` | `openhands` | … (packages/runner/src/engines). */
-    engine: text('engine').notNull(),
-    model: text('model'),
-    /** The seat (agent slug) that ran it. */
-    seat: text('seat'),
-    /** The router policy that chose the engine (`engineRouter.ts`), and its reason. */
-    routePolicy: text('route_policy'),
-    routeReason: text('route_reason'),
-    /** The engineering task record, and the feature (request) it serves. */
-    taskId: integer('task_id'),
-    requestId: integer('request_id'),
-    repo: text('repo'),
-    baseBranch: text('base_branch'),
-    riskClass: text('risk_class'),
-    /** The worker_run's status: `running` | `completed` | `failed` | `cancelled` | `lost`. */
-    status: text('status').notNull(),
-    startedAt: timestamp('started_at', { mode: 'date' }),
-    endedAt: timestamp('ended_at', { mode: 'date' }),
-    durationS: integer('duration_s'),
-    inputTokens: bigint('input_tokens', { mode: 'number' }).default(0).notNull(),
-    outputTokens: bigint('output_tokens', { mode: 'number' }).default(0).notNull(),
-    cacheReadTokens: bigint('cache_read_tokens', { mode: 'number' }).default(0).notNull(),
-    /** What the run cost, the worker's final account (`libs/worker/runCost.ts`). */
-    cents: integer('cents').default(0).notNull(),
-    prUrl: text('pr_url'),
-    checksPassed: integer('checks_passed'),
-    checksTotal: integer('checks_total'),
-    /** QA's verdict on the work: `approve` | `changes` | `reject`, null until there is one. */
-    qaVerdict: text('qa_verdict'),
-    /** A person accepted the work (the task settled `accepted`); null while it is open. */
-    accepted: boolean('accepted'),
-    merged: boolean('merged').default(false).notNull(),
-    reverted: boolean('reverted').default(false).notNull(),
-    /**
-     * Where the run's work ended up, the scoreboard's one word (`engineRun.ts` `outcomeOf`):
-     * `running` | `failed` | `cancelled` | `no_pr` | `pr_opened` | `qa_failed` | `qa_passed` |
-     * `accepted` | `rejected` | `merged` | `reverted` | `superseded`.
-     */
-    outcome: text('outcome').notNull(),
-    /** Which attempt at its task this was (1 = first), and how many more the task took after it. */
-    attempt: integer('attempt').default(1).notNull(),
-    retries: integer('retries').default(0).notNull(),
-    /** Tool calls the guard hooks refused, every pass summed. */
-    guardViolations: integer('guard_violations').default(0).notNull(),
-    /** The change's size: the complexity hint a dynamic router will read. */
-    filesTouched: integer('files_touched'),
-    linesAdded: integer('lines_added'),
-    linesRemoved: integer('lines_removed'),
-    /** `small` | `medium` | `large`, from files and lines (`complexityOf`). */
-    complexity: text('complexity'),
-    /**
-     * Who chose the run's engine, model and effort (ADR 0006): `static` (the
-     * ADR 0005 chain) or `jev`. A run Jev was asked about but could not decide
-     * is `static`, with `routeDetail.fallback` saying why.
-     */
-    routeSelector: text('route_selector'),
-    /**
-     * What Jev answered, when it was asked (`services/routing/route.ts`
-     * `RouteDetail`): its choice, confidence, effort, model build, latency,
-     * cost, the key's scope (`instance` | `workspace`, never the key), and
-     * whether it fell back and why.
-     */
-    routeDetail: jsonb('route_detail').$type<Record<string, unknown>>(),
-    createdAt: timestamp('created_at', { mode: 'date' }).defaultNow().notNull(),
-    updatedAt: timestamp('updated_at', { mode: 'date' }).defaultNow().notNull(),
-  },
-  table => [
-    uniqueIndex('engine_run_worker_run_idx').on(table.workerRunId),
-    uniqueIndex('engine_run_eval_key_idx').on(table.evalKey),
-    index('engine_run_org_engine_started_idx').on(table.orgId, table.engine, table.startedAt),
   ],
 );
 

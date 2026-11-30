@@ -77,7 +77,7 @@ describe('effective policy and the list', () => {
     expect(e).toMatchObject({ rung: 'execute-with-approval', riskTier: 'low', minConfidence: 0.85, policy: null, trustRule: null });
   });
 
-  it('reads a derived key with no rows as its action: low for a record write, high for a merge', async () => {
+  it('reads a derived key with no rows as its action: low for a record write, medium for a tracker comment', async () => {
     // `objects.update_meta.request` is registered under no such id. The tier
     // comes from `objects.update_meta` behind it; without that every object
     // type nobody wrote a rule for would read as an unknown, high-risk kind
@@ -87,32 +87,33 @@ describe('effective policy and the list', () => {
     expect(write.riskTier).toBe('low');
     expect(write.rung).toBe('execute-with-approval');
 
-    const merge = await svc.effectivePolicy(ORG, 'git.merge.docs');
+    const comment = await svc.effectivePolicy(ORG, 'tracker.comment.sensitive');
 
-    expect(merge.riskTier).toBe('high');
+    expect(comment.riskTier).toBe('medium');
 
     // A key that prefixes no registered action is what it always was.
     expect((await svc.effectivePolicy(ORG, 'nothing.registered.here')).riskTier).toBe('high');
   });
 
   it('governs a derived key with no rows of its own by the rule on its action, and lets the class override', async () => {
-    // One rule, "a merge is a person's": `git.merge` at approval. A proposal
-    // is keyed `git.merge.ui`, which has no row, so it reads the parent's.
-    await db.insert(trustRuleSchema).values({ orgId: ORG, actionId: 'git.merge', threshold: 1, enabled: 'false' });
+    // One rule, "a tracker comment is a person's": `tracker.comment` at
+    // approval. A proposal is keyed `tracker.comment.update`, which has no
+    // row, so it reads the parent's (`parentRuleGoverns`).
+    await db.insert(trustRuleSchema).values({ orgId: ORG, actionId: 'tracker.comment', threshold: 1, enabled: 'false' });
 
-    const ui = await svc.effectivePolicy(ORG, 'git.merge.ui');
+    const update = await svc.effectivePolicy(ORG, 'tracker.comment.update');
 
-    expect(ui).toMatchObject({ actionId: 'git.merge.ui', rung: 'execute-with-approval', riskTier: 'high', minConfidence: 1 });
-    expect(ui.trustRule?.actionId).toBe('git.merge');
+    expect(update).toMatchObject({ actionId: 'tracker.comment.update', rung: 'execute-with-approval', riskTier: 'medium', minConfidence: 1 });
+    expect(update.trustRule?.actionId).toBe('tracker.comment');
 
-    // A class with its own rule keeps it: docs may earn its way while the
-    // parent stays at approval.
-    await db.insert(trustRuleSchema).values({ orgId: ORG, actionId: 'git.merge.docs', threshold: 0.95, enabled: 'true' });
+    // A kind with its own rule keeps it: a completion may earn its way while
+    // the parent stays at approval.
+    await db.insert(trustRuleSchema).values({ orgId: ORG, actionId: 'tracker.comment.completion', threshold: 0.95, enabled: 'true' });
 
-    const docs = await svc.effectivePolicy(ORG, 'git.merge.docs');
+    const completion = await svc.effectivePolicy(ORG, 'tracker.comment.completion');
 
-    expect(docs.trustRule?.actionId).toBe('git.merge.docs');
-    expect(docs.minConfidence).toBe(0.95);
+    expect(completion.trustRule?.actionId).toBe('tracker.comment.completion');
+    expect(completion.minConfidence).toBe(0.95);
     // And a key that prefixes no registered action still reads as itself.
     expect((await svc.effectivePolicy(ORG, 'nothing.registered.here')).trustRule).toBeNull();
 

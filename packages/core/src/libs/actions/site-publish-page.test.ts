@@ -10,7 +10,7 @@ import { FIXTURE_BLOG_JSON, squarespaceFetch } from '@/libs/fixtures/squarespace
 type Rec = { id: number; title: string; typeSlug: string; meta: Record<string, unknown> };
 const records = new Map<number, Rec>();
 
-vi.mock('@/libs/actions/factory-dispatch', () => ({
+vi.mock('@/services/objects/recordMeta', () => ({
   readRecord: vi.fn(async (_org: string, id: number) => {
     const r = records.get(id);
     return r ? { id: r.id, title: r.title, typeId: 1, status: null, meta: r.meta, typeSlug: r.typeSlug, settled: null } : null;
@@ -33,7 +33,7 @@ vi.mock('@/services/ArtifactService', () => ({
 
 const openChangePull = vi.fn(async (_org: string, o: { repo: string; branch: string; files: Array<{ path: string; content: string }> }) => ({ repo: o.repo, url: `https://github.com/${o.repo}/pull/12`, number: 12, branch: o.branch, base: 'main', headSha: 'abc', created: true, paths: o.files.map(f => f.path) }));
 const discardChange = vi.fn(async () => ({ closed: true, branchDeleted: true, revertUrl: null, state: 'closed' }));
-vi.mock('@/services/factory/githubChange', () => ({ PAGE_BRANCH_PREFIX: 'vocion/seo-', openChangePull, discardChange, defaultBranch: vi.fn(async () => 'main') }));
+vi.mock('@/services/repo/github/change', () => ({ PAGE_BRANCH_PREFIX: 'vocion/seo-', openChangePull, discardChange, defaultBranch: vi.fn(async () => 'main') }));
 
 let login: Record<string, unknown> | undefined;
 vi.mock('@/services/SourceCredentialService', () => ({ getCredentialsForSource: vi.fn(async () => login) }));
@@ -99,7 +99,7 @@ vi.mock('@/services/seo/records', () => ({
 }));
 // GitHub, by path: the pull request, its head's statuses and checks, and the file at the page's path.
 let github: Record<string, { status: number; body?: unknown }> = {};
-vi.mock('@/services/factory/githubChecks', () => ({
+vi.mock('@/services/repo/github/checks', () => ({
   ghFor: vi.fn(async (_org: string, repo: string) => ({ owner: repo.split('/')[0], repo: repo.split('/')[1], token: 't' })),
   call: vi.fn(async (_gh: unknown, path: string) => {
     const key = Object.keys(github).find(k => path.startsWith(k));

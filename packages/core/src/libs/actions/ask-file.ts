@@ -55,7 +55,7 @@ const option = z.union([
     confidence: z.number().min(0).max(1).optional(),
     /**
      * What choosing it does: an action and its input, run as the person who
-     * chose it (e.g. `factory.dispatch_task` with the amended contract). A
+     * chose it (e.g. `objects.update_meta` with the amended fields). A
      * ruling whose options carry actions is answered AND carried out in one
      * press; one without is only an answer.
      */

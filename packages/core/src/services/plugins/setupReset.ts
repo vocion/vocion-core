@@ -157,7 +157,7 @@ export async function resetSetup(input: { orgId: string; pluginSlug: string; act
     const reason = `setup of ${manifest.name} was reset`;
     const byAgent = or(
       sql`${actionRunSchema.proposal}->>'agentSlug' in (${sql.join(agents.map(a => sql`${a}`), sql`, `)})`,
-      inArray(actionRunSchema.invokedBy, agents.flatMap(a => [`agent:${a}`, `factory:${a}`])),
+      inArray(actionRunSchema.invokedBy, agents.map(a => `agent:${a}`)),
     );
     const proposals = await db
       .select({ id: actionRunSchema.id })

@@ -3,7 +3,7 @@
  *
  *   - The switch writes who, when and why on the project row, and clears the
  *     three columns together on resume.
- *   - The guard refuses each of the four paths that start work the factory
+ *   - The guard refuses each of the four paths that start work the workspace
  *     does by itself: an automation fire (scheduled and event), a mission
  *     run, a worker run queued or claimed, and a gated action that is not a
  *     hand-off.
@@ -51,15 +51,15 @@ const { emitEvent } = await import('@/services/EventService');
 const workerRuns = await import('@/services/WorkerRunService');
 const { fromRepoRoot } = await import('@/libs/repo-root');
 
-const ORG = 'proj-factory';
-const ACCT = 'acct-factory';
-const CHRIS = { id: 'usr-chris', name: 'Chris' };
+const ORG = 'proj-northwind-ops';
+const ACCT = 'acct-northwind';
+const DANA = { id: 'usr-dana', name: 'Dana' };
 const AT = new Date('2026-09-21T15:14:00Z');
 
 async function seedWorkspace(): Promise<void> {
-  await db.insert(tenantAccountSchema).values({ id: ACCT, name: 'Squatch', slug: 'squatch' } as never).onConflictDoNothing();
-  await db.insert(projectSchema).values({ id: ORG, accountId: ACCT, slug: 'factory', name: 'Squatch Factory' } as never);
-  await db.insert(userSchema).values({ id: CHRIS.id, name: 'Chris', email: 'chris@example.com' } as never);
+  await db.insert(tenantAccountSchema).values({ id: ACCT, name: 'Northwind', slug: 'northwind' } as never).onConflictDoNothing();
+  await db.insert(projectSchema).values({ id: ORG, accountId: ACCT, slug: 'ops', name: 'Northwind Ops' } as never);
+  await db.insert(userSchema).values({ id: DANA.id, name: 'Dana', email: 'dana@northwind.example' } as never);
 }
 
 async function seedAutomation(slug: string, whenConfig: Record<string, unknown>): Promise<void> {
@@ -77,8 +77,8 @@ async function seedAutomation(slug: string, whenConfig: Record<string, unknown>)
  * Pull the switch, with the note the banner will show.
  * @param note
  */
-async function pull(note = 'holding the factory until the release goes out'): Promise<void> {
-  await pauseWorkspace(ORG, { by: CHRIS, note, now: AT });
+async function pull(note = 'holding the workspace until the release goes out'): Promise<void> {
+  await pauseWorkspace(ORG, { by: DANA, note, now: AT });
 }
 
 beforeEach(async () => {
@@ -107,20 +107,20 @@ afterEach(async () => {
 
 describe('pulling and lifting the switch', () => {
   it('writes who, when and why on the project row, and reads back with the name resolved', async () => {
-    const pause = await pauseWorkspace(ORG, { by: CHRIS, note: '  holding the factory  ', now: AT });
+    const pause = await pauseWorkspace(ORG, { by: DANA, note: '  holding the workspace  ', now: AT });
 
-    expect(pause).toEqual({ by: CHRIS, at: AT, note: 'holding the factory' });
+    expect(pause).toEqual({ by: DANA, at: AT, note: 'holding the workspace' });
 
     const [row] = await db.select().from(projectSchema).where(eq(projectSchema.id, ORG));
 
     expect(row!.pausedAt).toEqual(AT);
-    expect(row!.pausedBy).toBe('usr-chris');
-    expect(row!.pausedNote).toBe('holding the factory');
+    expect(row!.pausedBy).toBe('usr-dana');
+    expect(row!.pausedNote).toBe('holding the workspace');
 
     await expect(readWorkspacePauseWithName(ORG)).resolves.toEqual({
-      by: { id: 'usr-chris', name: 'Chris' },
+      by: { id: 'usr-dana', name: 'Dana' },
       at: AT,
-      note: 'holding the factory',
+      note: 'holding the workspace',
     });
   });
 
@@ -129,7 +129,7 @@ describe('pulling and lifting the switch', () => {
 
     const { lifted } = await resumeWorkspace(ORG, { by: { id: 'usr-other', name: 'Someone else' } });
 
-    expect(lifted).toEqual({ by: { id: 'usr-chris', name: 'Chris' }, at: AT, note: 'CRM sync is down' });
+    expect(lifted).toEqual({ by: { id: 'usr-dana', name: 'Dana' }, at: AT, note: 'CRM sync is down' });
 
     const [row] = await db.select().from(projectSchema).where(eq(projectSchema.id, ORG));
 
@@ -140,7 +140,7 @@ describe('pulling and lifting the switch', () => {
   });
 
   it('refuses a stop with no reason — the banner would have nothing to say', async () => {
-    await expect(pauseWorkspace(ORG, { by: CHRIS, note: '   ' })).rejects.toBeInstanceOf(WorkspacePauseStateError);
+    await expect(pauseWorkspace(ORG, { by: DANA, note: '   ' })).rejects.toBeInstanceOf(WorkspacePauseStateError);
   });
 
   it('refuses a second pause and a resume on a running workspace — a second operator learns the first got there', async () => {
@@ -148,9 +148,9 @@ describe('pulling and lifting the switch', () => {
 
     await expect(pull()).rejects.toThrow(/already paused/);
 
-    await resumeWorkspace(ORG, { by: CHRIS });
+    await resumeWorkspace(ORG, { by: DANA });
 
-    await expect(resumeWorkspace(ORG, { by: CHRIS })).rejects.toThrow(/not paused/);
+    await expect(resumeWorkspace(ORG, { by: DANA })).rejects.toThrow(/not paused/);
   });
 
   it('names an API token as itself, because no person is behind it in the moment', async () => {
@@ -172,7 +172,7 @@ describe('the guard refuses the four paths that start work', () => {
     expect((err as { code: string }).code).toBe('WORKSPACE_PAUSED');
     expect((err as Error).message).toContain('holding until the release goes out');
     expect((err as Error).message).toContain('a mission run will not start');
-    expect((err as Error).message).toContain('Chris');
+    expect((err as Error).message).toContain('Dana');
   });
 
   it('an automation that matches and cannot start leaves an error row, never nothing (2026-09-30, PR #140)', async () => {
@@ -219,7 +219,7 @@ describe('the guard refuses the four paths that start work', () => {
     const { runs } = await listAutomationRuns(ORG, { slug: 'wiki-debrief' });
 
     expect(runs[0]!.result).toMatchObject({ reason: 'workspace_paused' });
-    expect((runs[0]!.result as { detail: string }).detail).toContain('Chris');
+    expect((runs[0]!.result as { detail: string }).detail).toContain('Dana');
   });
 
   it('refuses a mission run', async () => {
@@ -232,10 +232,10 @@ describe('the guard refuses the four paths that start work', () => {
   });
 
   it('refuses a worker run at the queue and at the claim', async () => {
-    const queued = await workerRuns.createWorkerRun({ orgId: ORG, agentSlug: 'task-engineer', input: {} });
+    const queued = await workerRuns.createWorkerRun({ orgId: ORG, agentSlug: 'site-engineer', input: {} });
     await pull();
 
-    await expect(workerRuns.createWorkerRun({ orgId: ORG, agentSlug: 'task-engineer', input: {} }))
+    await expect(workerRuns.createWorkerRun({ orgId: ORG, agentSlug: 'site-engineer', input: {} }))
       .rejects
       .toBeInstanceOf(WorkspacePausedError);
     // The claim is the half that matters: the Fargate worker polls, so this
@@ -287,7 +287,7 @@ describe('what the switch deliberately allows', () => {
 
   it('lets a worker already mid-run finish and report, and records its completion raising no automation', async () => {
     await seedAutomation('wiki-debrief', { event: 'worker_run.completed' });
-    const run = await workerRuns.createWorkerRun({ orgId: ORG, agentSlug: 'task-engineer', input: {} });
+    const run = await workerRuns.createWorkerRun({ orgId: ORG, agentSlug: 'site-engineer', input: {} });
     const claimed = await workerRuns.claimWorkerRun({ orgId: ORG, id: run.id, workerId: 'w1' });
 
     expect(claimed.run.status).toBe('running');
@@ -312,28 +312,33 @@ describe('what the switch deliberately allows', () => {
     expect(runs.every(r => r.kind === 'skipped')).toBe(true);
   });
 
-  it('releases a hand-off action — a person doing the work by hand is not the factory', async () => {
+  it('releases a hand-off action — a person doing the work by hand is not the workspace running code', async () => {
     const { executeAction } = await import('@/services/ActionService');
-    const { getAction } = await import('@/libs/actions/registry');
-    const { isManualAction } = await import('@/libs/actions/manual');
-    // `deploy.provision` is a hand-off — a person performs it by hand, which is
-    // exactly why a paused workspace still releases it. (`git.merge` was the
-    // example until 2026-09-29, when approving it began merging the PR itself —
-    // so a paused workspace now refuses it like any other code that runs.)
-    const handoff = getAction('deploy.provision');
+    const { getAction, registerAction } = await import('@/libs/actions/registry');
+    const { isManualAction, manualAction } = await import('@/libs/actions/manual');
+    // No shipped action is a hand-off today, so one is registered here, built
+    // by the same helper a plugin's would be: a person performs it by hand,
+    // which is exactly why a paused workspace still releases it.
+    registerAction(manualAction({
+      id: 'pause_test.provision',
+      name: 'Provision infrastructure',
+      description: 'Create the ground a service runs on. Hand-off: a person applies the recipe, then marks it done.',
+      system: 'Deploy',
+      grant: 'engineering_write',
+    }));
 
-    expect(handoff && isManualAction(handoff)).toBe(true);
-    expect(isManualAction(getAction('git.merge'))).toBe(false);
+    expect(isManualAction(getAction('pause_test.provision'))).toBe(true);
+    expect(isManualAction(getAction('mission.update_notes'))).toBe(false);
 
     const [run] = await db.insert(actionRunSchema).values({
       orgId: ORG,
-      actionId: 'deploy.provision',
+      actionId: 'pause_test.provision',
       status: 'pending',
       input: { title: 'Provision the bucket', summary: 'A new bucket.', recipe: 'terraform apply' },
     } as never).returning();
     await pull();
 
-    const result = await executeAction(run!.id, ORG, { reviewedBy: CHRIS.id });
+    const result = await executeAction(run!.id, ORG, { reviewedBy: DANA.id });
 
     expect(result.status).toBe('awaiting_execution');
   });
@@ -347,13 +352,13 @@ describe('resuming restores per-automation state exactly', () => {
     await seedAutomation('nightly-sweep', { schedule: '0 3 * * *' });
 
     // Two were paused last week, one each way, for their own reasons.
-    await pauseAutomation(ORG, 'wiki-debrief', { by: CHRIS, note: 'noisy since the 20th' });
-    await pauseAutomation(ORG, 'nightly-sweep', { by: CHRIS, note: 'CRM sync' });
+    await pauseAutomation(ORG, 'wiki-debrief', { by: DANA, note: 'noisy since the 20th' });
+    await pauseAutomation(ORG, 'nightly-sweep', { by: DANA, note: 'CRM sync' });
 
     const before = await automationPauseSnapshot();
 
     await pull();
-    await resumeWorkspace(ORG, { by: CHRIS });
+    await resumeWorkspace(ORG, { by: DANA });
 
     // Byte for byte the same: the workspace pause never wrote to an
     // automation, so there was nothing to restore and nothing to lose.
@@ -372,7 +377,7 @@ describe('resuming restores per-automation state exactly', () => {
 
     await expect(beginAutomationFire(ORG, 'pr-debrief')).rejects.toBeInstanceOf(WorkspacePausedError);
 
-    await resumeWorkspace(ORG, { by: CHRIS });
+    await resumeWorkspace(ORG, { by: DANA });
     const fired = await beginAutomationFire(ORG, 'pr-debrief');
 
     expect(fired.automationRunId).toEqual(expect.any(Number));
@@ -401,7 +406,7 @@ describe('workspace:apply', () => {
     await pull('holding for the release');
     // Whatever else an apply rewrites, the three columns are untouched:
     // simulated here as the applier's own update, column for column.
-    await db.update(projectSchema).set({ goal: 'ship the release', leadAgentSlug: 'factory-lead' }).where(eq(projectSchema.id, ORG));
+    await db.update(projectSchema).set({ goal: 'ship the release', leadAgentSlug: 'ops-lead' }).where(eq(projectSchema.id, ORG));
 
     await expect(readWorkspacePauseWithName(ORG)).resolves.toMatchObject({ note: 'holding for the release' });
   });

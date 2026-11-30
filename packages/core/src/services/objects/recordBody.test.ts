@@ -12,8 +12,8 @@
  *     equal to N's fields;
  *   - (Change is the artifact gesture: `tools/recordArtifactPath.test.ts`.)
  *
- * The object type is the software factory's request shape, trimmed; every
- * name is fictional.
+ * The object type is a fictional request shape: prose fields, an acceptance
+ * list and a few facts. Every name is fictional.
  */
 import type { MarkdownSpec } from '@/libs/cards/specs';
 import type { Principal } from '@/services/authz';

@@ -1,0 +1,124 @@
+import type { PageField, PageRow } from './pages';
+import { describe, expect, it } from 'vitest';
+import { computeStat, formatDuration, isZeroFigure, PageManifestSchema, resolveField, tableLayout } from './pages';
+
+// What a list page's rows can say and where its pins go: a field reaching
+// into nested meta, the money and link formats, and the `link` archetype that
+// pins a core route under a plugin's own label.
+
+describe('a list field', () => {
+  it('reaches into nested meta by dot path', () => {
+    const row = { id: 7, title: 'shipment', status: 'completed', createdAt: null, meta: { cents: 13, result: { url: 'https://example.test/orders/1', branch: 'orders/order-9' }, input: { order: { id: 9 } } } };
+
+    expect(resolveField(row, 'meta.result.url')).toBe('https://example.test/orders/1');
+    expect(resolveField(row, 'meta.result.branch')).toBe('orders/order-9');
+    expect(resolveField(row, 'meta.input.order.id')).toBe(9);
+    expect(resolveField(row, 'meta.cents')).toBe(13);
+  });
+
+  it('accepts the money and link formats', () => {
+    const page = PageManifestSchema.safeParse({ slug: 'log', title: 'Log', archetype: 'list', source: { kind: 'objects', objectType: 'shipment' }, fields: [{ key: 'cents', from: 'meta.cents', format: 'money' }, { key: 'order', from: 'meta.result.url', format: 'link' }] });
+
+    expect(page.success).toBe(true);
+  });
+});
+
+describe('the link archetype', () => {
+  it('needs an href, and nothing else', () => {
+    const ok = PageManifestSchema.safeParse({ slug: 'team-report', title: 'Team report', archetype: 'link', href: '/dashboard/team-report', nav: { section: 'Finance' } });
+    const missing = PageManifestSchema.safeParse({ slug: 'team-report', title: 'Team report', archetype: 'link' });
+
+    expect(ok.success).toBe(true);
+    expect(missing.success).toBe(false);
+    expect(!missing.success && missing.error.issues[0]?.path).toEqual(['href']);
+  });
+});
+
+// Three things every list page has: views, a stat that disappears when it is
+// zero, and a field that is evidence rather than a column.
+
+describe('views', () => {
+  const base = { slug: 'shipments', title: 'Shipments', archetype: 'list' as const, source: { kind: 'objects' as const, objectType: 'shipment' } };
+
+  it('takes filters or an href, never both, and the first is the default', () => {
+    const ok = PageManifestSchema.safeParse({
+      ...base,
+      views: [
+        { key: 'all', label: 'All' },
+        { key: 'late', label: 'Late', filters: [{ field: 'meta.state', op: 'eq', value: 'late' }] },
+        { key: 'archive', label: 'Archive', href: '/dashboard/p/shipments-archive' },
+      ],
+    });
+
+    expect(ok.success).toBe(true);
+    expect(ok.success && ok.data.views?.[0]).toMatchObject({ key: 'all' });
+    expect(PageManifestSchema.safeParse({
+      ...base,
+      views: [{ key: 'all', label: 'All' }, { key: 'x', label: 'X', href: '/a', filters: [{ field: 'status', op: 'exists' }] }],
+    }).success).toBe(false);
+  });
+
+  it('refuses a default that is a link away from the page, and a duplicate key', () => {
+    expect(PageManifestSchema.safeParse({
+      ...base,
+      views: [{ key: 'archive', label: 'Archive', href: '/dashboard/p/shipments-archive' }, { key: 'all', label: 'All' }],
+    }).success).toBe(false);
+    expect(PageManifestSchema.safeParse({
+      ...base,
+      views: [{ key: 'all', label: 'All' }, { key: 'all', label: 'Again' }],
+    }).success).toBe(false);
+  });
+
+  it('belongs to the archetypes that have rows to narrow', () => {
+    const views = [{ key: 'all', label: 'All' }, { key: 'late', label: 'Late', filters: [{ field: 'status', op: 'exists' }] }];
+
+    expect(PageManifestSchema.safeParse({ slug: 'notes', title: 'Notes', archetype: 'markdown', views }).success).toBe(false);
+  });
+});
+
+describe('a stat that is only worth a tile when it happened', () => {
+  it('is left off the page at zero and drawn otherwise', () => {
+    const lost: PageRow[] = [];
+    const stat = { label: 'Lost', kind: 'count' as const, threshold: undefined, where: undefined, suffix: undefined, format: 'number' as const, hideWhenZero: true, field: undefined };
+
+    expect(isZeroFigure(computeStat(lost, stat))).toBe(true);
+    expect(isZeroFigure(computeStat([{ id: 1, title: 'a', status: 'lost', createdAt: null, meta: {} }], stat))).toBe(false);
+    expect(isZeroFigure('$0.00')).toBe(true);
+    expect(isZeroFigure('0%')).toBe(true);
+    expect(isZeroFigure('$12.34')).toBe(false);
+  });
+});
+
+describe('a field that is evidence rather than a column', () => {
+  // `hideWhenEmpty` off on purpose: this suite is about detail-vs-column, and
+  // its rows carry no meta, so the empty rule (#555) drops every field before
+  // the assertion can see where it landed.
+  const f = (over: Partial<PageField> & Pick<PageField, 'key'>): PageField => ({ label: over.key, format: 'text', total: false, priority: 1, hideWhenConstant: false, detail: false, hideWhenEmpty: false, ...over });
+
+  it('is kept out of the table and handed to the row', () => {
+    const fields = [f({ key: 'headline' }), f({ key: 'cost', format: 'money' }), f({ key: 'tokens', detail: true }), f({ key: 'lease', detail: true })];
+    const rows: PageRow[] = [{ id: 1, title: 't', status: null, createdAt: null, meta: { cost: 100 } }];
+    const layout = tableLayout(rows, fields, { field: 'headline', subtitle: [] });
+
+    expect(layout.columns.map(c => c.key)).toEqual(['cost']);
+    expect(layout.details.map(c => c.key)).toEqual(['tokens', 'lease']);
+  });
+
+  it('is not smuggled back in through the subtitle', () => {
+    const fields = [f({ key: 'headline' }), f({ key: 'lease', detail: true })];
+    const layout = tableLayout([{ id: 1, title: 't', status: null, createdAt: null, meta: {} }], fields, { field: 'headline', subtitle: ['lease'] });
+
+    expect(layout.subtitle).toEqual([]);
+    expect(layout.details.map(c => c.key)).toEqual(['lease']);
+  });
+});
+
+describe('a duration', () => {
+  it('reads as the length a person compares runs by', () => {
+    expect(formatDuration(43)).toBe('43s');
+    expect(formatDuration(116)).toBe('1m 56s');
+    expect(formatDuration(1105)).toBe('18m 25s');
+    expect(formatDuration(7440)).toBe('2h 4m');
+    expect(formatDuration(0)).toBe('0s');
+  });
+});

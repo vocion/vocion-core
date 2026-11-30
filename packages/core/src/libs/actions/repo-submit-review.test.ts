@@ -9,7 +9,7 @@ const submitReview = vi.fn(async () => ({ reviewId: 9001, url: 'https://github.c
 const dismissReview = vi.fn(async () => undefined);
 const provider = { kind: 'github', label: 'GitHub', parsePullRef: (url: string) => (url.includes('/pull/') ? { repo: 'Acme/northwind-core', number: 7, url } : null), submitReview, dismissReview };
 vi.mock('@/services/repo/provider', () => ({ repoProviderFor: vi.fn(async () => provider) }));
-vi.mock('@/services/factory/environments', () => ({ noteOnRecord: vi.fn(async () => undefined) }));
+vi.mock('@/services/objects/recordMeta', () => ({ noteOnRecord: vi.fn(async () => undefined) }));
 
 const { repoSubmitReviewAction: action } = await import('./repo-submit-review');
 const url = 'https://github.com/Acme/northwind-core/pull/7';

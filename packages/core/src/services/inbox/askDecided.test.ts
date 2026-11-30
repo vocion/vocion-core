@@ -10,24 +10,24 @@ import { askDecidedPayload, listenersFor, statusForDecision } from './askDecided
 const ask = {
   id: 41,
   kind: 'recommendation',
-  agentSlug: 'product-manager',
-  teamSlug: 'software-factory',
+  agentSlug: 'growth-lead',
+  teamSlug: 'growth-loop',
   groupKey: null,
   sourceRef: 'action_run:9001',
-  objectRefs: [{ type: 'request', id: '7' }],
+  objectRefs: [{ type: 'growth_brief', id: '7' }],
 };
 
 describe('what an answer starts', () => {
-  it('matches the factory decision automation on the PM\'s recommendation, for every answer', () => {
+  it('matches the growth decision automation on the lead\'s recommendation, for every answer', () => {
     const got = listenersFor(ask, ['approve', 'reject', 'done'], [
-      { name: 'A build decision landed', event: 'ask.decided', filter: { agentSlug: 'product-manager', kind: 'recommendation' } },
+      { name: 'A brief decision landed', event: 'ask.decided', filter: { agentSlug: 'growth-lead', kind: 'recommendation' } },
       { name: 'Merge landed', event: 'pr.merged', filter: {} },
     ]);
 
     expect(got).toEqual({
-      approve: ['A build decision landed'],
-      reject: ['A build decision landed'],
-      done: ['A build decision landed'],
+      approve: ['A brief decision landed'],
+      reject: ['A brief decision landed'],
+      done: ['A brief decision landed'],
     });
   });
 
@@ -41,7 +41,7 @@ describe('what an answer starts', () => {
 
   it('finds nothing for an ask filed by a person in chat, with no asking agent', () => {
     const got = listenersFor({ ...ask, kind: 'ruling', agentSlug: null, teamSlug: null }, ['approve'], [
-      { name: 'A build decision landed', event: 'ask.decided', filter: { agentSlug: 'product-manager', kind: 'recommendation' } },
+      { name: 'A brief decision landed', event: 'ask.decided', filter: { agentSlug: 'growth-lead', kind: 'recommendation' } },
     ]);
 
     expect(got).toEqual({ approve: [] });
@@ -56,11 +56,11 @@ describe('what an answer starts', () => {
       status: 'approved',
       decision: 'approve',
       followUp: false,
-      agentSlug: 'product-manager',
-      teamSlug: 'software-factory',
+      agentSlug: 'growth-lead',
+      teamSlug: 'growth-loop',
       groupKey: null,
       sourceRef: 'action_run:9001',
-      objectRefs: [{ type: 'request', id: '7' }],
+      objectRefs: [{ type: 'growth_brief', id: '7' }],
       decidedBy: 'usr-1',
       decidedAt: '2026-09-29T15:00:00.000Z',
     });

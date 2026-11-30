@@ -41,7 +41,7 @@ export function notificationTools(config: McpConfig, identity?: { userId: string
     {
       name: 'notifications_list',
       title: 'List my notifications',
-      description: 'Your notifications in this workspace, newest first: kind, title, body, the link it opens, the record it is about, read or not, and each channel\'s delivery state (sent, pending with the retry reason, failed or skipped with why). Only declared kinds ever notify — for the software factory, "needs a person" and "released". Same as GET /api/v1/notifications.',
+      description: 'Your notifications in this workspace, newest first: kind, title, body, the link it opens, the record it is about, read or not, and each channel\'s delivery state (sent, pending with the retry reason, failed or skipped with why). Only declared kinds ever notify — for Production Watch, "incident". Same as GET /api/v1/notifications.',
       inputSchema: {
         unread: z.boolean().optional().describe('Only unread ones.'),
         limit: z.number().int().min(1).max(100).optional(),

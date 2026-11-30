@@ -4,13 +4,14 @@ import { expect, test } from '@playwright/test';
 import { ADMIN, seedDecisionsWorkspace } from './support/seed';
 
 /**
- * "SETUP MY SOFTWARE FACTORY", ON A PHONE — the founder's run, 2026-10-09:
- * "I am confused with two prompts in different areas with diff load in and
- * scroll behavior."
+ * SETTING AN APP UP, ON A PHONE — from the founder's run, 2026-10-09: "I am
+ * confused with two prompts in different areas with diff load in and scroll
+ * behavior."
  *
  * A tracker review waits on the person outside any conversation (filed over
- * the API, as an integration files one). The person types the line on an
- * iPhone-sized screen; the scripted lead asks one Decision. Asserted:
+ * the API, as an integration files one). The person types "set up my finance
+ * app" on an iPhone-sized screen; the scripted lead asks one Decision (which
+ * entities Finance keeps the books for). Asserted:
  *
  * - the review never docks by itself — not the moment they send, not while
  *   the turn runs, not beside the lead's own question;
@@ -26,7 +27,7 @@ import { ADMIN, seedDecisionsWorkspace } from './support/seed';
  */
 
 const SHOTS = process.env.DECISIONS_SHOTS;
-const QUESTION = 'Which repositories should the factory include?';
+const QUESTION = 'Which entities should Finance keep the books for?';
 const REVIEW = 'Review NW-142: approve the login-timeout fix for release?';
 const PORTRAIT = { width: 390, height: 844 };
 const LANDSCAPE = { width: 844, height: 390 };
@@ -84,7 +85,7 @@ test('the setup Decision docks alone, readable and reachable on a phone; what wa
   await expect(box).toBeVisible({ timeout: 120_000 });
 
   await box.tap();
-  await box.fill('setup my software factory');
+  await box.fill('set up my finance app');
   await page.getByRole('button', { name: 'Send message' }).last().tap();
 
   // The moment it is sent, and all the while the lead answers: no review card.
@@ -110,7 +111,7 @@ test('the setup Decision docks alone, readable and reachable on a phone; what wa
 
   expect(await onScreen(page, card.getByTestId('decision-head'))).toBe(true);
   expect(await onScreen(page, card.getByTestId('decision-submit'))).toBe(true);
-  expect(await onScreen(page, card.getByRole('option', { name: /Northwind API/ }))).toBe(true);
+  expect(await onScreen(page, card.getByRole('option', { name: /Northwind Trading/ }))).toBe(true);
   expect(await onScreen(page, box)).toBe(true);
 
   await shot(page, '02-docked');
@@ -153,10 +154,10 @@ test('the setup Decision docks alone, readable and reachable on a phone; what wa
 
   // Answered by touch: the turn lands, and nothing is docked for the review
   // (the waiting chip is off, WAITING_NUDGE_ENABLED; Review keeps the count).
-  await page.getByRole('dialog', { name: QUESTION }).getByRole('option', { name: /Northwind API/ }).tap();
+  await page.getByRole('dialog', { name: QUESTION }).getByRole('option', { name: /Northwind Trading/ }).tap();
   await page.getByRole('dialog', { name: QUESTION }).getByTestId('decision-submit').tap();
 
-  await expect(page.getByText('Including the Northwind API.')).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByText('Filing Northwind Trading LLC first.')).toBeVisible({ timeout: 120_000 });
   await expect(page.getByRole('button', { name: 'Stop generating' })).toBeHidden({ timeout: 60_000 });
   await expect(page.getByTestId('waiting-nudge')).toHaveCount(0);
   await expect(review).toHaveCount(0);

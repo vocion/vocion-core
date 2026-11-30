@@ -34,8 +34,8 @@ not published to npm — you install it by cloning this repository and running i
 getting fixes. Every release is a git tag (`v5.y.z`, `v4.y.z`) on its line, and an installation pins
 a release's commit, never a moving branch head.
 
-To stay on 4.x, pin a `v4.y.z` commit from the `4.x` branch, set `VOCION_RUNNER_IMAGE` to that
-commit's runner (`sha-…`, or `:4.x`), and point any pin-bumping automation at `4.x` or `latest-4`.
+To stay on 4.x, pin a `v4.y.z` commit from the `4.x` branch and point any pin-bumping automation
+at `4.x` or `latest-4`.
 The exact commands are in [`docs/deployment/release-lines.md`](./docs/deployment/release-lines.md).
 
 ## What this is

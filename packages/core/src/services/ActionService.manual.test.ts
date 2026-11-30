@@ -1,24 +1,61 @@
 /**
  * Hand-off actions against PGlite: the state machine (pending → released →
  * done | rejected), nothing executed in-process at any step, and the trust
- * rules the factory ships binding to the registered ids — including the one
- * merge id earning per risk class.
+ * rules binding to the registered ids — including one id earning per class
+ * when the kind derives its ladder key from its input.
+ *
+ * No shipped action is a hand-off today, so the kinds are registered here,
+ * built by the same `manualAction` helper a plugin's would be.
  */
 import type { Principal } from '@/services/authz';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 vi.mock('@/libs/DB');
 
 const { db } = await import('@/libs/DB');
 const { actionRunSchema, autonomyPolicySchema, trustRuleSchema } = await import('@/models/Schema');
-const { getAction } = await import('@/libs/actions/registry');
+const { getAction, registerAction } = await import('@/libs/actions/registry');
+const { manualAction } = await import('@/libs/actions/manual');
 const { completeAction, executeAction, proposeAction, rejectAction } = await import('@/services/ActionService');
 const { eq } = await import('drizzle-orm');
 
 const ORG = 'org_handoff';
 
+/** Irreversible: a queue that is billed from the moment it exists. */
+registerAction(manualAction({
+  id: 'handoff_test.provision',
+  name: 'Provision infrastructure',
+  description: 'Create the ground a service runs on. Hand-off: a person applies the recipe, then marks it done.',
+  system: 'Deploy',
+  grant: 'engineering_write',
+}));
+
+/** Reversible: a branch is deleted with one command. */
+registerAction(manualAction({
+  id: 'handoff_test.push_branch',
+  name: 'Push a branch',
+  description: 'Push a branch to the shared remote so a person can read the diff. Hand-off: marked done when pushed.',
+  system: 'Git',
+  grant: 'engineering_write',
+  reversible: true,
+}));
+
+/** One id, a ledger per class: the rule and the ledger key on `handoff_test.change.<riskClass>`. */
+registerAction(manualAction({
+  id: 'handoff_test.change',
+  name: 'Apply a change',
+  description: 'Apply a reviewed change. Carries a riskClass; the trust rule keys on handoff_test.change.<riskClass>.',
+  system: 'Git',
+  grant: 'engineering_write',
+  extend: { riskClass: z.enum(['docs', 'ui', 'schema']) },
+  extraFields: input => [{ label: 'Risk class', value: input.riskClass }],
+  policyKeyFor: input => `handoff_test.change.${input.riskClass}`,
+  parentRuleGoverns: true,
+}));
+
 function agent(): Principal {
-  return { kind: 'agent', id: 'agent:factory-lead', grants: ['factory_write'], autonomy: 2, scope: { orgId: ORG } };
+  return { kind: 'agent', id: 'agent:ops-lead', grants: ['engineering_write'], autonomy: 2, scope: { orgId: ORG } };
 }
 
 const recipe = { title: 'Provision the staging queue', summary: 'The ingestion lead needs a queue before the next task can run.', recipe: 'aws sqs create-queue --queue-name vocion-staging-ingest', evidence: ['https://example.test/task/17'] };
@@ -66,17 +103,17 @@ afterAll(async () => {
 
 describe('a hand-off action', () => {
   it('is proposed like any other kind and lands pending', async () => {
-    const out = await propose('deploy.provision', 0.9);
+    const out = await propose('handoff_test.provision', 0.9);
 
     expect(out).toMatchObject({ status: 'pending', outcome: 'created' });
-    expect((await readRun(out.runId)).actionId).toBe('deploy.provision');
+    expect((await readRun(out.runId)).actionId).toBe('handoff_test.provision');
   });
 
   it('approving releases it — awaiting_execution, decided by the approver, nothing run', async () => {
-    const execute = vi.spyOn(getAction('deploy.provision')!, 'execute');
-    const out = await propose('deploy.provision', 0.9);
+    const execute = vi.spyOn(getAction('handoff_test.provision')!, 'execute');
+    const out = await propose('handoff_test.provision', 0.9);
 
-    const released = await executeAction(out.runId, ORG, { reviewedBy: 'usr_chris' });
+    const released = await executeAction(out.runId, ORG, { reviewedBy: 'usr_owner' });
 
     expect(released.status).toBe('awaiting_execution');
     expect(execute).not.toHaveBeenCalled();
@@ -84,20 +121,20 @@ describe('a hand-off action', () => {
     const row = await readRun(out.runId);
 
     expect(row.status).toBe('awaiting_execution');
-    expect(row.decidedBy).toBe('usr_chris');
+    expect(row.decidedBy).toBe('usr_owner');
     expect(row.decidedAt).toBeInstanceOf(Date);
     expect(row.executedAt).toBeNull();
-    expect(row.result).toMatchObject({ handoff: { releasedBy: 'usr_chris' } });
+    expect(row.result).toMatchObject({ handoff: { releasedBy: 'usr_owner' } });
     expect(typeof (row.result as { handoff: { releasedAt: string } }).handoff.releasedAt).toBe('string');
 
     execute.mockRestore();
   });
 
   it('marking it done records who, when, the note and the result URL', async () => {
-    const out = await propose('deploy.provision', 0.9);
-    await executeAction(out.runId, ORG, { reviewedBy: 'usr_chris' });
+    const out = await propose('handoff_test.provision', 0.9);
+    await executeAction(out.runId, ORG, { reviewedBy: 'usr_owner' });
 
-    const done = await completeAction(out.runId, ORG, { by: 'token:ci', note: 'applied from the runner', resultUrl: 'https://example.test/queues/vocion-staging-ingest' });
+    const done = await completeAction(out.runId, ORG, { by: 'token:ci', note: 'applied from the pipeline', resultUrl: 'https://example.test/queues/vocion-staging-ingest' });
 
     expect(done.status).toBe('done');
 
@@ -106,50 +143,50 @@ describe('a hand-off action', () => {
     expect(row.status).toBe('done');
     expect(row.executedAt).toBeInstanceOf(Date);
     // The approver's decision stands; the doer is recorded on the execution.
-    expect(row.decidedBy).toBe('usr_chris');
+    expect(row.decidedBy).toBe('usr_owner');
     expect(row.result).toMatchObject({
-      handoff: { releasedBy: 'usr_chris' },
-      executed: { by: 'token:ci', note: 'applied from the runner', resultUrl: 'https://example.test/queues/vocion-staging-ingest' },
+      handoff: { releasedBy: 'usr_owner' },
+      executed: { by: 'token:ci', note: 'applied from the pipeline', resultUrl: 'https://example.test/queues/vocion-staging-ingest' },
     });
   });
 
   it('cannot be marked done before it is released, or twice, or when it runs in-process', async () => {
-    const out = await propose('deploy.provision', 0.9);
+    const out = await propose('handoff_test.provision', 0.9);
 
-    await expect(completeAction(out.runId, ORG, { by: 'usr_chris' })).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await expect(completeAction(out.runId, ORG, { by: 'usr_owner' })).rejects.toMatchObject({ code: 'INVALID_STATE' });
 
-    await executeAction(out.runId, ORG, { reviewedBy: 'usr_chris' });
-    await completeAction(out.runId, ORG, { by: 'usr_chris' });
+    await executeAction(out.runId, ORG, { reviewedBy: 'usr_owner' });
+    await completeAction(out.runId, ORG, { by: 'usr_owner' });
 
-    await expect(completeAction(out.runId, ORG, { by: 'usr_chris' })).rejects.toMatchObject({ code: 'INVALID_STATE' });
-    await expect(completeAction(out.runId, 'org_other', { by: 'usr_chris' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(completeAction(out.runId, ORG, { by: 'usr_owner' })).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await expect(completeAction(out.runId, 'org_other', { by: 'usr_owner' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
 
     // An in-process kind has nothing to mark done by hand.
     const [wiki] = await db.insert(actionRunSchema).values({ orgId: ORG, actionId: 'wiki.write_page', input: {}, status: 'awaiting_execution' }).returning({ id: actionRunSchema.id });
 
-    await expect(completeAction(wiki!.id, ORG, { by: 'usr_chris' })).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await expect(completeAction(wiki!.id, ORG, { by: 'usr_owner' })).rejects.toMatchObject({ code: 'INVALID_STATE' });
   });
 
   it('rejects as today — before release, and after it when the work could not be done', async () => {
-    const a = await propose('credentials.write', 0.9);
-    await rejectAction(a.runId, ORG, 'not this key', { reviewedBy: 'usr_chris' });
+    const a = await propose('handoff_test.provision', 0.9);
+    await rejectAction(a.runId, ORG, 'not this queue', { reviewedBy: 'usr_owner' });
 
-    expect(await readRun(a.runId)).toMatchObject({ status: 'rejected', error: 'not this key', decidedBy: 'usr_chris' });
+    expect(await readRun(a.runId)).toMatchObject({ status: 'rejected', error: 'not this queue', decidedBy: 'usr_owner' });
 
-    const b = await propose('credentials.write', 0.9, { ...recipe, title: 'Rotate the deploy key' });
-    await executeAction(b.runId, ORG, { reviewedBy: 'usr_chris' });
-    await rejectAction(b.runId, ORG, 'the vault refused the write', { reviewedBy: 'usr_chris' });
+    const b = await propose('handoff_test.provision', 0.9, { ...recipe, title: 'Provision the replay queue' });
+    await executeAction(b.runId, ORG, { reviewedBy: 'usr_owner' });
+    await rejectAction(b.runId, ORG, 'the account refused the create', { reviewedBy: 'usr_owner' });
 
-    expect(await readRun(b.runId)).toMatchObject({ status: 'rejected', error: 'the vault refused the write' });
-    await expect(completeAction(b.runId, ORG, { by: 'usr_chris' })).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    expect(await readRun(b.runId)).toMatchObject({ status: 'rejected', error: 'the account refused the create' });
+    await expect(completeAction(b.runId, ORG, { by: 'usr_owner' })).rejects.toMatchObject({ code: 'INVALID_STATE' });
   });
 });
 
-describe('the factory trust rules bind to the registered ids', () => {
-  it('deploy.provision cannot auto-approve at confidence 1.0 when the rule says approval', async () => {
-    await rule('deploy.provision', { rung: 'execute-with-approval', risk: 'high', above: 1, enabled: false });
+describe('trust rules bind to a hand-off\'s registered id', () => {
+  it('cannot auto-approve at confidence 1.0 when the rule says approval', async () => {
+    await rule('handoff_test.provision', { rung: 'execute-with-approval', risk: 'high', above: 1, enabled: false });
 
-    const out = await propose('deploy.provision', 1);
+    const out = await propose('handoff_test.provision', 1);
 
     expect(out.status).toBe('pending');
 
@@ -161,66 +198,43 @@ describe('the factory trust rules bind to the registered ids', () => {
   });
 
   it('with no rule at all, an irreversible hand-off still asks — even at 1.0', async () => {
-    const out = await propose('deploy.release', 1);
+    const out = await propose('handoff_test.provision', 1);
 
     expect(out.status).toBe('pending');
   });
 
-  it('git.push_branch, reversible and promoted by the rule, is released on its own above 0.7 and waits below', async () => {
-    await rule('git.push_branch', { rung: 'execute-within-bounds', risk: 'low', above: 0.7, enabled: true });
+  it('a reversible hand-off promoted by its rule is released on its own above the bar and waits below', async () => {
+    await rule('handoff_test.push_branch', { rung: 'execute-within-bounds', risk: 'low', above: 0.7, enabled: true });
 
-    const released = await propose('git.push_branch', 0.8, { ...recipe, title: 'Push feat/task-17' });
+    const released = await propose('handoff_test.push_branch', 0.8, { ...recipe, title: 'Push feat/task-17' });
 
     expect(released.status).toBe('awaiting_execution');
 
     const row = await readRun(released.runId);
 
     expect(row.approvedByAgent).toBe(true);
-    expect(row.decidedBy).toBe('agent:factory-lead');
-    expect(row.result).toMatchObject({ handoff: { releasedBy: 'agent:factory-lead' } });
+    expect(row.decidedBy).toBe('agent:ops-lead');
+    expect(row.result).toMatchObject({ handoff: { releasedBy: 'agent:ops-lead' } });
 
-    const held = await propose('git.push_branch', 0.6, { ...recipe, title: 'Push feat/task-18' });
+    const held = await propose('handoff_test.push_branch', 0.6, { ...recipe, title: 'Push feat/task-18' });
 
     expect(held.status).toBe('pending');
   });
 
-  it('a product whose merges a person approves holds every merge, whatever the trust rule (Chris, 2026-10-05)', async () => {
-    await rule('git.merge.docs', { rung: 'execute-within-bounds', risk: 'medium', above: 0.5, enabled: true });
-    const { businessObjectSchema, businessObjectTypeSchema } = await import('@/models/Schema');
-    const [type] = await db.insert(businessObjectTypeSchema).values({ orgId: ORG, slug: `product-${Date.now()}`, label: 'Product', schema: {} }).returning({ id: businessObjectTypeSchema.id });
-    await db.insert(businessObjectSchema).values({ orgId: ORG, typeId: type!.id, title: 'Kestrel Video', metadata: { slug: 'kestrel', name: 'Kestrel Video', mergeApproval: 'person' } });
-    const [request] = await db.insert(businessObjectSchema).values({ orgId: ORG, typeId: type!.id, title: 'Controls cut off on mobile', metadata: { product: 'kestrel' } }).returning({ id: businessObjectSchema.id });
-    const [task] = await db.insert(businessObjectSchema).values({ orgId: ORG, typeId: type!.id, title: 'kv-t1', metadata: { requestId: request!.id } }).returning({ id: businessObjectSchema.id });
-    const merge = { ...recipe, commitSha: 'a1b2c3d4e5f6', rollback: 'revert the merge commit and redeploy; no data written', title: 'Merge docs', riskClass: 'docs' };
+  it('one id, a ledger per class: docs can be promoted while schema never releases', async () => {
+    await rule('handoff_test.change.docs', { rung: 'execute-within-bounds', risk: 'medium', above: 0.95, enabled: true });
+    await rule('handoff_test.change.schema', { rung: 'execute-with-approval', risk: 'high', above: 1, enabled: false });
 
-    const held = await propose('git.merge', 0.99, { ...merge, taskId: task!.id });
-    const free = await propose('git.merge', 0.99, merge);
+    const docs = await propose('handoff_test.change', 0.96, { ...recipe, title: 'Change docs', riskClass: 'docs' });
+    const schema = await propose('handoff_test.change', 1, { ...recipe, title: 'Change schema', riskClass: 'schema' });
+    const unruled = await propose('handoff_test.change', 1, { ...recipe, title: 'Change ui', riskClass: 'ui' });
 
-    expect(held.status).toBe('pending');
-    expect((await readRun(held.runId)).proposal).not.toMatchObject({ autoApprovedBy: expect.anything() });
-    expect(free.status).not.toBe('pending');
-
-    const { mergeRunsItself } = await import('@/services/factory/pullSignals');
-
-    expect(await mergeRunsItself(ORG, 'docs', task!.id)).toBe(false);
-    expect(await mergeRunsItself(ORG, 'docs')).toBe(true);
-  });
-
-  it('one git.merge id, ten ledgers: docs can be promoted while schema never releases', async () => {
-    await rule('git.merge.docs', { rung: 'execute-within-bounds', risk: 'medium', above: 0.95, enabled: true });
-    await rule('git.merge.schema', { rung: 'execute-with-approval', risk: 'high', above: 1, enabled: false });
-
-    const docs = await propose('git.merge', 0.96, { ...recipe, commitSha: 'a1b2c3d4e5f6', rollback: 'revert the merge commit and redeploy; no data written', title: 'Merge docs', riskClass: 'docs' });
-    const schema = await propose('git.merge', 1, { ...recipe, commitSha: 'a1b2c3d4e5f6', rollback: 'revert the merge commit and redeploy; no data written', title: 'Merge schema', riskClass: 'schema' });
-    const unruled = await propose('git.merge', 1, { ...recipe, commitSha: 'a1b2c3d4e5f6', rollback: 'revert the merge commit and redeploy; no data written', title: 'Merge ui', riskClass: 'ui' });
-
-    // The ladder released docs, and the merge ran (2026-09-29: git.merge merges
-    // the PR itself now). This fixture names no pull request, so the run fails
-    // saying so — what matters here is that the rule, not a person, released it.
-    expect(docs.status).not.toBe('pending');
+    // The rule, not a person, released docs; a hand-off released is handed
+    // off, never run here.
+    expect(docs.status).toBe('awaiting_execution');
     expect((await readRun(docs.runId)).proposal).toMatchObject({ autoApprovedBy: 'trust-rule' });
     expect(schema.status).toBe('pending');
-    // No rule for the class: the parent rule asks.
+    // No rule for the class and none on the bare id: an irreversible kind asks.
     expect(unruled.status).toBe('pending');
   });
 });

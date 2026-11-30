@@ -6,7 +6,7 @@ import en from '@/locales/en.json';
 import { InstallReceipt, TemplateCard, TemplateInterview, TemplatePicker } from './TemplatePicker';
 
 /**
- * The Company app's start page: three templates, each a function stood up in
+ * The Company app's start page: two templates, each a function stood up in
  * one move. An admin picks one, answers two or three questions and presses
  * once; a member sees what each stands up; a workspace applied from git sees
  * the repo path instead of the action. Installs are stubbed.
@@ -31,16 +31,6 @@ const interview = (third: { key: string; question: string; placeholder: string }
 
 const TEMPLATES: AppTemplateCardData[] = [
   {
-    slug: 'software-company',
-    name: 'Software Company',
-    icon: 'git-branch',
-    description: 'Requests become verified releases, with a leadership team that reads the work against the goal every week.',
-    includes: ['The software factory, as it ships — PM, Design, Eng, QA and Release', 'A leadership team that reports weekly against your goal', 'Decisions put to you as asks, never made for you'],
-    contents: contents(['leadership'], ['company-chief-of-staff', 'company-analyst', 'customer-voice'], ['software-factory']),
-    interview: interview({ key: 'product', question: 'What are you building?', placeholder: 'Scheduling for field-service teams' }),
-    installed: true,
-  },
-  {
     slug: 'marketing-agency',
     name: 'Marketing Agency',
     icon: 'megaphone',
@@ -48,7 +38,7 @@ const TEMPLATES: AppTemplateCardData[] = [
     includes: ['The growth loop for briefs, production, quality and measurement', 'A client-services team for intake and weekly reports', 'Nothing reaches a client without a person'],
     contents: contents(['client-services'], ['account-director', 'client-reporter', 'intake-coordinator'], ['growth-loop']),
     interview: interview({ key: 'clients', question: 'Who do you make work for?', placeholder: 'B2B software companies' }),
-    installed: false,
+    installed: true,
   },
   {
     slug: 'support-org',
@@ -72,7 +62,7 @@ const RECEIPT: TemplateInstallReceipt = {
   trustRulesAdded: ['gmail.send', 'ask.file'],
   leadSet: 'support-lead',
   accountableUserSet: 'lili.chen@northwind.example',
-  contents: TEMPLATES[2]!.contents,
+  contents: TEMPLATES[1]!.contents,
   applied: {
     errors: [],
     teams: { created: 1, updated: 0, unchanged: 0 },
@@ -112,17 +102,17 @@ export const AppliedFromGit: Story = {
 
 /** One card on its own. */
 export const Card: StoryObj<typeof TemplateCard> = {
-  render: () => <div className="max-w-sm"><TemplateCard template={TEMPLATES[1]!} action={<span className="text-xs text-muted-foreground">action</span>} /></div>,
+  render: () => <div className="max-w-sm"><TemplateCard template={TEMPLATES[0]!} action={<span className="text-xs text-muted-foreground">action</span>} /></div>,
 };
 
 /** The interview, open. */
 export const Interview: StoryObj<typeof TemplateInterview> = {
-  render: () => <TemplateInterview template={TEMPLATES[2]!} onClose={() => {}} install={succeeds} />,
+  render: () => <TemplateInterview template={TEMPLATES[1]!} onClose={() => {}} install={succeeds} />,
 };
 
 /** The interview after a question came back unanswered. */
 export const InterviewNeedsAnAnswer: StoryObj<typeof TemplateInterview> = {
-  render: () => <TemplateInterview template={TEMPLATES[2]!} onClose={() => {}} install={needsAnswers} />,
+  render: () => <TemplateInterview template={TEMPLATES[1]!} onClose={() => {}} install={needsAnswers} />,
 };
 
 /** What a person reads after the install. */

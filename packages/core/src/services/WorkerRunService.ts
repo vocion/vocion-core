@@ -126,9 +126,9 @@ export async function createWorkerRun(opts: {
   kind?: WorkerRunKind;
   model?: string | null;
 }): Promise<WorkerRun> {
-  // Queueing is where a paused workspace stops a worker run: the queue is the
-  // factory's intake, and a run added to it while the switch is off would sit
-  // there waiting to start the moment someone resumed.
+  // Queueing is where a paused workspace stops a worker run: a run added to
+  // the queue while the switch is off would sit there waiting to start the
+  // moment someone resumed.
   await assertWorkspaceRunning(opts.orgId, 'worker_run');
   const [row] = await db.insert(workerRunSchema).values({
     orgId: opts.orgId,
@@ -142,11 +142,6 @@ export async function createWorkerRun(opts: {
     createdBy: opts.createdBy ?? null,
     workspaceSha: opts.workspaceSha ?? null,
   }).returning();
-  // PUSH AT DISPATCH (backlog 052): an installation with a started target (Fargate) starts a
-  // runner for the run now, and writes on the run what it did. Polling targets need nothing; a
-  // start that fails is said on the run and never fails the queueing.
-  const { startRunnerFor } = await import('@/services/runners/targets');
-  await startRunnerFor(row!).catch((e: Error) => console.warn('[runners] start failed', { runId: row!.id, message: e.message }));
   return row!;
 }
 
@@ -241,16 +236,16 @@ export async function claimWorkerRun(opts: { orgId: string; id: number; workerId
     status: 'running',
     workerId: opts.workerId,
     workerVersion: opts.workerVersion?.trim().slice(0, 200) || null,
-    // Which installation target ran it, as the runner said (libs/runners/config.ts).
+    // Which target ran it, as the worker said.
     workerTarget: opts.target?.trim().slice(0, 64) || null,
     attempt: run.attempt + 1,
     claimedAt: now,
     heartbeatAt: now,
     leaseExpiresAt: new Date(now.getTime() + run.leaseSeconds * 1000),
     updatedAt: now,
-    // ONE HOLDER (backlog 052): the installation's runners claim across workspaces, so two can
-    // reach the same queued run at once. The claim holds only if nobody claimed since this read
-    // (a claim bumps `attempt`); the one that lost is told, like any held run.
+    // ONE HOLDER (backlog 052): two workers can reach the same queued run at once. The claim
+    // holds only if nobody claimed since this read (a claim bumps `attempt`); the one that lost
+    // is told, like any held run.
   }).where(and(eq(workerRunSchema.id, run.id), eq(workerRunSchema.attempt, run.attempt))).returning();
   if (!updated) {
     throw new WorkerRunError('CONFLICT', `Run ${run.id} was claimed by another worker a moment ago`, 409);
@@ -259,7 +254,7 @@ export async function claimWorkerRun(opts: { orgId: string; id: number; workerId
 }
 
 /**
- * What a heartbeat adds to the run's spend, in whole cents (the column is an integer). The runner's
+ * What a heartbeat adds to the run's spend, in whole cents (the column is an integer). The worker's
  * own figure when it has one; else priced here from the tokens it saw (walk 20, FE-436: a run
  * killed at the wall clock never printed its cost and read $0 after forty minutes of Opus). The
  * ledger's charge prices the same tokens the same way, in micro-cents, so the exact figure is there.
@@ -375,7 +370,7 @@ export async function heartbeatWorkerRun(input: HeartbeatInput): Promise<Heartbe
     // Added in the statement, not from the row read above: a heartbeat that
     // read the run before another one landed must not overwrite it.
     tokens: sql`${workerRunSchema.tokens} + ${tokens}`,
-    // The runner's own figure when it has one; else priced here from the tokens it saw (walk 20,
+    // The worker's own figure when it has one; else priced here from the tokens it saw (walk 20,
     // FE-436: a run killed at the wall clock never printed its cost, and read $0 after forty minutes
     // of Opus). The ledger's charge below prices the same tokens the same way.
     cents: sql`${workerRunSchema.cents} + ${heartbeatCents(input.usage, tokens)}`,
@@ -485,8 +480,6 @@ export async function completeWorkerRun(opts: { orgId: string; id: number; worke
     updatedAt: now,
   }).where(eq(workerRunSchema.id, run.id)).returning();
   await writeBackRunCost(updated!, now);
-  // The engine scoreboard's row (ADR 0005); never fails the run's end.
-  await import('@/services/factory/engineRun').then(m => m.recordEngineRun(updated!)).catch(() => undefined);
   await announceEnded(updated!, 'worker_run.completed', updated!.summary ?? '');
   return updated!;
 }
@@ -529,8 +522,6 @@ export async function failWorkerRun(opts: { orgId: string; id: number; workerId:
   // A failed attempt still cost money, and the record's actual is the honest
   // sum over every attempt it took.
   await writeBackRunCost(updated!, now);
-  // The engine scoreboard's row (ADR 0005); never fails the run's end.
-  await import('@/services/factory/engineRun').then(m => m.recordEngineRun(updated!)).catch(() => undefined);
   await announceEnded(updated!, cancelled ? 'worker_run.completed' : 'worker_run.failed', opts.error);
   return updated!;
 }
@@ -660,8 +651,6 @@ async function writeBackRunCost(run: WorkerRun, now: Date): Promise<void> {
       },
     }).where(eq(businessObjectSchema.id, object.id));
     await recomputeRollups({ orgId: run.orgId, childType: record.type, childId: record.id, now });
-    // The feature's whole spend moves with it (`factory/featureSpend.ts`).
-    void import('@/services/factory/featureSpend').then(m => m.scheduleFeatureSpendRefresh(run.orgId)).catch(() => {});
   } catch (err) {
     warn('worker run cost write-back failed', { runId: run.id, record, error: err instanceof Error ? err.message : String(err) });
   }
@@ -719,13 +708,10 @@ export async function reapLostWorkerRuns(now: Date = new Date()): Promise<number
     inArray(workerRunSchema.status, ['running', 'paused']),
     lt(workerRunSchema.leaseExpiresAt, now),
   )).returning();
-  // A LOST RUN ENDS OUT LOUD (FE-535, 2026-10-26): RUN-526 lapsed at 2:43 PM
-  // and nothing was told. The request's flow waited eight hours for an end
-  // that never came, a Restart was queued behind that wait, and the person
-  // found out by asking. A lapse is an end like a failure: the flow wakes,
-  // recovery runs it once more or stops and says so, and the asker hears it.
+  // A LOST RUN ENDS OUT LOUD (FE-535, 2026-10-26): a run lapsed and nothing
+  // was told; what waited on it waited eight hours for an end that never
+  // came. A lapse is an end like a failure, announced as one.
   for (const run of rows) {
-    await import('@/services/factory/engineRun').then(m => m.recordEngineRun(run)).catch(() => undefined);
     await announceEnded(run, 'worker_run.failed', run.error ?? 'lease expired without a heartbeat');
   }
   return rows.length;

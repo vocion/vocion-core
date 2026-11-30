@@ -146,18 +146,16 @@ export const ARTIFACT_SAVED = 'artifact.saved';
  * A business object was created — by a person in the app, an agent's
  * proposal, a worker over the API, or a service. Raised from every create
  * path (`services/objects/objectCreated.ts`), so a plugin can start work the
- * moment a record exists instead of waiting for a schedule to notice it: the
- * software factory's intake subscribes with `filter: { objectType: request }`
- * and starts the build a person asked for in chat. Deduped on the object id.
+ * moment a record exists instead of waiting for a schedule to notice it (an
+ * automation subscribes with `filter: { objectType: <type> }`). Deduped on
+ * the object id.
  */
 export const OBJECT_CREATED = 'object.created';
 
 /**
  * A business object's fields were written (`objects.update_meta`): which type,
  * which fields, by whom. Domain-free — a plugin decides what a change means.
- * The software factory subscribes (`factory-contract-changed`): a request
- * whose contract changed while its merge was waiting goes back through the
- * loop (Chris, 2026-09-29). Payload: `objectId`, `objectType`, `fields`
+ * Payload: `objectId`, `objectType`, `fields`
  * (comma-joined, sorted: the fields whose value changed, less any path the
  * type keeps for itself — `x-bookkeeping`), `actor`, `byPerson`, `orgId`. A
  * write that changed none of them raises nothing. An automation names the
@@ -170,7 +168,7 @@ export type ObjectCreatedPayload = {
   objectId: number;
   /** The fields it was born with, comma-joined and sorted — what `fieldsAny` filters read, as on `object.updated`. */
   fields: string;
-  /** The object type's slug, e.g. `request`. What a filter should match on. */
+  /** The object type's slug, e.g. `incident`. What a filter should match on. */
   objectType: string;
   title: string;
   /** `app` (a person in the dashboard) | `proposal` (an agent's approved proposal) | `api` | `service`. */
@@ -183,88 +181,6 @@ export type ObjectCreatedPayload = {
   byPerson: boolean;
   /** `orgId` rides along so a job reading the payload never has to guess the tenant. */
   orgId: string;
-};
-
-/**
- * An architecture plan was approved — by a person, or within the trust bar
- * (`factory.approve_plan`). The software factory subscribes so the build the
- * plan was written for dispatches itself with the plan's id; nobody has to
- * press Build a second time. Payload: `planId`, `requestId`, `approvedBy`,
- * `byPerson`.
- */
-export const PLAN_APPROVED = 'plan.approved';
-
-/**
- * The factory needs a plan before it can build: the plan rule (or the
- * worker's own refusal) said so. The software factory's planner subscribes
- * and writes the `architecture_plan`. Payload: `requestId`, `title`, `why`
- * (the rule's trigger sentences, joined), `attempt`.
- */
-export const FACTORY_PLAN_REQUESTED = 'factory.plan_requested';
-
-/**
- * The factory stopped on a request and put ONE question in front of a person
- * — the moment the feature page's You line reads "Needs you" (`carry.ts`
- * `escalate`: `recovery.stage` becomes `stopped` with its ask). Raised once
- * per stop, after the ask exists, deduped on the request and the ask, so the
- * sweep re-filing the same stop raises nothing twice. The software-factory
- * plugin declares its "needs a person" notification on it.
- */
-export const FACTORY_STOPPED = 'factory.stopped';
-
-/** Payload of `factory.stopped`. Scalars, which `when.filter` compares with `===`. */
-export type FactoryStoppedPayload = {
-  requestId: number;
-  /** The request's title, as the feature page names it. */
-  title: string;
-  /** The ask that is with a person. */
-  askId: number;
-  /** What stopped it, one sentence. */
-  why: string;
-  /** What would unblock it, one clause. */
-  unblock: string;
-  /** Both, as the request's Activity line reads. */
-  line: string;
-  /** Automatic attempts since a person last acted. */
-  attempts: number;
-  /** The failure class, when a run's failure stopped it; null otherwise. */
-  failure: string | null;
-};
-
-/**
- * The pipeline itself needs fixing, and the seat that owns it is asked to fix
- * it (backlog 049): a default branch red in its pipeline, a CI that could not
- * run after one re-run, a pipeline change of its own that went red, or an
- * environment its recovery could not bring back. Raised in code
- * (`services/factory/pipelineChange.ts`), deduped on the record and the
- * attempt; the software-factory plugin's `pipeline-fix` answers it with the
- * Release engineer, and what that run did is read back when it ends.
- */
-export const PIPELINE_NEEDS_FIX = 'pipeline.needs_fix';
-
-/** Payload of `pipeline.needs_fix`. Scalars, which `when.filter` compares with `===`. */
-export type PipelineNeedsFixPayload = {
-  /** The record the fix answers — a fix request, or an environment. */
-  recordId: number;
-  title: string;
-  /** `owner/name`. */
-  repo: string;
-  /** The branch the fix lands on. */
-  branch: string;
-  /** `main_broken`, `infra`, `change_failed` (its own change went red) or `unhealthy`. */
-  cause: string;
-  /** One line: what failed and why, as the diagnosis read it. */
-  why: string;
-  /** The failing checks or steps, as GitHub names them. */
-  failing: string;
-  /** The evidence to read first: a pull request, an Actions run, or a health URL. */
-  url: string;
-  /** This attempt, counting from 1, and the most the seat is given before a person is asked. */
-  attempt: number;
-  attempts: number;
-  /** The pipeline change already open for this record, when there is one: add to its branch. */
-  changeUrl: string;
-  changeBranch: string;
 };
 
 /** Payload of `artifact.saved`. Scalars only — `when.filter` compares with `===`. */
@@ -287,11 +203,11 @@ export type ArtifactSavedPayload = {
  * A person answered an ask (docs/entities/ask.md) — approved it, rejected it,
  * chose an option, wrote an "other", or marked it done. Emitted fire-and-forget
  * from `AskService.decideAsk`, the one place a human's answer is written, so a
- * plugin can act on the decision without polling: the software factory's
- * product manager subscribes with `filter: { agentSlug: product-manager, kind:
- * recommendation }` to write the decision back on the request and assemble the
- * next batch only once the last one is decided. Distinct from the adoption
- * stream's `ask.decided` row, which is a metric, not a trigger.
+ * plugin can act on the decision without polling: an automation subscribes
+ * with `filter: { agentSlug: <its seat>, kind: recommendation }` to write the
+ * decision back on the record and assemble the next batch only once the last
+ * one is decided. Distinct from the adoption stream's `ask.decided` row, which
+ * is a metric, not a trigger.
  */
 export const ASK_DECIDED = 'ask.decided';
 
@@ -338,78 +254,10 @@ export type AskDecidedPayload = {
 export const SEO_WORK_QUEUED = 'seo.work_queued';
 
 /**
- * A release record was linked to what it shipped — the requests, tasks and
- * QA verdicts its pull requests carried (`services/factory/releasePack.ts`
- * `linkRelease`, run when a deploy posts the release). The moment a release
- * can be SAID: the software factory's product manager subscribes with
- * `filter: { userFacing: true, announcementState: not-prepared }` to draft
- * its announcement from the pack. Deduped per release, so a deploy that
- * re-posts the same release (its health check, a retry) drafts nothing twice.
- */
-export const RELEASE_LINKED = 'release.linked';
-
-/** Payload of `release.linked`. Scalars, which `when.filter` compares with `===`, plus the ids it linked. */
-export type ReleaseLinkedPayload = {
-  releaseId: number;
-  /** The product slug the release belongs to, or null. */
-  product: string | null;
-  /** Whether anything people use changed — a linked feature, or a product change no request accounts for. */
-  userFacing: boolean;
-  /** Features the pack linked (one per request). */
-  features: number;
-  /** Changes to the machinery around the product — the worker, the pipeline — which are never announced. */
-  internal: number;
-  /** Where the announcement stands after linking: `not-prepared`, `not-needed`, `draft`, `approved`, `published`. */
-  announcementState: string;
-  /** The requests it closes and the tasks it shipped. Not filterable; read them off the payload. */
-  requestIds: number[];
-  taskIds: number[];
-  /**
-   * The shipped features by name, as a notification or a line can say them:
-   * `Light theme toggle`, `Light theme toggle and Dark mode`, `Light theme
-   * toggle and 2 more`. Null when no feature was linked.
-   */
-  headline: string | null;
-  /** `is live` for one feature, `are live` for several — so a sentence agrees with `headline`. */
-  liveVerb: 'is live' | 'are live';
-};
-
-/**
- * A release's live check is wanted again (`services/factory/liveCheck.ts`
- * `liveCheckEnded`): the first QA fire on `release.linked` did not see the
- * change, so the plugin's QA checks once more, carrying why. Same scalars as
- * `release.linked` so one subscriber filter serves both.
- */
-export const RELEASE_LIVE_CHECK_REQUESTED = 'release.live_check.requested';
-
-/** Payload of `release.live_check.requested`. */
-export type ReleaseLiveCheckRequestedPayload = {
-  releaseId: number;
-  product: string | null;
-  /** Always true: only a release people use is checked live. */
-  userFacing: true;
-  /** 2 on the one retry. */
-  attempt: number;
-  /** Why the last attempt did not see the change. */
-  lastFailure: string;
-  requestIds: number[];
-  taskIds: number[];
-};
-
-/**
- * A shipped, user-facing feature has no Feature Demo recording after its live
- * check saw it (`services/factory/liveCheck.ts` `liveCheckEnded`): the plugin's
- * QA records the demo on its own, once per release. Chris, 2026-10-04: the demo
- * is what a product owner watches; it is owed whether or not QA needed the
- * browser to prove the lines.
- */
-export const RELEASE_DEMO_REQUESTED = 'release.demo.requested';
-
-/**
  * A record's status moved (`services/objects/statusField.ts` `markStatus`):
- * one event for every step a record takes, so whatever follows a record —
- * the Slack thread it was asked in (backlog 057), a notification — hears each
- * move once, with the sentence the step was written with. Scalars only.
+ * one event for every step a record takes, so whatever follows a record — a
+ * notification, an automation — hears each move once, with the sentence the
+ * step was written with. Scalars only.
  */
 export const RECORD_STATUS_MARKED = 'record.status_marked';
 
@@ -430,21 +278,7 @@ export type RecordStatusMarkedPayload = {
   transition: string;
   /** The sentence that went with it, or empty. */
   line: string;
-  /** What the type tells the asker for this transition (`x-tell`), or empty: nothing is said. */
-  tell: string;
   at: string;
-};
-
-/** Payload of `release.demo.requested`. Scalars and id lists only. */
-export type ReleaseDemoRequestedPayload = {
-  releaseId: number;
-  product: string | null;
-  /** Always true: a demo is only owed for a feature people use. */
-  userFacing: true;
-  /** The shipped requests with no demo recording yet. */
-  requestIds: number[];
-  /** Why now, in a sentence. */
-  reason: string;
 };
 
 export const LEAD_REPLIED = 'lead.replied';
@@ -548,27 +382,6 @@ export const AUTOMATION_RUN_COMPLETED = 'automation_run.completed';
  * `error` (the first 500 characters), `completedAt`.
  */
 export const AUTOMATION_RUN_FAILED = 'automation_run.failed';
-
-/**
- * A record owes a mockup and one is wanted now (`services/factory/mockupDefault.ts`):
- * a plugin's designer subscribes and draws it. Raised by the default-mockup
- * job when a record whose rule says it has a UI is filed or gets its surface,
- * and again once when the first attempt ended without one. Payload:
- * `recordId`, `recordType`, `title`, `attempt`, and `lastFailure` on a retry.
- */
-export const MOCKUP_REQUESTED = 'mockup.requested';
-
-/** Payload of `mockup.requested`. Scalars, which `when.filter` compares with `===`. */
-export type MockupRequestedPayload = {
-  recordId: number;
-  /** The record's type slug — what a subscriber's filter matches on. */
-  recordType: string;
-  title: string;
-  /** 1, then 2 on the one retry. */
-  attempt: number;
-  /** Why the last attempt drew nothing, on a retry — so the next one does not repeat it. */
-  lastFailure?: string;
-};
 
 /**
  * The event types that mean "work finished" — `pr.merged` from the GitHub
@@ -715,31 +528,6 @@ export async function emitEvent(input: EmitEventInput): Promise<EmitEventResult>
     }
   }
 
-  // A person's approving review in Git approves the merge card waiting for it (Chris, 2026-10-05).
-  if (input.type === 'pr.review_submitted') {
-    const { approveMergeCardsOnReview } = await import('@/services/factory/mergeCards');
-    await approveMergeCardsOnReview(input.orgId, payload).catch((err) => {
-      console.warn('[events] could not approve merge cards from a review', { error: (err as Error).message });
-    });
-  }
-  // A merge on GitHub is the decision its merge card asked for: close it
-  // before anything subscribed to the merge reads the card as still open.
-  if (input.type === 'pr.merged') {
-    const { closeMergeCardsOnMerge } = await import('@/services/factory/mergeCards');
-    await closeMergeCardsOnMerge(input.orgId, payload).catch((err) => {
-      console.warn('[events] could not close merge cards', { error: (err as Error).message });
-    });
-    // The merge, written on the request it carried, with the runs it started
-    // — so its page says what is carrying it to the release (#269). Off the
-    // event's path: it reads GitHub, and the subscribers below need nothing
-    // from it. A merge it misses is written by the reconcile from this event.
-    void import('@/services/factory/delivery')
-      .then(({ recordMerge }) => recordMerge(input.orgId, payload))
-      .catch((err) => {
-        console.warn('[events] could not record the merge on its request', { error: (err as Error).message });
-      });
-  }
-
   // Find active workflows subscribed to this event type whose filter matches.
   const workflows = await db
     .select({ slug: workflowSchema.slug, trigger: workflowSchema.trigger, status: workflowSchema.status })
@@ -801,15 +589,15 @@ export async function emitEvent(input: EmitEventInput): Promise<EmitEventResult>
     if (a.status !== 'active' || !subscribesTo(a.whenConfig.event, input.type) || !matchesFilter(payload, a.whenConfig.filter)) {
       continue;
     }
-    // A PAUSED AUTOMATION IS NOT SKIPPED SILENTLY (2026-10-01, #294: the
-    // automation that answers a failed deploy had been paused for ten days,
-    // the deploy failed, and nothing anywhere said that nothing would answer
-    // it). The pause is a person's choice and is honoured; the match is
-    // written as a `skipped` row and said on the records the event is about —
-    // "would have …, but <automation> is paused" — with the move that resumes it.
+    // A PAUSED AUTOMATION IS NOT SKIPPED SILENTLY (2026-10-01, #294: an
+    // automation had been paused for ten days, the event it answers came, and
+    // nothing anywhere said that nothing would answer it). The pause is a
+    // person's choice and is honoured; the match is written as a `skipped`
+    // row — "would have …, but <automation> is paused" — with the move that
+    // resumes it.
     if (a.pausedAt) {
       if (!workspacePause) {
-        const { recordPausedMatch } = await import('@/services/factory/pausedMatch');
+        const { recordPausedMatch } = await import('@/services/automations/pausedMatch');
         const paused = await recordPausedMatch(input.orgId, { slug: a.slug, name: a.name, pausedAt: a.pausedAt, pausedBy: a.pausedBy, pausedNote: a.pausedNote }, { event: input.type, payload, causedBy });
         if (paused.automationRunId !== null) {
           skipped.push({ slug: a.slug, automationRunId: paused.automationRunId, reason: 'automation_paused' });

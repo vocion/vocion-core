@@ -4,8 +4,7 @@ slug: incident-opened
 name: A new incident is read and answered
 description: >-
   When an incident opens, the on-call engineer reads the issue's stack and
-  request, writes what broke and what it did on the incident, and asks the
-  software factory for a fix when the bug is major.
+  request, and writes what broke and the fix it recommends on the incident.
 status: active
 agent: on-call-engineer
 when:

@@ -110,14 +110,6 @@ describe('checkNewRecordForDuplicate', () => {
     expect(run).toMatchObject({ actionId: 'objects.update_meta', status: 'done' });
     expect((run!.proposal as Record<string, unknown>).origin).toMatchObject({ conversationId: 77 });
 
-    // The status line reads it, with Undo, and asks nothing of anyone.
-    const status = await dup.withDuplicateFact(ORG, { record: { id: again.id, objectType: 'ask', title: again.title, href: '/x' }, stage: { key: 'asked', label: 'Asked', tone: 'info' }, you: { needsYou: true, line: 'Needs you: Build', why: null, move: { label: 'Build', href: '/x' } }, live: null, next: 'Build it', readAt: new Date().toISOString() });
-
-    expect(status.stage).toEqual({ key: 'duplicate', label: expect.stringMatching(new RegExp(`^Duplicate of [A-Z]{2,5}-${first.id}$`)), tone: 'muted' });
-    expect(status.you).toMatchObject({ needsYou: false, move: null });
-    expect(status.next).toBeNull();
-    expect(status.duplicate).toMatchObject({ of: { id: first.id, title: first.title }, undoRunId: out.runId, confidence: 0.93 });
-
     // A second read of the same record does nothing: it is already linked.
     expect((await dup.checkNewRecordForDuplicate(ORG, { objectId: again.id }, { model: m })).did).toBe('already linked');
   });
@@ -160,7 +152,6 @@ describe('checkNewRecordForDuplicate', () => {
     await undoAction(linked.runId!, ORG, { by: 'usr_person' });
 
     expect((await read(next.id)).duplicateOf).toBeUndefined();
-    expect(await dup.duplicateFactOf(ORG, next.id)).toBeNull();
 
     const { m, invoke } = model({ duplicateOf: first.id, confidence: 0.95, reason: 'Same rename.' });
 

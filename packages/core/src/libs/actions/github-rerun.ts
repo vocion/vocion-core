@@ -5,12 +5,12 @@
  * CI the diagnosis reads as flaky is re-run instead of sent back to the
  * engineer: a flaky test costs a re-run, not an attempt. Reversible by
  * nature — a re-run changes no code, and Undo cancels it while it is still
- * running — so the plugin's trust ladder runs it done for you.
+ * running — so a trust ladder can run it done for you.
  *
- * Proposed by core's own `ciFailed` routing and by the Release engineer seat
- * (`propose_action`). The workspace's own GitHub token does the work
- * (`services/factory/githubChecks.ts`); a token without Actions: write fails
- * the run with that reason, and `ciFailed` falls back to the engineer.
+ * Proposed by the seat that owns the pipeline (`propose_action`). The
+ * workspace's own GitHub token does the work
+ * (`services/repo/github/checks.ts`); a token without Actions: write fails
+ * the run with that reason.
  */
 
 import type { Action } from './types';
@@ -32,7 +32,7 @@ export const githubRerunFailedJobsAction: Action<typeof rerunInput> = {
   name: 'Re-run failed CI jobs',
   description: 'Re-run the failed GitHub Actions jobs on a pull request\'s head (or one Actions run), with the workspace\'s GitHub token. For a check that failed for a reason unrelated to the change — a flaky test, a runner that went away. Changes no code; Undo cancels the re-run while it is still running.',
   inputSchema: rerunInput,
-  grant: 'factory_write',
+  grant: 'engineering_write',
   external: true,
   // One re-run per head: a second proposal for the same commit is the same run.
   dedupKeyFor: input => `${RERUN_FAILED_CHECKS_ACTION_ID}:${input.url}${input.headSha ? `@${input.headSha.slice(0, 12)}` : ''}`,
@@ -54,11 +54,11 @@ export const githubRerunFailedJobsAction: Action<typeof rerunInput> = {
     };
   },
   async execute(ctx, input) {
-    const { rerunFailedJobs } = await import('@/services/factory/githubChecks');
+    const { rerunFailedJobs } = await import('@/services/repo/github/checks');
     const res = await rerunFailedJobs(ctx.orgId, input.url, input.headSha ?? null);
     const line = `Re-ran the failed jobs of ${input.url.replace('https://github.com/', '')}${input.reason ? `: ${input.reason}` : ''}`.slice(0, 400);
     if (input.recordId) {
-      const { noteOnRecord } = await import('@/services/factory/environments');
+      const { noteOnRecord } = await import('@/services/objects/recordMeta');
       await noteOnRecord(ctx.orgId, input.recordId, line, { runId: ctx.runId ?? null, url: input.url }).catch(() => undefined);
     }
     return { rerun: true, repo: res.repo, headSha: res.headSha, runIds: res.runIds, url: input.url, ...(input.recordId ? { objectId: input.recordId, line } : {}) };
@@ -69,7 +69,7 @@ export const githubRerunFailedJobsAction: Action<typeof rerunInput> = {
     if (!repo || runIds.length === 0) {
       return { cancelled: [], note: 'This re-run named no workflow run, so there was nothing to cancel.' };
     }
-    const { cancelWorkflowRuns } = await import('@/services/factory/githubChecks');
+    const { cancelWorkflowRuns } = await import('@/services/repo/github/checks');
     const out = await cancelWorkflowRuns(ctx.orgId, repo, runIds);
     return { ...out, note: out.finished.length > 0 ? 'A re-run that had already finished stays as it ended.' : 'The re-run was cancelled.' };
   },

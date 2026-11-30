@@ -104,13 +104,3 @@ export function recordPreviewParts(row: PageRow, schema: unknown): { facts: Prev
   }
   return { facts, body: blocks.join('\n\n') };
 }
-
-/**
- * What the link to a record's page says: the page it opens ("Open feature"
- * for `/dashboard/p/feature/214`), else the record.
- * @param href - The record's page, from `recordHref`.
- */
-export function openRecordLabel(href: string): string {
-  const page = /\/dashboard\/p\/([\w-]+)\/\d+/.exec(href);
-  return page ? `Open ${page[1]!.replace(/[-_]+/g, ' ')}` : 'Open record';
-}

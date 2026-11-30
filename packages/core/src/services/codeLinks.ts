@@ -15,7 +15,7 @@ export async function hrefForCode(orgId: string, resolved: ResolvedCode): Promis
     return recordHref(orgId, { objectType: resolved.typeSlug, id: resolved.id });
   }
   const path = {
-    run: `/dashboard/p/runs/${resolved.id}`,
+    run: `/dashboard/runs/${resolved.id}`,
     action: inboxHref('proposal', resolved.id),
     ask: inboxHref('ask', resolved.id),
     conversation: `/dashboard/chat/${resolved.id}`,

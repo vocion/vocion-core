@@ -68,20 +68,12 @@ outage a revert had fixed at 16:14; the last event was 15:47).
 
 ## 5. Decide and move (only while it is still happening)
 
-- **deploy**: write it on the incident. With the software factory on, its
-  Release engineer is woken by the incident and owns the revert.
-- **code, major** (a model's judgment, yours: people see it, on a primary
-  flow — signing in, the main page, saving or sending — and it keeps
-  happening): with the software factory on, file one bug through the request
-  type's filing tool (`file_request`): `kind: bug` (`incident` when people
-  cannot use the product now), `severity` (`p1` when a primary flow is
-  broken), the product, a title naming what breaks for people, a story with
-  the exception line, the failing request, the app frames mapped to
-  repository paths and the release, and `evidence.urls` with the issue's link
-  and the incident's page. If a request for this issue already exists, add to
-  it instead. Write its id on the incident (`requestId`).
-- **code, minor** or **no factory**: write the recommended fix on the incident
-  (the file, the line, the change).
+- **deploy**: write it on the incident, naming the release, so the person who
+  ships can roll it back.
+- **code**: write the recommended fix on the incident (the file, the line, the
+  change), and whether it is major (a model's judgment, yours: people see it,
+  on a primary flow — signing in, the main page, saving or sending — and it
+  keeps happening).
 
 ## 6. End with the record, the move and a link
 

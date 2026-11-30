@@ -60,7 +60,7 @@ beforeEach(async () => {
 
 describe('the registry', () => {
   it('is the only list of previewable types', () => {
-    expect(previewTypes()).toEqual(['agent', 'artifact', 'briefing', 'browser_run', 'conversation', 'deal', 'document', 'feature_section', 'goal', 'lead', 'mission_run', 'object', 'page', 'record_history', 'routine', 'routine_batch', 'worker_run']);
+    expect(previewTypes()).toEqual(['agent', 'artifact', 'briefing', 'browser_run', 'conversation', 'deal', 'document', 'goal', 'lead', 'mission_run', 'object', 'page', 'record_history', 'routine', 'routine_batch', 'worker_run']);
   });
 });
 
@@ -265,19 +265,19 @@ describe('CRM names come from the one record namer', () => {
   });
 });
 
-describe('a business object opens where its workspace opens it', () => {
-  it('previews a release with its release page as the link, workspace-prefixed', async () => {
-    const org = 'proj_preview_release';
+describe('a business object opens at the record view, in its workspace', () => {
+  it('previews a record with the record view as its link, workspace-prefixed', async () => {
+    const org = 'proj_preview_incident';
     const { businessObjectSchema, projectSchema, tenantAccountSchema } = await import('@/models/Schema');
     const { createObjectType } = await import('@/services/BusinessObjectService');
-    await db.insert(tenantAccountSchema).values({ id: 'acct-preview-release', name: 'Northwind', slug: 'northwind-preview' });
-    await db.insert(projectSchema).values({ id: org, accountId: 'acct-preview-release', slug: 'northwind-relay', name: 'Northwind Relay', enabledPlugins: ['software-factory'] });
-    const [type] = await createObjectType({ slug: 'release', label: 'Release' }, org);
-    const [release] = await db.insert(businessObjectSchema).values({ orgId: org, typeId: type!.id, title: 'relay 930a23f', status: 'active', metadata: {} }).returning();
+    await db.insert(tenantAccountSchema).values({ id: 'acct-preview-incident', name: 'Northwind', slug: 'northwind-preview' });
+    await db.insert(projectSchema).values({ id: org, accountId: 'acct-preview-incident', slug: 'northwind-relay', name: 'Northwind Relay' });
+    const [type] = await createObjectType({ slug: 'incident', label: 'Incident' }, org);
+    const [incident] = await db.insert(businessObjectSchema).values({ orgId: org, typeId: type!.id, title: 'relay 930a23f fails health checks', status: 'active', metadata: {} }).returning();
 
-    const doc = await resolvePreview({ type: 'object', id: String(release!.id) }, { orgId: org, userId: null });
+    const doc = await resolvePreview({ type: 'object', id: String(incident!.id) }, { orgId: org, userId: null });
 
-    expect(doc).toMatchObject({ title: 'relay 930a23f', sourceLabel: 'Release', href: `/w/northwind-relay/dashboard/p/releases/${release!.id}` });
+    expect(doc).toMatchObject({ title: 'relay 930a23f fails health checks', sourceLabel: 'Incident', href: `/w/northwind-relay/dashboard/objects/${incident!.id}` });
     expect(doc.unresolved).toBeUndefined();
   });
 });

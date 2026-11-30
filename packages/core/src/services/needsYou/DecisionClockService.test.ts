@@ -40,6 +40,19 @@ const { actionRunSchema, askSchema, conversationSchema, decisionDeadlineSchema, 
 const { and, eq } = await import('drizzle-orm');
 const svc = await import('./DecisionClockService');
 const { DEFAULT_DECIDER } = await import('@/libs/needsYou/deadlines');
+const { registerAction } = await import('@/libs/actions/registry');
+const { manualAction } = await import('@/libs/actions/manual');
+
+// No shipped action is a hand-off today; this one is irreversible and a
+// person approves every run (`approvalRequired`), as a plugin's could be.
+registerAction(manualAction({
+  id: 'handoff_test.release',
+  name: 'Release a deploy',
+  description: 'Ship a built release to an environment people use. Hand-off: run by a person after approval, marked done with the deployment URL.',
+  system: 'Deploy',
+  grant: 'engineering_write',
+  approvalRequired: true,
+}));
 
 const ORG = 'org_clock_a';
 const OTHER = 'org_clock_b';
@@ -150,9 +163,9 @@ describe('opening clocks', () => {
  */
 describe('a setup step waits for its person', () => {
   it('opens no clock on a setup step, nor on a question in a conversation mid-objective', async () => {
-    const setup = await fileAsk(ORG, { title: 'Connect GitHub', kind: 'setup' });
-    const [conv] = await db.insert(conversationSchema).values({ orgId: ORG, projectId: ORG, agentSlug: 'lead', title: 'setup my software factory', objective: { kind: 'setup', plugin: 'software-factory', state: 'running', startedAt: T0.toISOString() } }).returning({ id: conversationSchema.id });
-    const midObjective = await fileAsk(ORG, { title: 'Which repositories should the factory include?', conversationId: conv!.id });
+    const setup = await fileAsk(ORG, { title: 'Connect Sentry', kind: 'setup' });
+    const [conv] = await db.insert(conversationSchema).values({ orgId: ORG, projectId: ORG, agentSlug: 'lead', title: 'set up production watch', objective: { kind: 'setup', plugin: 'production-watch', state: 'running', startedAt: T0.toISOString() } }).returning({ id: conversationSchema.id });
+    const midObjective = await fileAsk(ORG, { title: 'Which Sentry projects should the watch include?', conversationId: conv!.id });
     const plain = await fileAsk(ORG);
 
     await svc.openClocks({ now: T0 });
@@ -173,7 +186,7 @@ describe('a setup step waits for its person', () => {
   });
 
   it('never applies a default to a setup step whose clock was opened before this rule', async () => {
-    const setup = await fileAsk(ORG, { title: 'Connect GitHub', kind: 'setup' });
+    const setup = await fileAsk(ORG, { title: 'Connect Sentry', kind: 'setup' });
     await db.insert(decisionDeadlineSchema).values({ orgId: ORG, subjectKind: 'ask', subjectId: setup.id, deadlineAt: new Date(T0.getTime() + H), escalateAt: T0, nextAt: T0, defaultOption: 'renew', defaultLabel: 'Approve', escalations: 1, createdAt: T0, updatedAt: T0 });
 
     await svc.sweepDecisionClocks({ now: new Date(T0.getTime() + 2 * H) });
@@ -349,14 +362,14 @@ describe('at the deadline', () => {
   });
 
   it('never auto-runs what trust forbids: an irreversible hand-off and a never-auto send both stay', async () => {
-    const release = await propose(ORG, 'deploy.release', 'approve', { title: 'Release 3.2', summary: 'Ship it.', recipe: 'deploy' });
+    const release = await propose(ORG, 'handoff_test.release', 'approve', { title: 'Release 3.2', summary: 'Ship it.', recipe: 'deploy' });
     const send = await propose(ORG, 'gmail.send', 'approve', { to: 'buyer@acme.example', subject: 'Hello', body: 'Hi' });
 
     const r = await toDeadline();
 
     expect(r.held).toBe(2);
     expect(actions.executeAction).not.toHaveBeenCalled();
-    // A deploy release requires a person's approval (`approvalRequired`), so the platform holds it.
+    // The hand-off requires a person's approval (`approvalRequired`), so the platform holds it.
     expect(await clockOf('proposal', release.id)).toMatchObject({ status: 'held', outcomeReason: expect.stringMatching(/held at approval by the platform/) });
     expect(await clockOf('proposal', send.id)).toMatchObject({ status: 'held', outcomeReason: expect.stringMatching(/held at approval by the platform/) });
   });

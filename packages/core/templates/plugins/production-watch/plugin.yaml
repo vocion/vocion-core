@@ -4,11 +4,8 @@
 # small on purpose (Chris: "don't overbuild it. start simple"): one seat, one
 # skill, one record, one watch, one notification.
 #
-# It stands alone. With the software factory on, it couples loosely, by events
-# and existing tools only: `incident.opened` carries the typed `cause`, and the
-# factory's own automation wakes its Release engineer for a deploy-caused one;
-# the on-call engineer files a factory `request` for a major code bug through
-# the request type's filing tool, which exists only where the factory is on.
+# It stands alone: `incident.opened` carries the typed `cause`, so whatever
+# else a workspace runs can answer a deploy-caused incident by that event.
 #
 # 0.1.0 — the first version.
 # 0.2.0 — one page, Incidents, in its own section (Chris, 2026-10-01: "I see
@@ -27,9 +24,13 @@
 #   `check` (targets, what was seen on each, the threshold, quiet / opened /
 #   updated / could not check); the page lists the monitors with Pause and
 #   their last check above the incidents and the check log below them.
+# 0.5.0 — an app of its own, and nothing that reads another plugin's records:
+#   the on-call engineer works with incidents only, an incident's product is
+#   its slug from the watch list, and the move it writes is the fix it
+#   recommends.
 slug: production-watch
 name: Production Watch
-version: 0.4.0
+version: 0.5.0
 description: Production errors become incidents with a cause and an on-call answer. Errors from Sentry become incidents — opened when an issue is new and busy or spiking, each with its cause (a deploy, the code, or unknown) read from the evidence — and an on-call engineer who reads the stack and says what to do; a person hears once per incident.
 depends: []
 surfaces: []
@@ -40,8 +41,8 @@ recommend:
     - the workspace connects Sentry
   connectors: [sentry]
 notifications:
-  # Its own kind: `needs-person` belongs to the software factory, and a kind
-  # belongs to one plugin. One notification per incident, when it opens.
+  # Its own kind: a kind belongs to one plugin. One notification per
+  # incident, when it opens.
   - kind: incident
     label: Production incident
     description: An error in production crossed the watch's threshold and an incident was opened.

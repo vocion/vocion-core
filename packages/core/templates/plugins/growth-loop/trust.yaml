@@ -57,34 +57,13 @@ rules:
     rung: execute-within-bounds
     risk: low
 
-  # PUBLISHING. `release.announce` is core's registered kind for publishing text
-  # under the company's name — a post, a changelog entry, a customer email — and
-  # it is the one this loop's deliverables go out through. It cannot be unsent,
-  # so it is asked every time, at the medium tier: it may one day earn its way
-  # to running within bounds once the ledger shows people releasing copy
-  # unchanged, because the words are the agent's and a person can read fifty of
-  # them in an afternoon.
-  - action: release.announce
-    autoApproveAbove: 0.95
-    enabled: false
-    rung: execute-with-approval
-    risk: medium
-
-  # NOT HERE: `notify.requester`. When a brief answers a `request`, the reply to
-  # the asker belongs to the plugin that owns that noun, and repeating its rule
-  # here would be two plugins holding one bar — the duplication this plugin
-  # spent its design arguing against. With `software-factory` off there is no
-  # requester to notify, because there is no request.
-
   # THE CLAIM GATE, stated ahead of the mechanism. Core registers no
   # `growth.publish` action today, so the decision to release a deliverable is
   # an ASK a person answers and these rules bind to nothing yet. They are
-  # written anyway, for the same reason `software-factory` writes its
-  # `product.authorize.*` rules before core registers them: the bar is a
-  # decision this plugin has made, the autonomy page shows it, and the day core
-  # registers `growth.publish` with a `policyKeyFor(claimClass)` — the follow-up
-  # named in the README, on the model of `git.merge.<riskClass>` — nothing here
-  # changes.
+  # written anyway: the bar is a decision this plugin has made, the autonomy
+  # page shows it, and the day core registers `growth.publish` with a
+  # `policyKeyFor(claimClass)` — the follow-up named in the README, on the
+  # model of `objects.propose_candidate.<type>` — nothing here changes.
   #
   # `descriptive` and `instructional` are `low`: a wrong one is a correction on
   # a page people read but do not rely on, so they may earn their way up.

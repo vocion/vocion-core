@@ -85,7 +85,7 @@ enabled: true
 ## The tracker family: what an agent reads and writes
 
 Jira is the first provider of the **tracker family** (`packages/core/src/services/tracker/provider.ts`):
-the issue tracker as the software factory sees it. An agent's tools and actions are named for the
+the issue tracker as an agent sees it. An agent's tools and actions are named for the
 constructs every tracker has — an issue, a status transition, a comment, an attachment, a remote
 issue link — never for the vendor, so a skill written against them reads the same on Linear or
 Azure Boards when those providers exist. The sync above mirrors one document per issue, an hour
@@ -109,11 +109,11 @@ source, not in a prompt.
 
 | Action | What it changes | Undo | Default tier |
 |---|---|---|---|
-| `tracker.create_issue` | Files an issue from a request in the asker's words, the Vocion request linked in the description. One per request. | deletes the issue | medium |
+| `tracker.create_issue` | Files an issue in the asker's words; with `recordId`, the Vocion record it mirrors is linked in the description (`/dashboard/objects/<id>`). One per record. | deletes the issue | medium |
 | `tracker.transition_issue` | Moves an issue to a status through a transition its workflow allows; records where it came from. | moves it back, when the workflow allows | low |
 | `tracker.update_issue` | Priority, labels, a fix version, a remote issue link; returns the previous values. | restores them, removes the link | low |
 | `tracker.comment` | A comment on the issue, keyed `tracker.comment.<kind>` (completion, sensitive, update) so a routine completion can earn its way out while a decline stays a person's; editable on the card. | deletes the comment | medium |
-| `tracker.attach_file` | An image or PDF from a workspace artifact or a URL — the mockup, the after-shot. | deletes the attachment | low |
+| `tracker.attach_file` | An image or PDF from a workspace artifact or a URL — a screenshot, a chart. | deletes the attachment | low |
 
 Writes use the same credential as the sync (the Atlassian grant or the pasted token), so a
 token that only reads fails the write with Jira's own message on the run, never silently.

@@ -132,7 +132,7 @@ export function unlockLine(candidate: ConnectCandidate, outcome: ConnectOutcome)
   if (candidate.unlocks.length === 0) {
     return 'Agents can search it now';
   }
-  // A feature named like its app ("Software Factory: Software factory") says it once.
+  // A feature named like its app ("Finance: finance") says it once.
   return candidate.unlocks
     .map((u) => {
       const features = u.features.filter(f => f.trim().toLowerCase() !== u.appName.trim().toLowerCase());

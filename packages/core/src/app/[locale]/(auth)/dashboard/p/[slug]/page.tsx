@@ -25,7 +25,6 @@ import { clerkAuth as auth } from '@/libs/Auth';
 import { remarkDropHtmlComments } from '@/libs/cards/markdownDisplay';
 // Aliased at build time: the workspace's own pages/components/registry.tsx
 // when it ships one, the in-repo empty stub otherwise (see next.config.ts).
-import { nounCode } from '@/libs/codes';
 import { db } from '@/libs/DB';
 import { Link } from '@/libs/I18nNavigation';
 import { workspaceTimeZone } from '@/libs/time/workspaceTimeZone';
@@ -47,24 +46,14 @@ import {
   resolveField,
   sortRowsByField,
 } from '@/libs/workspace/pages';
-import { deriveProductBoard } from '@/libs/workspace/productBoard';
-import { deriveReleaseFeed } from '@/libs/workspace/releaseFeed';
-import { deriveReleaseOutcome } from '@/libs/workspace/releaseOutcome';
-import { deriveWorkQueue } from '@/libs/workspace/workQueue';
 import {
   agentSchema,
-  businessObjectSchema,
-  businessObjectTypeSchema,
   knowledgeDocumentSchema,
   knowledgeSourceSchema,
   toolCallSchema,
 } from '@/models/Schema';
-import { loadWorkLive } from '@/services/factory/liveStatusData';
-import { loadPendingBuilds } from '@/services/factory/pendingBuilds';
-import { loadReleaseLinked } from '@/services/factory/releaseData';
 import { inboxHref } from '@/services/inbox/inboxRef';
 import { resolveRecordLinks } from '@/services/objects/recordLinks';
-import { loadStatusModel } from '@/services/objects/statusField';
 import { readPageForOrg } from '@/services/PluginService';
 import { listPending } from '@/services/ReviewService';
 import { firstParagraph } from '@/services/wiki/WikiService';
@@ -79,15 +68,13 @@ import { loadWatchState } from '@/services/workspace/watchState';
  * Renders tenant-defined pages (see libs/workspace/pages.ts) as derivatives
  * of core page archetypes. The page never gets its own tables or services:
  * `list`/`queue` query data core already owns (business objects, tool calls,
- * knowledge documents), `markdown` renders prose, `report` tells one
- * record's whole story (at `/dashboard/p/<slug>/<id>` — this route is its
- * index), and custom widgets come from the workspace's own component
- * registry via the `@wsx/registry` alias.
+ * knowledge documents), `markdown` renders prose, and custom widgets come
+ * from the workspace's own component registry via the `@wsx/registry` alias.
  */
 
 /**
  * How many rows a plain, ungrouped list page shows before "Load more" —
- * Chris, 2026-09-28: "reverse sort the runs page, paginate or load more."
+ * Chris, 2026-09-28: "paginate or load more."
  */
 const LIST_PAGE_SIZE = 50;
 
@@ -155,145 +142,6 @@ async function loadRows(manifest: PageManifest, orgId: string): Promise<PageRow[
           model: a.model,
         },
       }));
-  }
-
-  if (src.kind === 'workerRuns') {
-    // What external workers DID — worker_run rows, newest first. A single
-    // value for a filter goes to the service; several are applied here, so
-    // the page never invents a query the service does not have.
-    const { listWorkerRuns } = await import('@/services/WorkerRunService');
-    const { recoveryLabel, resolveRunRequestId, taskRecordId, withRunRecovery } = await import('@/libs/factory/runFacts');
-    const one = (xs?: string[]) => (xs?.length === 1 ? xs[0] : undefined);
-    const runs = await listWorkerRuns(orgId, { agentSlug: one(src.agentSlugs), status: one(src.status), kind: one(src.kinds), limit: src.limit });
-    const kept = runs
-      .filter(r => (!src.agentSlugs?.length || src.agentSlugs.includes(r.agentSlug))
-        && (!src.status?.length || src.status.includes(r.status))
-        && (!src.kinds?.length || src.kinds.includes(r.kind)));
-    // The request a run's task serves is its engineering_task's own
-    // `metadata.requestId`, never the free-text `request_id` a contract's
-    // author wrote into `input.task` for their own bookkeeping (it can read
-    // like a request or like an incident, and it is neither an id nor
-    // reliable: this is what sent Activity's Outcome link to a 404).
-    // Batched once for every task this page's runs name, rather than once
-    // per row.
-    const taskIds = [...new Set(kept.map(r => taskRecordId(r)).filter((tid): tid is string => tid !== null).map(Number))];
-    const requestIdByTask = new Map<number, number | null>();
-    if (taskIds.length > 0) {
-      const taskType = await db.query.businessObjectTypeSchema.findFirst({
-        where: and(eq(businessObjectTypeSchema.slug, 'engineering_task'), eq(businessObjectTypeSchema.orgId, orgId)),
-      });
-      if (taskType) {
-        const taskRows = await db.query.businessObjectSchema.findMany({
-          where: and(eq(businessObjectSchema.typeId, taskType.id), inArray(businessObjectSchema.id, taskIds)),
-        });
-        for (const taskRow of taskRows) {
-          const taskMeta = (taskRow.metadata ?? {}) as Record<string, unknown>;
-          const n = Number(taskMeta.requestId);
-          requestIdByTask.set(taskRow.id, Number.isInteger(n) && n > 0 ? n : null);
-        }
-      }
-    }
-    // The four concepts `status` was carrying, read once here so every field,
-    // stat and group on every page sees the same answer (libs/factory/runFacts.ts).
-    const engineering = withRunRecovery(kept)
-      .map((r) => {
-        const taskId = taskRecordId(r);
-        return {
-          id: r.id,
-          code: nounCode('run', r.id),
-          title: r.facts.headline,
-          status: r.status,
-          createdAt: r.createdAt ?? null,
-          meta: {
-          // The honest reading: four independent facts, none contradicting
-          // the one beside it, plus why it went wrong and whether the factory
-          // fixed it without anyone asking.
-            execution: r.facts.execution,
-            verification: r.facts.verification,
-            output: r.facts.output,
-            outputUrl: r.facts.outputUrl,
-            disposition: r.disposition,
-            failureClass: r.facts.failureClass,
-            successful: r.facts.successful,
-            recovery: r.recovery.kind,
-            recoveryNote: recoveryLabel(r.recovery),
-            headline: r.facts.headline,
-            checks: r.facts.checksTotal > 0 ? `${r.facts.checksPassed}/${r.facts.checksTotal}` : null,
-            filesChanged: r.facts.filesChanged,
-            taskKey: r.taskKey,
-            taskRecordId: taskId,
-            requestId: resolveRunRequestId(r, requestIdByTask),
-            durationSeconds: r.claimedAt && r.completedAt
-              ? Math.max(0, Math.round((r.completedAt.getTime() - r.claimedAt.getTime()) / 1000))
-              : null,
-            agentSlug: r.agentSlug,
-            kind: r.kind,
-            runRef: String(r.id),
-            status: r.status,
-            model: r.model,
-            // Which of the installation's runner targets claimed it (backlog 052).
-            target: r.workerTarget,
-            attempt: r.attempt,
-            cents: r.cents,
-            tokens: r.tokens,
-            summary: r.summary,
-            error: r.error,
-            createdAt: r.createdAt,
-            claimedAt: r.claimedAt,
-            completedAt: r.completedAt,
-            // The live signal (docs/entities/worker-run.md): every heartbeat
-            // moves these, so a live page can show a run breathing.
-            heartbeatAt: r.heartbeatAt,
-            leaseExpiresAt: r.leaseExpiresAt,
-            endsAt: r.endsAt,
-            progress: r.progress,
-            stopRequested: r.stopRequested,
-            capCents: r.capCents,
-            counts: r.counts,
-            result: r.result ?? {},
-            input: r.input,
-          },
-        };
-      });
-    if (!src.agentRuns) {
-      return engineering;
-    }
-    // AGENT RUNS IN THE SAME LOG (Chris, 2026-09-28: "should we also see Agent
-    // runs … QA and Product work? anything long running?"). A mission run
-    // reads in the same facts a worker run does, so every field, view and stat
-    // on the page applies to both; `runRef` opens each on its own page.
-    const { missionRunSchema } = await import('@/models/Schema');
-    const { desc } = await import('drizzle-orm');
-    const missions = await db
-      .select({ id: missionRunSchema.id, title: missionRunSchema.title, status: missionRunSchema.status, error: missionRunSchema.error, team: missionRunSchema.team, createdAt: missionRunSchema.createdAt, updatedAt: missionRunSchema.updatedAt })
-      .from(missionRunSchema)
-      .where(eq(missionRunSchema.orgId, orgId))
-      .orderBy(desc(missionRunSchema.id))
-      .limit(src.limit);
-    const EXECUTION: Record<string, string> = { planning: 'queued', running: 'running', paused: 'running', completed: 'completed', failed: 'failed', cancelled: 'cancelled' };
-    const agent = missions.map(m => ({
-      id: -m.id,
-      title: m.title,
-      status: m.status,
-      createdAt: m.createdAt ?? null,
-      meta: {
-        headline: m.title,
-        execution: EXECUTION[m.status] ?? m.status,
-        failureClass: m.status === 'failed' ? 'worker' : null,
-        recovery: m.status === 'failed' ? 'unresolved' : 'none',
-        recoveryNote: m.status === 'failed' ? (m.error ?? 'failed').split('\n')[0]!.slice(0, 160) : null,
-        kind: 'agent',
-        runRef: `agent-${m.id}`,
-        agentSlug: (m.team as { lead?: string } | null)?.lead ?? null,
-        durationSeconds: m.createdAt && m.updatedAt && ['completed', 'failed', 'cancelled'].includes(m.status) ? Math.max(0, Math.round((m.updatedAt.getTime() - m.createdAt.getTime()) / 1000)) : null,
-        error: m.error,
-        createdAt: m.createdAt,
-      },
-    }));
-    // `sortRowsByField` compares by instant, not by `String(date)` — see its
-    // doc comment for the exact bug ("Sun" sorting ahead of "Thu") this once
-    // was.
-    return sortRowsByField([...engineering, ...agent], 'createdAt', 'desc').slice(0, src.limit);
   }
 
   if (src.kind === 'artifacts') {
@@ -611,27 +459,6 @@ export default async function WorkspacePage(props: {
     );
   }
 
-  // HOW EACH ENGINE IS DOING, side by side (ADR 0005): the engine scoreboard
-  // for the window and source asked for, then the runs behind it.
-  if (manifest.archetype === 'engines') {
-    const { listEngineRuns, loadEngineScoreboard } = await import('@/services/factory/engineRun');
-    const { readEnginesQuery } = await import('@/features/dashboard/engines/engineBoard');
-    const { EnginesView } = await import('@/features/dashboard/engines/EnginesView');
-    const query = readEnginesQuery(searchParams);
-    const [board, timezone] = await Promise.all([loadEngineScoreboard(orgId, { days: query.days, source: query.source }), workspaceTimeZone(orgId)]);
-    const since = new Date(board.since);
-    const rows = await listEngineRuns(orgId, { source: query.source, engine: query.engine ?? undefined, since, limit: 200 });
-    const { jevKeyStatus } = await import('@/services/routing/jevKey');
-    const keys = await jevKeyStatus(orgId).catch(() => null);
-    const routing = { effective: keys?.effective ?? null, hint: keys?.effective === 'workspace' ? keys.workspace?.hint ?? null : keys?.instance?.hint ?? null };
-    return (
-      <>
-        <TitleBar title={manifest.title} description={manifest.description} />
-        <EnginesView slug={manifest.slug} query={query} engines={board.engines} rows={rows} since={since} timezone={timezone} routing={routing} />
-      </>
-    );
-  }
-
   const content = readWorkspacePageContent(manifest);
   const methodology = readWorkspacePageMethodology(manifest);
   const now = await currentTime();
@@ -649,57 +476,13 @@ export default async function WorkspacePage(props: {
   // The values a `picker` filter offers, read off every row before the URL
   // narrowed them, so choosing one product still shows the others to pick.
   let pickers: Array<{ param: string; label: string; options: Array<{ value: string; label: string }> }> = [];
-  if (manifest.archetype !== 'markdown' && manifest.archetype !== 'report' && manifest.source) {
-    // A named derivation runs FIRST, over every row: it is what turns stored
-    // states into the lanes and sentences the page is declared in, and it
-    // needs the whole set to count what it then leaves out.
-    // A URL filter narrows the rows BEFORE the derivation counts them, so a
-    // lane note under "Send only" counts Send, not the whole factory (Chris,
-    // 2026-09-24: "3 to decide · 5 more queued" over four rows).
+  if (manifest.archetype !== 'markdown' && manifest.source) {
+    // A URL filter narrows the rows before anything counts them.
     const all = await loadRows(manifest, orgId);
-    const loaded = applyQueryFilters(all, queryFilters);
-    // The release feed reads what each release names — its tasks, requests
-    // and product — and states times in the workspace's zone.
-    const releaseFeed = manifest.derive === 'releaseFeed'
-      ? { linked: await loadReleaseLinked(orgId, all), now: new Date(now), timeZone: await workspaceTimeZone(orgId) }
-      : null;
-    const derived = manifest.derive === 'workQueue'
-      // Each row's acceptance count is its feature page's (featureProof), so
-      // the queue reads the attempts and the releases that name them.
-      ? await (async () => {
-          const tasks = await loadObjectRows(orgId, 'engineering_task');
-          // Each row's lane and badge are its status, as the type declares them.
-          const statuses = manifest.source?.kind === 'objects' ? await loadStatusModel(orgId, manifest.source.objectType).catch(() => null) : null;
-          return deriveWorkQueue(loaded, {
-            statuses,
-            now: new Date(now),
-            tasks,
-            releases: await loadObjectRows(orgId, 'release'),
-            // A Build card already up is the row's decision (journey 4, #214).
-            pendingBuilds: await loadPendingBuilds(orgId),
-            // What is running for each row right now, in one read for the
-            // page (the Now line); the page re-reads on its `live` interval.
-            live: await loadWorkLive(orgId, loaded, tasks, new Date(now), statuses),
-          });
-        })()
-      : manifest.derive === 'releaseOutcome'
-        ? deriveReleaseOutcome(loaded, { now: new Date(now) })
-        : releaseFeed
-          ? deriveReleaseFeed(loaded, releaseFeed)
-          : manifest.derive === 'productBoard'
-            // A card says what needs a person, what is underway and what last
-            // shipped BY NAME, so it reads the requests and releases themselves
-            // rather than only the counters rolled up onto the product.
-            ? deriveProductBoard(loaded, {
-                now: new Date(now),
-                requests: await loadObjectRows(orgId, 'request'),
-                releases: await loadObjectRows(orgId, 'release'),
-                statuses: await loadStatusModel(orgId, 'request').catch(() => null),
-              })
-            : loaded;
+    const derived = applyQueryFilters(all, queryFilters);
     const pickable = (manifest.queryFilters ?? []).filter(q => q.picker);
     if (pickable.length > 0) {
-      const source = releaseFeed ? deriveReleaseFeed(all, releaseFeed) : all;
+      const source = all;
       pickers = pickable.map((q) => {
         const seen = new Map<string, string>();
         for (const r of source) {
@@ -1011,23 +794,6 @@ export default async function WorkspacePage(props: {
       <PageMonitorBlocks orgId={orgId} blocks={manifest.blocks} position="above" plugin={ownedBy} now={now} />
       {manifest.rowsTitle && <h2 className="mb-2 text-sm font-semibold" data-testid="page-rows-title">{manifest.rowsTitle}</h2>}
 
-      {manifest.archetype === 'report' && (
-        <p className="max-w-2xl text-sm text-muted-foreground">
-          A report is about one record. Open it from a row on
-          {' '}
-          <Link href="/dashboard/p/backlog" className="underline">the Backlog</Link>
-          {' '}
-          — or go straight to
-          {' '}
-          <code className="font-mono">
-            /dashboard/p/
-            {manifest.slug}
-            /&lt;id&gt;
-          </code>
-          .
-        </p>
-      )}
-
       {pagination && (
         <p className="mb-3 text-xs text-muted-foreground" data-testid="page-pagination-count">
           Showing
@@ -1042,7 +808,7 @@ export default async function WorkspacePage(props: {
 
       {emptyState && <WatchEmpty text={emptyState.text} watch={emptyState.watch} now={now} />}
 
-      {!emptyState && manifest.showRows && manifest.archetype !== 'markdown' && manifest.archetype !== 'report' && (() => {
+      {!emptyState && manifest.showRows && manifest.archetype !== 'markdown' && (() => {
         const Rows = manifest.layout === 'block' ? PageBlocks : PageTable;
         // A feed is the Ledger pattern: its own shape, so its own props.
         if (manifest.layout === 'feed') {

@@ -78,18 +78,17 @@ rules:
     autoApproveAbove: 1
     enabled: false
     rung: execute-with-approval
-  - action: objects.update_meta.product # one ledger per object type
+  - action: objects.update_meta.finance_entity # one ledger per object type
     autoApproveAbove: 1
     enabled: false
     rung: execute-with-approval
-  - action: objects.update_meta.request
+  - action: objects.update_meta.incident
     autoApproveAbove: 0.95
     enabled: true # writes at 0.95 and above run; the rest wait for a person
 ```
 
-Record writes key on the object type — `objects.update_meta.<objectType>` — the way a merge keys
-on its risk class, so `product` can be held at approval while `request` earns its way, and each
-type's evidence is its own. A rule for the bare `objects.update_meta` binds to nothing. A type
+Record writes key on the object type — `objects.update_meta.<objectType>` — so `finance_entity`
+can be held at approval while `incident` earns its way, and each type's evidence is its own. A rule for the bare `objects.update_meta` binds to nothing. A type
 nobody has written a rule for reads the action's own default (low, reversible, done for you):
 the ladder finds the registered action behind a derived key by its id prefix
 (`actionForPolicyKey`), so a derived key with no rule is never mistaken for an unknown, high-risk
@@ -148,12 +147,13 @@ Where a rung comes from, and which wins:
   queue however confident it is — the trust rule reads confidence, not advice,
   and would otherwise run the thing the agent asked us not to.
 - **A rule may name a derived id.** An action that serves several ledgers
-  declares `policyKeyFor` (`libs/actions/policyKey.ts`): `git.merge` with
-  `riskClass: docs` is gated, tiered and scored under `git.merge.docs`, so a
-  rule for `git.merge.docs` and one for `git.merge.schema` bind to the same
-  registered action and earn separately. A rule for the bare `git.merge` id
+  declares `policyKeyFor` (`libs/actions/policyKey.ts`): `objects.update_meta`
+  with `objectType: incident` is gated, tiered and scored under
+  `objects.update_meta.incident`, so a rule for `objects.update_meta.incident`
+  and one for `objects.update_meta.seo_page` bind to the same registered
+  action and earn separately. A rule for the bare `objects.update_meta` id
   binds to nothing. A derived key with no rule takes its risk tier from the
-  action behind it (found by id prefix), so `objects.update_meta.request`
+  action behind it (found by id prefix), so `objects.update_meta.seo_page`
   with nothing said about it is low like its action, not high like an
   unknown kind.
 - **An agent may have its own ledger for a kind.** An agent whose
@@ -161,17 +161,15 @@ Where a rung comes from, and which wins:
   `<kind>.<agent-slug>` — the wiki plugin's researcher writes under
   `wiki.write_page.wiki-researcher` and starts at `execute-with-approval`
   while the curator and every other agent keep the shared `wiki.write_page`
-  rule at 0.6. Same derived-key mechanism as `git.merge.docs`: the rule, the
-  rung and the evidence are the agent's alone, and a person promotes it on
-  the Autonomy page once the evidence is there. Honoured by actions that
+  rule at 0.6. Same derived-key mechanism as `objects.update_meta.incident`:
+  the rule, the rung and the evidence are the agent's alone, and a person
+  promotes it on the Autonomy page once the evidence is there. Honoured by actions that
   carry a `by` field the tool fills from the agent (never the model).
 - **A hand-off action** (`Action.manual`, [Needs you → Hand-off actions](../guides/needs-you.md#hand-off-actions))
   rides the ladder like any other kind, and "execute" means *release*: a
-  promoted `git.push_branch` above its floor goes to `awaiting_execution` on
-  its own, and the worker that proposed it reads that back and pushes. Every
-  other factory hand-off is irreversible, so with no rule it asks, and with
-  the plugin's rule (`execute-with-approval`, `risk: high`) it cannot be
-  released by any confidence, 1.0 included.
+  promoted hand-off above its floor goes to `awaiting_execution` on its own,
+  and the worker that proposed it reads that back and does the work. No action
+  core registers today is a hand-off.
 - **A deadline reads the same ladder.** A proposal or ask nobody answers by its deadline has its
   recommended default applied only when this ladder would let the kind run without a person at its
   rung, or the default is reversible and not high-risk; otherwise it is held and escalated again

@@ -26,7 +26,7 @@ import { ActionError, proposeAction, willExecuteOnItsOwn } from '@/services/Acti
 import { deriveRecommendationDedupKey } from '@/services/chat/autoPropose';
 import { codeForRecord } from '@/services/codes';
 import { readsThisTurn } from '@/services/gates/turnReads';
-import { checkProposalBudget, IDEA_ACTION_ID, isAgentsOwnSchedule, isFactoryStep } from '@/services/proposals/ProposalBudgetService';
+import { checkProposalBudget, IDEA_ACTION_ID, isAgentsOwnSchedule } from '@/services/proposals/ProposalBudgetService';
 import { anchoredFilingCheck } from '../anchoredFiling';
 import { emitSelfUpdate } from '../selfUpdateEvent';
 import { withArgumentRepair } from '../toolCallRecord';
@@ -58,7 +58,7 @@ type ProposalRequest = {
   suggestedDecision: SuggestedDecision;
   suggestedDecisionReason: string;
   suggestedSnoozeUntil?: string;
-  /** What the person was shown it as ("Add Software Factory"), named on its Done line. */
+  /** What the person was shown it as ("Add Wiki"), named on its Done line. */
   label?: string;
 };
 
@@ -87,11 +87,11 @@ function actionLabelFor(actionId: string): string {
 /**
  * Did the person ask for this filing in their own turn? Read off the turn's
  * intent (a model's reading, never their words), and never true for a
- * factory step, a schedule or a mission.
+ * schedule or a mission.
  * @param ctx - The turn.
  */
 export async function filingOnPersonsWord(ctx: RuntimeContext): Promise<boolean> {
-  if (!ctx.userId || ctx.missionRunId || isAgentsOwnSchedule(ctx) || isFactoryStep(ctx)) {
+  if (!ctx.userId || ctx.missionRunId || isAgentsOwnSchedule(ctx)) {
     return false;
   }
   // A person's own client calling the tool directly over MCP (a workspace
@@ -122,13 +122,6 @@ async function runProposalInner(
   gateAdvice: string[],
 ): Promise<string> {
   const { actionId: action_id, input: action_input, confidence, rationale, evidence, suggestedDecision: suggested_decision, suggestedDecisionReason: reason, suggestedSnoozeUntil: suggested_snooze_until } = req;
-  // Structural, not the model's say-so: this turn is the factory's own step
-  // (planning, recovery, intake) when the mission run it belongs to was
-  // started in that name (`isFactoryStep`), never by asking what the model
-  // is filing. Scoped to the idea filing itself (`objects.propose_candidate`
-  // — a plan, a card): every other action a model might call from the same
-  // turn is still stamped `agent:<slug>`, so `factory.approve_plan`'s guard
-  // against an agent proposing its own approval (#845) is unaffected.
   if (action_id === 'mcp.call') {
     const source = action_input.sourceSlug;
     if (typeof source !== 'string' || !ctx.connectorSources.includes(source)
@@ -141,14 +134,13 @@ async function runProposalInner(
   if (connectionGuidance) {
     return connectionGuidance;
   }
-  const factoryStep = isFactoryStep(ctx) && action_id === IDEA_ACTION_ID;
   // THE PROPOSAL BUDGET. An agent on its own schedule may hold only so
   // many undecided items in Review; past that it withdraws one of its
   // own before it files another. A person's own turn is never counted.
   if (ctx.agentSlug && isAgentsOwnSchedule(ctx)) {
     // Only what would wait for a person counts against the Review limit.
     const queuesForPerson = !(await willExecuteOnItsOwn({ orgId: ctx.orgId, actionId: action_id, input: action_input, principal: { kind: 'agent', id: `agent:${ctx.agentSlug}`, scope: { orgId: ctx.orgId }, grants: ['*'], autonomy: 2 }, proposal: { confidence, suggestedDecision: suggested_decision } }).catch(() => false));
-    const verdict = await checkProposalBudget({ orgId: ctx.orgId, agentSlug: ctx.agentSlug, actionId: action_id, queuesForPerson, factoryStep });
+    const verdict = await checkProposalBudget({ orgId: ctx.orgId, agentSlug: ctx.agentSlug, actionId: action_id, queuesForPerson });
     if (!verdict.ok) {
       return verdict.message;
     }
@@ -156,8 +148,8 @@ async function runProposalInner(
   // A CHANGE IS NOT A NEW RECORD (conversation 367, request #232): a filing
   // in a person's turn whose words ask to change the record on the page, or
   // "this" with no record open, is refused with what to write instead
-  // (`anchoredFiling.ts`). A factory step or a schedule has no person's ask.
-  if (action_id === IDEA_ACTION_ID && !factoryStep && !isAgentsOwnSchedule(ctx)) {
+  // (`anchoredFiling.ts`). A schedule has no person's ask.
+  if (action_id === IDEA_ACTION_ID && !isAgentsOwnSchedule(ctx)) {
     const refusal = await anchoredFilingCheck(ctx, action_input);
     if (refusal) {
       return refusal;
@@ -176,7 +168,7 @@ async function runProposalInner(
   // me"). Request #246's plan was refused by this check with pages about
   // another product, the planning run ended with no plan, and the feature
   // sat at "Planning". The pages that bear on the decision now travel with
-  // the filing as advice, for a person's filing and the factory's alike.
+  // the filing as advice, for a person's filing and an agent's alike.
   {
     const { wikiPassagesUnread } = await import('../wikiDecision');
     const unread = await wikiPassagesUnread(ctx, action_id, action_input as Record<string, unknown>);
@@ -205,7 +197,7 @@ async function runProposalInner(
   // this action (`saidToDecide`), it is proposed as the person: it runs, with
   // undo, and puts no card in front of them. Anything the agent decides on
   // its own still rides the trust ladder, as a card.
-  const asPerson = !requestedAction?.requiresReviewDecision && Boolean(ctx.userId) && !ctx.missionRunId && !factoryStep && !isAgentsOwnSchedule(ctx)
+  const asPerson = !requestedAction?.requiresReviewDecision && Boolean(ctx.userId) && !ctx.missionRunId && !isAgentsOwnSchedule(ctx)
     && (await (async () => {
       const { personSaidToDecide } = await import('../owedDecision');
       // The action, its target and its effect (`consentDecision`), so consent
@@ -217,7 +209,7 @@ async function runProposalInner(
   // A RUNNING GOAL ASKS ONLY FOR WHAT WAS ASKED (`services/objectives/goalGuard.ts`):
   // no outreach the person did not tell it to do, and a denied action is
   // dropped, never re-asked revised, until they type new direction.
-  if (ctx.conversationId && !factoryStep && !isAgentsOwnSchedule(ctx)) {
+  if (ctx.conversationId && !isAgentsOwnSchedule(ctx)) {
     const { goalProposalRefusal } = await import('@/services/objectives/goalGuard');
     const { getAction } = await import('@/libs/actions/registry');
     const goalRefusal = await goalProposalRefusal({
@@ -253,11 +245,7 @@ async function runProposalInner(
             // Working autonomy: external writes always gate to human approval.
             autonomy: 2,
           },
-      // A factory step is stamped `factory:<slug>`, never `agent:<slug>`, so
-      // it never lands in this seat's own weekly idea count (which reads
-      // `agent:<slug>` alone) — `openProposals`/`withdrawProposal` still find
-      // it under either stamp (`seatInvokedBy`).
-      invokedBy: asPerson ? ctx.userId : (ctx.agentSlug ? `${factoryStep ? 'factory' : 'agent'}:${ctx.agentSlug}` : ctx.userId),
+      invokedBy: asPerson ? ctx.userId : (ctx.agentSlug ? `agent:${ctx.agentSlug}` : ctx.userId),
       // The thread and the person whose turn it was, so a record this
       // files can say it was asked for (a P1 filed in chat starts its build).
       origin: ctx.conversationId ? { conversationId: ctx.conversationId, userId: ctx.userId ?? null, byPerson: !isAgentsOwnSchedule(ctx) } : undefined,
@@ -265,10 +253,8 @@ async function runProposalInner(
         confidence,
         rationale,
         evidence,
-        // `invokedBy` cannot always answer "which agent's judgement is this"
-        // once it carries `factory:<slug>` instead of `agent:<slug>` — the
-        // team report and adoption stream fall back to this field exactly
-        // as they already do for a token/API-invoked proposal.
+        // Which agent's judgement this is, for the team report and the
+        // adoption stream, whoever the run was invoked by.
         agentSlug: ctx.agentSlug,
         suggestedDecision: suggested_decision,
         suggestedDecisionReason: reason,
@@ -410,12 +396,7 @@ async function runProposalInner(
         ctx.emit({ type: 'record_created', record: { type: 'object', id: String(created.id), label: created.title ? `${name} — ${created.title}` : name, href } });
       }
       await receipt(`Filed ${name}${created.title ? ` — ${created.title}` : ''}`, href, { label: created.title ? `${name} — ${created.title}` : name, ...(href ? { href } : {}) });
-      // WHAT FILING STARTED (run 2, 2026-10-01): a person's request builds by
-      // default, and the agent that never heard offered "the dispatch card".
-      // The factory's intake is waited on briefly and said here.
-      const { filingReceipt } = await import('@/services/factory/carry');
-      const started = await filingReceipt(ctx.orgId, { objectType: created.objectType, id: Number(created.id) }, { name, href: href ?? null }).catch(() => null);
-      return withAdvice(`${action_id} is DONE: filed as ${name}.${created.title ? ` Title: ${created.title}.` : ''} The record exists now; no approval is pending. ${doneLine} ${undoable ? '' : undoSentence(false)}${started ? `\n\n${started}` : ''}`);
+      return withAdvice(`${action_id} is DONE: filed as ${name}.${created.title ? ` Title: ${created.title}.` : ''} The record exists now; no approval is pending. ${doneLine} ${undoable ? '' : undoSentence(false)}`);
     }
     // The record it moved, linked, so the person can follow it there.
     // The action names the record it moved (`result.record`); core names no type.
@@ -495,7 +476,7 @@ export function proposeActionTool(ctx: RuntimeContext) {
     },
     {
       name: 'propose_action',
-      description: `Propose a connector-write action (CRM update, email send). Use when your analysis concludes a record should be created/updated or a message sent. Done for you by default: a REVERSIBLE, low-risk action (a HubSpot property update) executes at once when your confidence is 0.8 or higher, and a person can undo it in one click; anything else — an email send, a low-confidence call, a kind a person has held — lands in the review queue with your confidence + rationale for approval. Give an honest confidence: it decides whether this runs now or waits. Answering someone already in a conversation is ONE reply, never a sequence: gmail.send with threadId (the thread being answered), to and cc as the thread has them, subject "Re: <thread subject>", the reply as body, the sender's signature when known, and draft: true; a multi-step sequence is only for prospects who are not in an active thread. A HAND-OFF action (git.merge, deploy.release, aws.mutate, credentials.write and the other factory ids — performed by a person after approval, never here) takes the structured hand-off input: title, headline (one sentence, ≤140 chars, what approving does), summary (why), steps [{say, run?, url?}] in order (the card renders each command with a copy button), cost {amount, currency: 'USD', period?: once|month|year} when it costs anything, target (the account or environment it touches — "AWS account acme-prod (123456789012)"), sources [{label, url}] the person can check, and externalRef {system, id, url?} for the record it acts on. recipe (one text block) is the fallback when you cannot write steps. Action ids and their input fields are listed under ACTIONS in your instructions.${filingNote}`,
+      description: `Propose a connector-write action (CRM update, email send). Use when your analysis concludes a record should be created/updated or a message sent. Done for you by default: a REVERSIBLE, low-risk action (a HubSpot property update) executes at once when your confidence is 0.8 or higher, and a person can undo it in one click; anything else — an email send, a low-confidence call, a kind a person has held — lands in the review queue with your confidence + rationale for approval. Give an honest confidence: it decides whether this runs now or waits. Answering someone already in a conversation is ONE reply, never a sequence: gmail.send with threadId (the thread being answered), to and cc as the thread has them, subject "Re: <thread subject>", the reply as body, the sender's signature when known, and draft: true; a multi-step sequence is only for prospects who are not in an active thread. A HAND-OFF action (a manual action — performed by a person after approval, never here) takes the structured hand-off input: title, headline (one sentence, ≤140 chars, what approving does), summary (why), steps [{say, run?, url?}] in order (the card renders each command with a copy button), cost {amount, currency: 'USD', period?: once|month|year} when it costs anything, target (the account or environment it touches — "AWS account acme-prod (123456789012)"), sources [{label, url}] the person can check, and externalRef {system, id, url?} for the record it acts on. recipe (one text block) is the fallback when you cannot write steps. Action ids and their input fields are listed under ACTIONS in your instructions.${filingNote}`,
       schema: proposeActionArgsSchema,
     },
   );

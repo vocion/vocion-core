@@ -47,7 +47,7 @@ import { useWorkspaceSlug } from '@/libs/workspaceSlug';
  * Dashboard left sidebar — the app rail (Vocion 5.0) and, beside it, the
  * selected app's nav. Every app's nav opens with the workspace picker (the
  * one switcher, listing every workspace). Workforce, the
- * core app, is the nav below; any other app (Software Factory, GTM) shows
+ * core app, is the nav below; any other app (GTM, Finance) shows
  * Chat and Review — shared by every app — and then only its own sections
  * (`features/navigation/apps.ts` splits the rows by app manifest).
  *
@@ -259,7 +259,7 @@ export const AppSidebar = ({ isAdmin = false, enabledPlugins, enabledSurfaces = 
   // never on this page (`workspaceLanding`).
   const switchTarget: WorkspaceSwitcherTargetPath = p => landingOf(p).path;
   // Under each workspace: only what it adds beyond the core app ("Finance",
-  // "Software Factory"), and nothing at all for one with only the core app
+  // "GTM"), and nothing at all for one with only the core app
   // (an empty line, so the picker's lead-and-agents fallback stays out too).
   // Where it opens is not said; the row just goes there.
   const rowLine = (p: SwitcherProject) => appsLine(appsOfProject(p.id)) ?? '';

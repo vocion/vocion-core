@@ -250,8 +250,8 @@ export async function recommendConnections(ctx: { orgId: string; userId: string 
   const counted = offers.filter(a => a.added || a.id === appScope?.id);
   // What connecting unlocks is read from the same apps: one this workspace
   // has not added unlocks nothing here (2026-10-29: "GitHub · unlocks
-  // Software Factory can read it" in a workspace without that app, repeated
-  // to the person as "the Software Factory can read your repos").
+  // GTM can read it" in a workspace without that app, repeated
+  // to the person as "GTM can read your CRM").
   const [apps, mail] = await Promise.all([appsReading(counted), mailEvidence(user?.email, deps.resolveMx)]);
 
   const evidenceFor = (slug: string): ConnectEvidence[] => {
@@ -307,10 +307,9 @@ export async function recommendConnections(ctx: { orgId: string; userId: string 
     : null;
   // Without a question, the walk is exactly what the person scoped: the
   // systems they named, or the app's. Evidence ranks a plan nobody scoped; it
-  // never adds a system to one that was (2026-10-09: "setup my software
-  // factory" walked GitHub, then Gmail, Calendar and Drive on the person's
-  // mail host, and HubSpot where the Org used it — none of them the
-  // factory's). Everything else stays a later "connect my tools".
+  // never adds a system to one that was (2026-10-09: setting up one app
+  // walked GitHub, then Gmail, Calendar and Drive on the person's mail host,
+  // and HubSpot where the Org used it — none of them the app's). Everything else stays a later "connect my tools".
   const walked = needsQuestion ? candidates : candidates.filter(c => named.has(c.connector) || appScope !== null);
 
   return {

@@ -6,13 +6,11 @@
  *
  * The roles say what the recording IS to the record: `qa-video` for the
  * engineer's own browser tests before merge, `qa-live-video` for QA driving
- * the live product after release (`libs/factory/liveCheck.ts`), and either
- * with `-narrated` for its second pass with a voiceover
- * (`services/artifacts/narrate.ts`). The feature page reads them by role.
+ * the live product after release, and either with `-narrated` for a second
+ * pass with a voiceover. A record's page reads them by role.
  *
  * Every filing raises `recording.filed` once (Chris, 2026-10-03), so a plugin
- * can act on a new recording without polling: the software factory narrates
- * it when the workspace turned that on. A recording carries the moments it
+ * can act on a new recording without polling. A recording carries the moments it
  * shows when its maker logged them (`spec.timeline`: what was done, when, in
  * milliseconds from the recording's start), so a narration is timed to them.
  */

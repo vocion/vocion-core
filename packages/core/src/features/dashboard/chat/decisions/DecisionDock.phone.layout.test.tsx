@@ -8,7 +8,7 @@ import '@/styles/global.css';
 
 /**
  * THE DOCK ON A PHONE, in a real browser, from the founder's run on 2026-10-09
- * (an iPhone, "setup my software factory"): "I am confused with two prompts in
+ * (an iPhone, setting up an app): "I am confused with two prompts in
  * different areas with diff load in and scroll behavior."
  *
  * What he saw, and what is asserted here instead:
@@ -56,7 +56,7 @@ const connectGitHub: DecisionView = {
   id: 12,
   kind: 'setup',
   question: 'Connect GitHub',
-  body: 'The factory reads pull requests, checks and deploy runs on the repositories you grant. You named it · Software Factory needs it.',
+  body: 'Vocion reads pull requests, checks and deploy runs on the repositories you grant. You named it.',
   options: [
     { id: 'connect:github', label: 'Connect GitHub', consequence: 'Opens the sign-in, then brings you back here.', recommended: true, href: '/api/connect/github/start' },
     { id: 'paste:github', label: 'Paste a token', consequence: 'Opens the token form, then brings you back here.', href: '/dashboard/connectors?add=github' },
@@ -180,7 +180,7 @@ describe('a Decision in the thread', () => {
 
     await page.getByTestId('decision-details-toggle').click();
 
-    await expect.element(page.getByText(/The factory reads pull requests/)).toBeVisible();
+    await expect.element(page.getByText(/Vocion reads pull requests/)).toBeVisible();
   });
 
   it('leaves the conversation above it in view', async () => {

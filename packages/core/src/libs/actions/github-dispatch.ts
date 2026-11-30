@@ -36,7 +36,7 @@ export const githubDispatchWorkflowAction: Action<typeof dispatchInput> = {
   name: 'Start a pipeline',
   description: 'Start a GitHub Actions workflow on a branch (workflow_dispatch) with the workspace\'s GitHub token — a deploy that should have run after a merge and did not, or a redeploy of what is already merged. Undo cancels the run while it is still running.',
   inputSchema: dispatchInput,
-  grant: 'factory_write',
+  grant: 'engineering_write',
   external: true,
   // One start per workflow, branch and commit.
   dedupKeyFor: input => `${DISPATCH_WORKFLOW_ACTION_ID}:${input.repo}:${input.workflow}:${input.ref}${input.sha ? `@${input.sha.slice(0, 12)}` : ''}`,
@@ -63,18 +63,18 @@ export const githubDispatchWorkflowAction: Action<typeof dispatchInput> = {
     };
   },
   async execute(ctx, input) {
-    const { dispatchWorkflow } = await import('@/services/factory/githubChecks');
+    const { dispatchWorkflow } = await import('@/services/repo/github/checks');
     const out = await dispatchWorkflow(ctx.orgId, { repo: input.repo, workflow: input.workflow, ref: input.ref, inputs: input.inputs });
     const run = out.run ? `run #${out.run.runNumber}` : 'its run';
     const line = `Started ${input.workflow.split('/').pop()} on ${input.ref}${input.sha ? ` for ${input.sha.slice(0, 7)}` : ''} (${run}): ${input.reason}`;
     if (input.recordId) {
-      const { noteOnRecord } = await import('@/services/factory/environments');
+      const { noteOnRecord } = await import('@/services/objects/recordMeta');
       await noteOnRecord(ctx.orgId, input.recordId, line, { runId: ctx.runId ?? null, url: out.run?.url ?? null }).catch(() => undefined);
     }
     return { dispatched: true, repo: out.repo, workflow: out.workflow, ref: out.ref, dispatchedAt: out.dispatchedAt, runId: out.run?.id ?? null, runUrl: out.run?.url ?? null, ...(input.recordId ? { objectId: input.recordId } : {}), line };
   },
   async undo(ctx, input, result) {
-    const gh = await import('@/services/factory/githubChecks');
+    const gh = await import('@/services/repo/github/checks');
     let runId = Number(result?.runId) || null;
     if (!runId && typeof result?.dispatchedAt === 'string') {
       const runs = await gh.listWorkflowRuns(ctx.orgId, input.repo, { workflow: input.workflow, branch: input.ref, event: 'workflow_dispatch', limit: 5 }).catch(() => []);

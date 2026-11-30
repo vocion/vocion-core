@@ -12,11 +12,11 @@ import type { AgentEvent, RuntimeContext } from './types';
 import type { Script } from '@/libs/llm/scripted';
 import { describe, expect, it, vi } from 'vitest';
 import { ScriptedChatModel } from '@/libs/llm/scripted';
-import { buildOrFiling, cardRulesOf, FILE_ACTION, isSameCard, parseTouches, runCardBackstop } from './cardBackstop';
+import { cardRulesOf, FILE_ACTION, isSameCard, parseTouches, runCardBackstop } from './cardBackstop';
 import { cardRecordRef, recommendActionTool } from './tools/recommendAction';
 
 vi.mock('@/services/objects/recordHref', () => ({
-  recordHref: async (_org: string, ref: { objectType: string; id: number }) => `/w/kestrel/dashboard/p/${ref.objectType === 'request' ? 'feature' : 'objects'}/${ref.id}`,
+  recordHref: async (_org: string, ref: { objectType: string; id: number }) => `/w/kestrel/dashboard/objects/${ref.id}`,
 }));
 
 const ANSWER = `Seven customers lost uploads on cellular this week. ${'This is a data-loss bug on Send and it needs a fix now. '.repeat(6)}Approve the upload fix, tell Northwind, and defer the admin panel.`;
@@ -81,10 +81,9 @@ function harness(cards: Card[], over: Partial<CardBackstopDeps> = {}) {
       }),
     }) as never,
     tool: actionIds => recommendActionTool(ctx, { actionIds }),
-    actionCatalog: () => 'gmail.send — Send an email.\nfactory.dispatch_task — Start the build.\nobjects.propose_candidate — File a record.',
-    hasAction: id => ['gmail.send', 'factory.dispatch_task', 'objects.propose_candidate'].includes(id),
+    actionCatalog: () => 'gmail.send — Send an email.\nobjects.propose_candidate — File a record.',
+    hasAction: id => ['gmail.send', 'objects.propose_candidate'].includes(id),
     precheck: async () => undefined,
-    requestExists: async () => false,
     charge,
     record,
     emit,
@@ -252,74 +251,15 @@ describe('a question back is not a card when the person just said what to do (co
   });
 });
 
-describe('a build of something nobody filed is a filing (conversation 351, 2026-09-28)', () => {
-  const dispatch: Card = {
-    label: 'Dispatch: link expiry & auto-disable',
-    delayMs: 5,
-    args: { action_id: 'factory.dispatch_task', action_input: { contract: { objective: 'Links stop working after a date the sender picks.' } }, label: 'Dispatch: link expiry & auto-disable', rationale: 'asked twice this month' },
-  };
-
-  it('turns the build into objects.propose_candidate, and a filing gate\'s refusal means NO card, with the reason', async () => {
-    const seen: Array<{ id: string; input: Record<string, unknown> }> = [];
-    const h = harness([dispatch], {
-      precheck: async (id, input) => {
-        seen.push({ id, input });
-        return id === FILE_ACTION ? 'Not proposed: this request fails the "still-missing" bar: gapCheck.finding: the gap check found this already ships' : undefined;
-      },
-    });
-
-    const out = await runCardBackstop({ answer: ANSWER, already: [], agentPrompt: 'Cards.' }, h.deps);
-
-    expect(seen).toEqual([{ id: FILE_ACTION, input: expect.objectContaining({ objectType: 'request', title: 'link expiry & auto-disable', dedupOn: ['title'] }) }]);
-    expect(h.events.some(e => e.type === 'recommended_action')).toBe(false);
-    expect(out).toMatchObject({ mapped: 1, refused: 1, emitted: 0 });
-    expect(out.notes[0]).toMatch(/not a card: this request fails the "still-missing" bar: gapCheck\.finding: the gap check found this already ships/);
-  });
-
-  it('a filing its gates accept goes up as "File as a feature request"', async () => {
-    const h = harness([dispatch]);
-
-    const out = await runCardBackstop({ answer: ANSWER, already: [], agentPrompt: 'Cards.' }, h.deps);
-    const card = h.events.find(e => e.type === 'recommended_action') as Extract<AgentEvent, { type: 'recommended_action' }>;
-
-    expect(out.emitted).toBe(1);
-    expect(card.recommendation).toMatchObject({ actionId: FILE_ACTION, label: 'File as a feature request: link expiry & auto-disable' });
-  });
-
-  it('a build that names a real request stays a Build card, and links to the feature page', async () => {
-    const build: Card = { ...dispatch, label: 'Approve build: link expiry', args: { ...dispatch.args, label: 'Approve build: link expiry', action_input: { requestId: 201 } } };
-    const h = harness([build], { requestExists: async id => id === 201 });
-
-    await runCardBackstop({ answer: ANSWER, already: [], agentPrompt: 'Cards.' }, h.deps);
-    const card = h.events.find(e => e.type === 'recommended_action') as Extract<AgentEvent, { type: 'recommended_action' }>;
-
-    expect(card.recommendation).toMatchObject({ actionId: 'factory.dispatch_task', input: { requestId: 201 }, href: '/w/kestrel/dashboard/p/feature/201', hrefLabel: 'Open feature' });
-  });
-
-  it('maps only an unfiled build', async () => {
-    const shaped = { action_id: 'factory.dispatch_task', action_input: { taskId: 9 }, label: 'Build it' };
-
-    expect((await buildOrFiling(shaped, async () => false)).mapped).toBe(false);
-    expect((await buildOrFiling({ ...shaped, action_input: { requestId: 12 } }, async () => false)).mapped).toBe(true);
-    expect((await buildOrFiling({ ...shaped, action_id: 'gmail.send' }, async () => false)).mapped).toBe(false);
-
-    // The request this thread filed a minute ago is the one the build is for (conversation 394).
-    const threaded = await buildOrFiling({ ...shaped, action_input: {} }, async id => id === 265, async () => [266, 265]);
-
-    expect(threaded.mapped).toBe(false);
-    expect((threaded.call.action_input as { requestId: number }).requestId).toBe(265);
-  });
-});
-
 describe('a filing card is written through file_<type>, and one that misses the bar is drafted, not dropped (conversation 355)', () => {
-  const LABEL = 'File in-app notifications as its own request in core';
+  const LABEL = 'File in-app notifications as its own idea in core';
   // The card as the writer filled it in production: free-form fields, no story, no acceptance.
   const filingCard: Card = {
     label: LABEL,
     delayMs: 0,
-    args: { action_id: FILE_ACTION, action_input: { objectType: 'request', title: 'Add in-app notifications to core', fields: { product: 'vocion', kind: 'gap' }, dedupOn: ['title', 'product'] }, label: LABEL, rationale: 'Split out of 124 when push was cut.' },
+    args: { action_id: FILE_ACTION, action_input: { objectType: 'idea', title: 'Add in-app notifications to core', fields: { product: 'vocion', kind: 'gap' }, dedupOn: ['title', 'product'] }, label: LABEL, rationale: 'Split out of 124 when push was cut.' },
   };
-  const BAR = 'Not proposed: this request fails the "proposal-ready" bar: story: write the story as one person in their words; acceptance: write three to six acceptance lines a person can check on the screen';
+  const BAR = 'Not proposed: this idea fails the "proposal-ready" bar: story: write the story as one person in their words; acceptance: write three to six acceptance lines a person can check on the screen';
   const hasBar = (input: Record<string, unknown>) => {
     const f = (input.fields ?? {}) as Record<string, unknown>;
     return typeof f.story === 'string' && Array.isArray(f.acceptance) && f.acceptance.length >= 3;
@@ -328,20 +268,20 @@ describe('a filing card is written through file_<type>, and one that misses the 
   /**
    * The typed filing tool, schema only, and a card writer that answers the
    * typed pass with `typedArgs` and the card pass with the card as written.
-   * @param typedArgs - What the model writes into file_request, or null for no call.
+   * @param typedArgs - What the model writes into file_idea, or null for no call.
    */
   function typed(typedArgs: Record<string, unknown> | null) {
     const bound: string[] = [];
-    const typedTool = { name: 'file_request' } as never;
-    const filingTool: CardBackstopDeps['filingTool'] = objectType => (objectType === 'request'
-      ? { tool: typedTool, label: 'request', input: args => ({ objectType: 'request', title: String(args.title ?? ''), fields: { ...args, title: String(args.title ?? '') }, dedupOn: ['title'] }) }
+    const typedTool = { name: 'file_idea' } as never;
+    const filingTool: CardBackstopDeps['filingTool'] = objectType => (objectType === 'idea'
+      ? { tool: typedTool, label: 'idea', input: args => ({ objectType: 'idea', title: String(args.title ?? ''), fields: { ...args, title: String(args.title ?? '') }, dedupOn: ['title'] }) }
       : undefined);
     const cardModel = async () => ({
       bindTools: (_tools: unknown[], opts?: { tool_choice?: string }) => {
         bound.push(String(opts?.tool_choice ?? ''));
         return {
-          invoke: async () => (opts?.tool_choice === 'file_request'
-            ? { content: '', tool_calls: typedArgs ? [{ name: 'file_request', args: typedArgs }] : [] }
+          invoke: async () => (opts?.tool_choice === 'file_idea'
+            ? { content: '', tool_calls: typedArgs ? [{ name: 'file_idea', args: typedArgs }] : [] }
             : { content: '', tool_calls: [{ name: 'recommend_action', args: filingCard.args }] }),
         };
       },
@@ -356,13 +296,13 @@ describe('a filing card is written through file_<type>, and one that misses the 
     const out = await runCardBackstop({ answer: ANSWER, already: [], agentPrompt: 'Cards.', conversation: 'Person: remove push notifications from scope' }, h.deps);
     const card = h.events.find(e => e.type === 'recommended_action') as Extract<AgentEvent, { type: 'recommended_action' }>;
 
-    expect(t.bound).toContain('file_request');
+    expect(t.bound).toContain('file_idea');
     expect(out).toMatchObject({ emitted: 1, typed: 1, drafts: 0, notes: [] });
-    expect(card.recommendation).toMatchObject({ actionId: FILE_ACTION, label: LABEL, input: { objectType: 'request', fields: { story: expect.stringContaining('As a founder'), acceptance: expect.any(Array) } } });
+    expect(card.recommendation).toMatchObject({ actionId: FILE_ACTION, label: LABEL, input: { objectType: 'idea', fields: { story: expect.stringContaining('As a founder'), acceptance: expect.any(Array) } } });
     expect(card.recommendation.draft).toBeUndefined();
   });
 
-  it('still missing the bar, the card says Draft needed with a prompt that asks for the whole request — never a dead line', async () => {
+  it('still missing the bar, the card says Draft needed with a prompt that asks for the whole idea — never a dead line', async () => {
     const t = typed({ title: 'Add in-app notifications to core', product: 'vocion' });
     const h = harness([filingCard], { filingTool: t.filingTool, cardModel: t.cardModel, precheck: async (_id, input) => (hasBar(input) ? undefined : BAR) });
 
@@ -371,8 +311,8 @@ describe('a filing card is written through file_<type>, and one that misses the 
 
     expect(out).toMatchObject({ emitted: 1, drafts: 1, refused: 0, notes: [] });
     expect(card.recommendation.draft).toEqual({
-      missing: 'this request fails the "proposal-ready" bar: story: write the story as one person in their words; acceptance: write three to six acceptance lines a person can check on the screen',
-      prompt: 'Draft the full request "Add in-app notifications to core" from this conversation — this request fails the "proposal-ready" bar: story: write the story as one person in their words; acceptance: write three to six acceptance lines a person can check on the screen. Write every field it needs, in my words where I gave them, then file it.',
+      missing: 'this idea fails the "proposal-ready" bar: story: write the story as one person in their words; acceptance: write three to six acceptance lines a person can check on the screen',
+      prompt: 'Draft the full idea "Add in-app notifications to core" from this conversation — this idea fails the "proposal-ready" bar: story: write the story as one person in their words; acceptance: write three to six acceptance lines a person can check on the screen. Write every field it needs, in my words where I gave them, then file it.',
     });
     expect(h.record).toHaveBeenCalledWith(expect.objectContaining({ output: expect.stringMatching(/^draft needed: /) }));
   });
@@ -383,7 +323,7 @@ describe('a filing card is written through file_<type>, and one that misses the 
     const out = await runCardBackstop({ answer: ANSWER, already: [], agentPrompt: 'Cards.' }, h.deps);
 
     expect(out).toMatchObject({ emitted: 0, refused: 1 });
-    expect(out.notes[0]).toMatch(/not a card: this request fails the "proposal-ready" bar/);
+    expect(out.notes[0]).toMatch(/not a card: this idea fails the "proposal-ready" bar/);
   });
 });
 
@@ -412,7 +352,7 @@ describe('the pieces', () => {
   });
 
   it('knows which record a card is about', () => {
-    expect(cardRecordRef({ requestId: '201' })).toEqual({ objectType: 'request', id: 201 });
+    expect(cardRecordRef({ objectType: 'ticket', id: '201' })).toEqual({ objectType: 'ticket', id: 201 });
     expect(cardRecordRef({ objectType: 'deal', id: 7 })).toEqual({ objectType: 'deal', id: 7 });
     expect(cardRecordRef({ to: 'a@b.example' })).toBeNull();
   });
@@ -420,9 +360,9 @@ describe('the pieces', () => {
 
 describe('a card input with one right repair is repaired, not refused (2026-09-29)', () => {
   const fileBug: Card = {
-    label: 'File factory filing bug — plan writes to a pending review item',
+    label: 'File export filing bug — report writes to a pending review item',
     delayMs: 5,
-    args: { action_id: 'ask.file', action_input: { body: 'Two planning runs wrote to a pending review item instead of filing a plan.' }, label: 'File factory filing bug — plan writes to a pending review item', rationale: 'seen twice today' },
+    args: { action_id: 'ask.file', action_input: { body: 'Two export runs wrote to a pending review item instead of filing a report.' }, label: 'File export filing bug — report writes to a pending review item', rationale: 'seen twice today' },
   };
 
   it('fills a missing title from the label before the action\'s checks read it, and the card goes up', async () => {
@@ -440,7 +380,7 @@ describe('a card input with one right repair is repaired, not refused (2026-09-2
 
     const out = await runCardBackstop({ answer: ANSWER, already: [], agentPrompt: 'Cards.' }, h.deps);
 
-    expect(seen[0]).toMatchObject({ title: 'Factory filing bug — plan writes to a pending review item' });
+    expect(seen[0]).toMatchObject({ title: 'Export filing bug — report writes to a pending review item' });
     expect(out).toMatchObject({ emitted: 1, refused: 0, repaired: 1, notes: [] });
     expect(h.events.filter(e => e.type === 'recommended_action')).toHaveLength(1);
   });
@@ -451,19 +391,19 @@ describe('a card input with one right repair is repaired, not refused (2026-09-2
     const out = String(await recommendActionTool(ctx).invoke(fileBug.args as never));
 
     expect(out).toMatch(/^Put ".*" in front of the person as a decision/);
-    expect((events.find(e => e.type === 'recommended_action') as Extract<AgentEvent, { type: 'recommended_action' }>).recommendation.input.title).toBe('Factory filing bug — plan writes to a pending review item');
+    expect((events.find(e => e.type === 'recommended_action') as Extract<AgentEvent, { type: 'recommended_action' }>).recommendation.input.title).toBe('Export filing bug — report writes to a pending review item');
   });
 });
 
-describe('a card never carries what only the factory writes (#124)', () => {
-  it('drops a dispatch\'s internal fields before the check, so the card goes up', async () => {
+describe('a card never carries what only core writes (#124)', () => {
+  it('drops an action\'s internal fields before the check, so the card goes up', async () => {
     const { repairCardInput } = await import('./cardBackstop');
     const { getAction } = await import('@/libs/actions/registry');
-    const dispatch = getAction('factory.dispatch_task')!;
-    const out = repairCardInput(dispatch, { requestId: 124, reason: 'Restore the paths.', replan: false, trigger: 'recovery', autoRetryOf: 407 }, 'Restore & dispatch', 'https://agents.example.com');
+    const ask = getAction('ask.file')!;
+    const out = repairCardInput(ask, { title: 'Ship the export this week?', kind: 'ruling', options: ['Yes', 'No'], answer: 'yes' }, 'Ship the export', 'https://agents.example.com');
 
-    expect(out.input).toEqual({ requestId: 124, reason: 'Restore the paths.' });
-    expect(out.repaired).toEqual(expect.arrayContaining(['dropped internal replan', 'dropped internal trigger', 'dropped internal autoRetryOf']));
-    expect(dispatch.inputSchema.safeParse(out.input).success).toBe(true);
+    expect(out.input).toEqual({ title: 'Ship the export this week?', kind: 'ruling', options: ['Yes', 'No'] });
+    expect(out.repaired).toEqual(expect.arrayContaining(['dropped internal answer']));
+    expect(ask.inputSchema.safeParse(out.input).success).toBe(true);
   });
 });

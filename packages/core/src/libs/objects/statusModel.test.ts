@@ -1,17 +1,14 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parse } from 'yaml';
-import { REQUEST_STATUSES } from './requestStatuses.fixture';
+import { REQUEST_STATUS_SCHEMA, REQUEST_STATUSES } from './requestStatuses.fixture';
 import { createdStatus, followedStatus, groupOf, placeOf, readStatusModel, reopens, valueFor, withFollowedStatus } from './statusModel';
 
 /**
  * One status field, read from the type (Chris, 2026-10-02). Core names no
- * value here; every case reads the software factory's request type.
+ * value here; every case reads a fictional request type's declaration.
  */
 
-const REQUEST = parse(readFileSync(join(process.cwd(), 'templates/plugins/software-factory/objects/request/type.yaml'), 'utf8')).schema;
-const MODEL = readStatusModel(REQUEST)!;
+const MODEL = readStatusModel(REQUEST_STATUS_SCHEMA)!;
+const VALUES = REQUEST_STATUS_SCHEMA.properties.status.enum;
 
 describe('the request type declares one status', () => {
   it('reads the field, its groups, labels, tones, who it waits on and its transitions', () => {
@@ -22,46 +19,31 @@ describe('the request type declares one status', () => {
       ['done', 'done', 'Done'],
       ['archived', 'archived', 'Archived'],
     ]);
-    expect(MODEL.labels.awaiting_merge).toBe('Waiting on your merge');
+    expect(MODEL.groups.find(g => g.key === 'proposed')?.last).toEqual(['deferred']);
+    expect(MODEL.labels.awaiting_approval).toBe('Waiting on your approval');
     expect(MODEL.tones.stopped).toBe('bad');
-    expect([...MODEL.needsYou]).toEqual(['deciding', 'awaiting_plan', 'changes_asked', 'awaiting_merge', 'stopped']);
+    expect([...MODEL.needsYou]).toEqual(['deciding', 'changes_asked', 'awaiting_approval', 'stopped']);
+    expect(MODEL.transitions[0]).toEqual(['created', 'new']);
   });
 
   it('puts every enum value in exactly one group, with a label and a tone', () => {
-    const values = REQUEST.properties.status.enum as string[];
     const grouped = MODEL.groups.flatMap(g => g.in);
 
-    expect([...grouped].sort()).toEqual([...values].sort());
+    expect([...grouped].sort()).toEqual([...VALUES].sort());
     expect(new Set(grouped).size).toBe(grouped.length);
 
-    for (const v of values) {
+    for (const v of VALUES) {
       expect(MODEL.labels[v], v).toBeTruthy();
       expect(MODEL.tones[v], v).toBeTruthy();
     }
   });
 
   it('writes only values the enum allows', () => {
-    const values = new Set(REQUEST.properties.status.enum as string[]);
+    const values = new Set<string>(VALUES);
 
     for (const [name, value] of MODEL.transitions) {
       expect(values.has(value), `${name} → ${value}`).toBe(true);
     }
-  });
-
-  it('tells the asker only what needs them and the end, each on a transition it declares (Chris, 2026-10-06)', () => {
-    const names = new Set(MODEL.transitions.map(([name]) => name));
-
-    expect(Object.keys(MODEL.tell).sort()).toEqual(['live', 'live_seen', 'live_unchecked', 'live_unconfirmed', 'merge_waits', 'plan_waits', 'recovering', 'resolved', 'stopped']);
-
-    for (const name of Object.keys(MODEL.tell)) {
-      expect(names.has(name), name).toBe(true);
-    }
-
-    // A send-back retries by itself; nobody is needed, so nobody is told. A
-    // worker that died is told at once (`recovering`, FE-535): the asker would
-    // otherwise see a build that never moves.
-    expect(MODEL.tell.live_changes).toBeUndefined();
-    expect(MODEL.tell.qa_changes).toBeUndefined();
   });
 
   it('is what the browser tests read', () => {
@@ -78,8 +60,8 @@ describe('where a record stands', () => {
   });
 
   it('reads a status as its group, label, tone and whose move it is', () => {
-    expect(placeOf(MODEL, { status: 'awaiting_merge' })).toMatchObject({ group: { key: 'progress' }, label: 'Waiting on your merge', tone: 'warn', needsYou: true });
-    expect(placeOf(MODEL, { status: 'shipped', state: 'building' })).toMatchObject({ group: { key: 'done' }, label: 'Shipped', needsYou: false });
+    expect(placeOf(MODEL, { status: 'awaiting_approval' })).toMatchObject({ group: { key: 'progress' }, label: 'Waiting on your approval', tone: 'warn', needsYou: true });
+    expect(placeOf(MODEL, { status: 'delivered', state: 'building' })).toMatchObject({ group: { key: 'done' }, label: 'Delivered', needsYou: false });
   });
 
   it('a type with no `x-groups`, or none to default to, declares no status', () => {
@@ -91,10 +73,10 @@ describe('where a record stands', () => {
 
 describe('what each writer writes', () => {
   it('names a transition, and the type says the value', () => {
-    expect(valueFor(MODEL, 'review')).toBe('in_qa');
-    expect(valueFor(MODEL, 'merge_waits')).toBe('awaiting_merge');
-    expect(valueFor(MODEL, 'live')).toBe('seen_live');
-    expect(valueFor(MODEL, 'checking_live')).toBeNull();
+    expect(valueFor(MODEL, 'review')).toBe('in_review');
+    expect(valueFor(MODEL, 'approval_waits')).toBe('awaiting_approval');
+    expect(valueFor(MODEL, 'confirmed')).toBe('confirmed');
+    expect(valueFor(MODEL, 'checking')).toBeNull();
   });
 
   it('a write of another field carries the status, first declared match first', () => {
@@ -106,7 +88,7 @@ describe('what each writer writes', () => {
     expect(followedStatus(MODEL, { duplicateOf: 0, state: 'new' })).toBe('new');
     expect(followedStatus(MODEL, { priority: 70 })).toBeNull();
     // A write that sets the status itself is not overridden.
-    expect(followedStatus(MODEL, { state: 'shipped', status: 'seen_live' })).toBeNull();
+    expect(followedStatus(MODEL, { state: 'delivered', status: 'confirmed' })).toBeNull();
   });
 
   it('carries the status with its time, and clears the last line', () => {
@@ -115,17 +97,17 @@ describe('what each writer writes', () => {
   });
 
   it('a new record starts where its fields put it, else at `created`', () => {
-    expect(createdStatus(REQUEST, { title: 'x' }, 'T')).toMatchObject({ status: 'new', statusAt: 'T' });
-    expect(createdStatus(REQUEST, { state: 'triaged' }, 'T')).toMatchObject({ status: 'triaged' });
-    expect(createdStatus(REQUEST, { status: 'building' }, 'T')).toEqual({ status: 'building' });
+    expect(createdStatus(REQUEST_STATUS_SCHEMA, { title: 'x' }, 'T')).toMatchObject({ status: 'new', statusAt: 'T' });
+    expect(createdStatus(REQUEST_STATUS_SCHEMA, { state: 'triaged' }, 'T')).toMatchObject({ status: 'triaged' });
+    expect(createdStatus(REQUEST_STATUS_SCHEMA, { status: 'building' }, 'T')).toEqual({ status: 'building' });
     expect(createdStatus({ properties: {} }, { a: 1 })).toEqual({ a: 1 });
   });
 
   it('an automatic write never moves a finished record back into the work (FE-224)', () => {
-    expect(reopens(MODEL, 'shipped', 'building')).toBe(true);
+    expect(reopens(MODEL, 'delivered', 'building')).toBe(true);
     expect(reopens(MODEL, 'out_of_scope', 'deciding')).toBe(true);
-    expect(reopens(MODEL, 'shipped', 'seen_live')).toBe(false);
-    expect(reopens(MODEL, 'in_qa', 'awaiting_merge')).toBe(false);
+    expect(reopens(MODEL, 'delivered', 'confirmed')).toBe(false);
+    expect(reopens(MODEL, 'in_review', 'awaiting_approval')).toBe(false);
     expect(reopens(MODEL, null, 'building')).toBe(false);
   });
 });
