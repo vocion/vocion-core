@@ -17,6 +17,7 @@
  * one the system files on its own.
  */
 import type { RuntimeContext } from '../types';
+import type { FacetSet } from '@/libs/retrieval/facets';
 import type { StateQuery, StateRead, StateRow, StateView } from '@/services/state/state';
 import { tool } from '@langchain/core/tools';
 import { eq } from 'drizzle-orm';
@@ -112,13 +113,28 @@ const RECORD_KINDS = [
 const SET_IDS = [...FACET_SETS.map(s => s.id), ...RECORD_KINDS.map(s => s.id)] as [string, ...string[]];
 
 /**
+ * Each kind with its facets, said once for the kinds that carry the same ones
+ * (a pull request and a merge request, an App Store and a Google Play
+ * review), so the description grows by a kind's id, not its facets again.
+ * @param sets - The facet sets.
+ */
+function describedOnce(sets: readonly FacetSet[]): string[] {
+  const groups = new Map<string, FacetSet[]>();
+  for (const set of sets) {
+    const facets = describeSet(set);
+    groups.set(facets, [...(groups.get(facets) ?? []), set]);
+  }
+  return [...groups].map(([facets, group]) => `${group.map(s => s.id).join(', ')} — ${group.map(s => `${s.noun}s`).join(', ')}: ${facets}`);
+}
+
+/**
  * The tool. Present for every agent; `$me` needs a person in the turn.
  * @param ctx - The turn.
  */
 export function queryStateTool(ctx: RuntimeContext) {
   const views = (coreViewsData as { views: Array<{ slug: string; name: string }> }).views.map(v => `${v.slug} (${v.name})`).join(', ');
   const kinds = [
-    ...FACET_SETS.map(s => `${s.id} — ${s.noun}s: ${describeSet(s)}`),
+    ...describedOnce(FACET_SETS),
     ...RECORD_KINDS.map(s => `${s.id} — ${s.description}`),
   ].join(' | ');
   return tool(

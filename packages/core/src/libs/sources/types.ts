@@ -124,6 +124,14 @@ export type SourceConnector<TConfigSchema extends z.ZodTypeAny = z.ZodTypeAny> =
    */
   syncless?: boolean;
   /**
+   * True when even a full run lists only a recent window of what the source
+   * holds, never all of it: Google Play's API returns the reviews written or
+   * changed in the last week and nothing older. A document missing from such a
+   * run is not gone upstream, so the sync never deletes this connector's
+   * documents, and what it read once stays as it was last read.
+   */
+  windowedListing?: boolean;
+  /**
    * Look at the third party with candidate connection details, before any
    * source row or credential exists — what `POST /rpc/connectors/[slug]/inspect`
    * dispatches to. Persists nothing.

@@ -950,6 +950,28 @@ export const CONFIG_FIELDS: Record<string, ConfigField[]> = {
   // account reads the default `{subdomain}.zendesk.com`.
   'zendesk': [],
 
+  // One app per source; the credential names the account (`docs/guides/app-stores.md`).
+  'app-store-connect': [
+    {
+      key: 'bundleId',
+      label: 'Bundle ID',
+      type: 'text',
+      required: true,
+      placeholder: 'com.example.app',
+      help: 'The app\'s bundle ID, on App Store Connect → the app → App Information.',
+    },
+  ],
+  'google-play': [
+    {
+      key: 'packageName',
+      label: 'Package name',
+      type: 'text',
+      required: true,
+      placeholder: 'com.example.app',
+      help: 'The app\'s package name (application ID), shown under its name in Play Console.',
+    },
+  ],
+
   // Product analytics is read live and syncs nothing.
   'mixpanel': [
     {

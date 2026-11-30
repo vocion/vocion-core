@@ -9,6 +9,11 @@ import type { Action } from './types';
 import { adsSetStatusAction } from './ads-set-status';
 import { agentRevisePromptAction } from './agent-revise-prompt';
 import { appInstallAction } from './app-install';
+import { appStoreReleaseAction, appStoreSubmitForReviewAction } from './app-store-release';
+import { appStoreSetReleaseNotesAction } from './app-store-release-notes';
+import { appStoreReplyReviewAction } from './app-store-reply-review';
+import { appStoreSetRolloutAction } from './app-store-set-rollout';
+import { testflightAddBuildAction, testflightInviteAction } from './app-store-testflight';
 import { appTemplateInstallAction } from './app-template-install';
 import { askFileAction } from './ask-file';
 import { askWithdrawAction } from './ask-withdraw';
@@ -268,6 +273,14 @@ registerAction(adsSetStatusAction);
 // Hand a conversation to a person: one Zendesk ticket per conversation, opened
 // for the end user who tapped the card (`./zendesk-create-ticket.ts`).
 registerAction(zendeskCreateTicketAction);
+// The app store family's writes (`services/appStores/provider.ts`).
+registerAction(appStoreReplyReviewAction);
+registerAction(appStoreSetRolloutAction);
+registerAction(appStoreReleaseAction);
+registerAction(appStoreSubmitForReviewAction);
+registerAction(appStoreSetReleaseNotesAction);
+registerAction(testflightAddBuildAction);
+registerAction(testflightInviteAction);
 // Google Ads beyond pause/resume: budgets, negatives, keywords, ad text and a
 // whole search campaign, each a proposal a person approves (`./google-ads.ts`).
 for (const action of GOOGLE_ADS_ACTIONS) {

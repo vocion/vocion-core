@@ -11,6 +11,7 @@ import type { SourceConnector } from './types';
 import { ahrefsConnector } from './ahrefs';
 import { amplitudeConnector } from './amplitude';
 import { apolloConnector } from './apollo';
+import { appStoreConnectConnector } from './appStoreConnect';
 import { bigqueryConnector } from './bigquery';
 import { billConnector } from './bill';
 import { databricksConnector } from './databricks';
@@ -23,6 +24,7 @@ import { gitlabConnector } from './gitlab';
 import { gmailConnector } from './gmail';
 import { googleAdsConnector } from './googleAds';
 import { googleCalendarConnector } from './googleCalendar';
+import { googlePlayConnector } from './googlePlay';
 import { granolaConnector } from './granola';
 import { gustoConnector } from './gusto';
 import { hubspotConnector } from './hubspot';
@@ -131,3 +133,7 @@ registerConnector(webflowConnector);
 registerConnector(gitlabConnector);
 // A Zendesk account through an OAuth client, read live (`docs/guides/zendesk.md`).
 registerConnector(zendeskConnector);
+// An app on each store: its reviews filed, the rest of the account read live
+// by the app store tools (`docs/guides/app-stores.md`).
+registerConnector(appStoreConnectConnector);
+registerConnector(googlePlayConnector);

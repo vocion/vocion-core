@@ -1387,7 +1387,11 @@ async function runSyncInScope(opts: {
     // search, and nothing tells them. So when anything went wrong while
     // listing or fetching, leave everything alone. A document that lingers a
     // few hours too long is a far smaller problem than one that vanishes.
-    if (!opts.incremental) {
+    //
+    // A connector whose vendor only ever lists a recent window
+    // (`windowedListing`: Google Play's last week of reviews) never deletes:
+    // its full run is no evidence that anything older is gone.
+    if (!opts.incremental && !connector.windowedListing) {
       const listingLookedComplete = handledExternalIds.size > 0 && connectorFailureCount === 0;
       if (listingLookedComplete) {
         const { deleted } = await deleteDocumentsGoneFromSource(
