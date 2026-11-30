@@ -101,13 +101,100 @@ git clone https://github.com/vocion/core.git /opt/vocion
 # 6. Copy + fill in the env file. Don't skip — bootstrap aborts otherwise.
 cp /opt/vocion/infra/aws/.env.production.example /opt/vocion/infra/aws/.env.production
 vi /opt/vocion/infra/aws/.env.production
-# Set: VOCION_HOSTNAME, all (set me) secrets.
+# Set: VOCION_HOSTNAME, NEXT_PUBLIC_APP_URL (https://<VOCION_HOSTNAME>),
+# all (set me) secrets.
 
 # 7. Run bootstrap. Takes 3–5 minutes on first boot.
 bash /opt/vocion/infra/aws/bootstrap.sh
 ```
 
 Visit `https://${VOCION_HOSTNAME}` once Caddy reports the cert is provisioned.
+
+### The site's address: `NEXT_PUBLIC_APP_URL` and `AUTH_URL`
+
+These two variables hold the same value: the address people open the site at,
+such as `https://app.example.com` (the scheme, the host, and a port only when
+it isn't the default). Neither one names a page; whatever reads it adds its own
+path after it.
+
+- `NEXT_PUBLIC_APP_URL` is Vocion's name for it. Vocion's own links start with
+  it, such as the link in an invite email (`configuredOrigin` in
+  `packages/core/src/services/auth/emailLink.ts`, which falls back to
+  `AUTH_URL`) and the other absolute links (`appBaseUrl` in
+  `packages/core/src/libs/links.ts`). It is also baked into the browser code
+  at build time, which is why `pull-app-image.sh` refuses an image built for a
+  different address.
+- `AUTH_URL` is the name Auth.js, the sign-in library, reads it under, and
+  it adds `/api/auth/...` after it: the address Google sends people back to
+  after they sign in is `https://app.example.com/api/auth/callback/google`.
+  Its older name, `NEXTAUTH_URL`, still sets the address, but on its own a
+  production server on a box like this refuses every sign-in, because Auth.js
+  trusts the host there only for `AUTH_URL` or `AUTH_TRUST_HOST` (`trustHost`
+  in `@auth/core` `lib/utils/env.js`, which also trusts Vercel and Cloudflare
+  Pages). Use `AUTH_URL`, or neither. With no `AUTH_URL`,
+  Auth.js takes the address from each request instead, and a box set up that
+  way was seen sending people to `https://0.0.0.0:3000` after they signed in.
+
+Set only `NEXT_PUBLIC_APP_URL`, in `.env.production` (Setup step 6). When
+neither `AUTH_URL` nor `NEXTAUTH_URL` is set, the app copies the scheme, host
+and port of `NEXT_PUBLIC_APP_URL` into it the first time sign-in runs
+(`packages/core/src/libs/authUrlFallback.ts`). It drops
+any path, because Auth.js reads a path in `AUTH_URL` as the prefix of its own
+routes in place of `/api/auth`. The app reads `NEXT_PUBLIC_APP_URL` from the
+container's environment when it runs, not only at build time. A site that
+answers on more than one address sends every sign-in through this one. A box
+already running with `AUTH_URL` or `AUTH_TRUST_HOST` set needs no edit to take
+this change; `AUTH_TRUST_HOST` can stay.
+
+`AUTH_URL` stays as an override for a setup that needs sign-in somewhere else:
+the Playwright suite points it at its own test server
+(`packages/core/playwright.config.ts`). When it's set, it always wins, so a
+deployment should leave it unset or set it to the same address.
+
+If `NEXT_PUBLIC_APP_URL` is missing, isn't a full address, isn't an `http://` or
+`https://` address, or starts with `http://` (sign-in cookies then aren't
+marked Secure), the app log says so when sign-in first runs: the first time
+someone opens the home page, a dashboard, sign-in or sign-up page, or anything
+calls `/api/auth`.
+
+After a deploy, check the address sign-in sends people back to:
+
+```bash
+# Asks the app directly with a wrong Host header, the way a misconfigured proxy
+# would send it; every address printed should still start with
+# https://<your hostname>/api/auth/callback/
+sudo docker exec vocion-app node -e "require('http').get({ host: '127.0.0.1', port: 3000, path: '/api/auth/providers', headers: { Host: '0.0.0.0:3000' } }, (res) => res.pipe(process.stdout))" | grep -o '"callbackUrl":"[^"]*"'
+
+# Asks the same through Caddy at the public address (VOCION_HOSTNAME in
+# .env.production); use http:// on the :80-only site
+curl -s "https://<your hostname>/api/auth/providers" | grep -o '"callbackUrl":"[^"]*"'
+```
+
+Nothing printed means sign-in didn't answer with its addresses; the app's log
+(`sudo docker logs vocion-app 2>&1 | grep '\[auth\]'` for the sign-in
+warnings) says why.
+
+To undo this change, redeploy the git ref from before it, and on a box that
+pulls prebuilt images, the image built from that ref too (see Updating below):
+
+```bash
+# A box that pulls prebuilt images: the previous image and the ref it was built from.
+# The image is <registry>/<repository>:<commit>, the commit being that ref's, as
+# push-app-image.sh tagged it (see Updating below).
+sudo env VOCION_APP_IMAGE=<previous image> bash /opt/vocion/infra/aws/update.sh <previous ref>
+
+# A box that builds on itself: the previous ref only
+sudo bash /opt/vocion/infra/aws/update.sh <previous ref>
+```
+
+These paths assume core is checked out at `/opt/vocion`, as in Setup above; a
+parent project's box uses its own checkout path.
+
+Set `AUTH_URL` to the site's address in `.env.production` before undoing.
+Without this change, a box with neither `AUTH_URL` nor `AUTH_TRUST_HOST` set
+refuses every sign-in, and a box with only `AUTH_TRUST_HOST` takes sign-in
+addresses from each request again, the setup that was seen sending people to
+`https://0.0.0.0:3000`.
 
 ## Updating
 

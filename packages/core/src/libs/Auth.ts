@@ -18,6 +18,7 @@ import { authAccountSchema, sessionSchema, userSchema, verificationTokenSchema }
 import { emailLinkConfigured, emailLinkProvider, linkRequestAnswer } from '@/services/auth/emailLink';
 import { checkPassword } from '@/services/auth/passwordCheck';
 import { currentSessionVersion } from '@/services/auth/sessionVersion';
+import { authUrlFallbackFor } from './authUrlFallback';
 import { db } from './DB';
 import { clientIp } from './http/clientIp';
 import { hashPassword as hashPasswordWithBcrypt } from './identity/password';
@@ -435,6 +436,15 @@ function logAuthFailure(message: string, error: unknown): void {
     .catch(() => {});
 }
 
+// Writes straight to the server's output, the way other libs log a line an
+// operator has to see (libs/actions/factory.ts). Not through the logger:
+// Logger.ts attaches its sinks a microtask after it loads, and a record logged
+// before that has no sink (its own comment), so a warning from the first code
+// to load it could vanish without an error.
+function logAuthWarning(message: string): void {
+  console.warn(`[auth] ${message}`);
+}
+
 /**
  * Issue (and reissue) the session token. On the first factor it decides what
  * sign-in still owes (`mfa`, with when the hold began); a half-signed-in token
@@ -571,6 +581,20 @@ export async function sessionCallback({ session, token }: SessionParams): Promis
 let authConfig: NextAuthConfig | null = null;
 
 function buildAuthConfig(): NextAuthConfig {
+  // next-auth reads AUTH_URL from process.env itself on every call, after
+  // this function returns (next-auth lib/env.js, setEnvDefaults and
+  // reqWithEnvURL), so the fallback has to land there. libs/authUrlFallback.ts
+  // says why a production server needs it.
+  // The config is built on the first sign-in check and kept (authConfig),
+  // so a warning reaches the log then, not on every request.
+  const fallback = authUrlFallbackFor(process.env);
+  if (fallback.authUrl) {
+    process.env.AUTH_URL = fallback.authUrl;
+  }
+  if (fallback.warning) {
+    logAuthWarning(fallback.warning);
+  }
+
   return {
     adapter: buildAdapter(),
     session: { strategy: 'jwt' },

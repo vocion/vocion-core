@@ -1,9 +1,11 @@
 # Builds, pushes and pulls the app image the way a parent project's CI and
 # box do (#670), against a throwaway registry on the runner: the registry
 # cache, the app-URL label, the pull refusing another environment's image,
-# and the pulled image booting. deploy-scripts.test.sh covers the same
-# scripts' logic with fakes; this is the one run that builds for real.
-# Runs only when the image path changes, since a cold build takes minutes.
+# the pulled image booting, and its sign-in answering at NEXT_PUBLIC_APP_URL
+# with no AUTH_URL set (packages/core/src/libs/authUrlFallback.ts).
+# deploy-scripts.test.sh covers the same scripts' logic with fakes; this is
+# the one run that builds for real. Runs only when the image path or that
+# sign-in fallback changes, since a cold build takes minutes.
 name: App image
 on:
   pull_request:
@@ -12,6 +14,8 @@ on:
       - packages/core/Dockerfile
       - infra/aws/push-app-image.sh
       - infra/aws/pull-app-image.sh
+      - packages/core/src/libs/authUrlFallback.ts
+      - packages/core/src/libs/Auth.ts
       - .github/workflows/app-image.yml
   workflow_dispatch:
 concurrency:
@@ -114,10 +118,14 @@ jobs:
           docker exec vocion-postgres sh -c 'apt-get update -qq && apt-get install -y -qq postgresql-16-pgvector >/dev/null'
           REPO_DIR="${GITHUB_WORKSPACE}" POSTGRES_CONTAINER=vocion-postgres POSTGRES_DB=vocion POSTGRES_USER=postgres \
             bash infra/aws/apply-migrations.sh | tail -3
+          # No AUTH_URL and no AUTH_TRUST_HOST, like infra/aws/docker-compose.prod.yml:
+          # sign-in has to find the public address in NEXT_PUBLIC_APP_URL
+          # (packages/core/src/libs/authUrlFallback.ts). The container gets the
+          # same address the image was built with.
           docker run -d --name vocion-app --network vocion-e2e -p 3008:3000 \
             -e DATABASE_URL=postgresql://postgres:postgres@vocion-postgres:5432/vocion \
             -e AUTH_SECRET=ci-only-secret-not-used-anywhere-else \
-            -e AUTH_TRUST_HOST=true \
+            -e NEXT_PUBLIC_APP_URL="${APP_URL}" \
             vocion-app:latest
           status=000
           for _ in $(seq 1 60); do
@@ -128,8 +136,21 @@ jobs:
           echo "demo-health HTTP ${status}: $(head -c 300 health.json)"
           final_url=$(curl -s -L -o /dev/null -w '%{url_effective}' --max-time 30 "${APP_URL}/")
           echo "signed-out / ends on ${final_url}"
+          # Sign-in's own URLs name the public address even when the request's
+          # Host header doesn't (a box once sent people to https://0.0.0.0:3000).
+          providers_status=$(curl -s -o providers.json -w '%{http_code}' --max-time 10 \
+            -H 'Host: 0.0.0.0:3000' "${APP_URL}/api/auth/providers" || true)
+          echo "providers HTTP ${providers_status}: $(head -c 300 providers.json)"
           docker exec vocion-app sh -c 'grep -rlF "localhost:3008" packages/core/.next/static | head -1' | tee baked.txt
           docker logs vocion-app 2>&1 | tail -20
           [ "${status}" = "200" ]
           case "${final_url}" in *sign-in*) ;; *) echo "expected the sign-in page"; exit 1 ;; esac
+          [ "${providers_status}" = "200" ] || { echo "sign-in refused the request; expected it to trust NEXT_PUBLIC_APP_URL"; exit 1; }
+          grep -qF "\"callbackUrl\":\"${APP_URL}/api/auth/callback/credentials\"" providers.json \
+            || { echo "sign-in URLs don't name ${APP_URL}"; exit 1; }
+          # APP_URL is http://, so the app should have logged that sign-in
+          # cookies aren't marked Secure.
+          docker logs vocion-app > app.log 2>&1
+          grep -qF 'sign-in cookies are not marked Secure' app.log \
+            || { echo "the app log has no warning about the http:// address"; exit 1; }
           [ -s baked.txt ] || { echo "the app URL is not in the client bundle"; exit 1; }
