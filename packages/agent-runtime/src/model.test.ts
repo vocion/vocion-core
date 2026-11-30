@@ -10,7 +10,7 @@
  */
 import type { InvocationRequest } from './contract.js';
 import process from 'node:process';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bedrockCredentialProvider, bedrockModelId, buildChatModel, resolveProvider } from './model.js';
 import { CachingChatAnthropic, CachingChatBedrockConverse } from './promptCache.js';
 
@@ -54,6 +54,7 @@ beforeEach(() => {
 
 afterEach(() => {
   process.env = { ...savedEnv };
+  vi.restoreAllMocks();
 });
 
 describe('resolveProvider', () => {
@@ -158,6 +159,45 @@ describe('buildChatModel on the bedrock path', () => {
     await expect(clientCredentialsOf(model)()
       .then(c => c.sessionToken)
       .catch(() => undefined)).resolves.not.toBe(SESSION_A!.sessionToken);
+  });
+});
+
+/**
+ * A Converse stream holding one call to a tool, with no input at all.
+ * @yields {Record<string, unknown>} The stream's events.
+ */
+async function* callWithNoInput(): AsyncGenerator<Record<string, unknown>> {
+  yield { messageStart: { role: 'assistant' } };
+  yield { contentBlockStart: { contentBlockIndex: 0, start: { toolUse: { toolUseId: 'tooluse_list', name: 'list_articles' } } } };
+  yield { contentBlockStop: { contentBlockIndex: 0 } };
+  yield { messageStop: { stopReason: 'tool_use' } };
+}
+
+/**
+ * Answer a Converse command with the no-input tool call instead of calling AWS.
+ */
+function sendCallWithNoInput(): Promise<unknown> {
+  return Promise.resolve({ stream: callWithNoInput() });
+}
+
+describe('the Bedrock model buildChatModel returns', () => {
+  it.each([
+    ['with prompt caching', true],
+    ['without prompt caching', false],
+  ])('runs a call to a tool that takes no input, %s', async (_label, promptCache) => {
+    // AWS's client answers with the stream; everything above it is the model
+    // exactly as the runtime builds it.
+    // The client's class is read off a throwaway model, so the fake is in
+    // place before the model under test wraps its client's `send`.
+    const throwaway = await buildChatModel({ promptCache, readAwsSession: () => SESSION_A }) as unknown as { client: object };
+    const awsClientClass = Object.getPrototypeOf(throwaway.client) as { send: (...args: unknown[]) => Promise<unknown> };
+    const awsSend = vi.spyOn(awsClientClass, 'send').mockImplementation(sendCallWithNoInput);
+    const model = await buildChatModel({ promptCache, readAwsSession: () => SESSION_A }) as unknown as { streamEvents: (input: string) => Promise<{ tool_calls?: unknown[] }> };
+
+    const message = await model.streamEvents('list the articles');
+
+    expect(awsSend).toHaveBeenCalledTimes(1);
+    expect(message.tool_calls).toEqual([expect.objectContaining({ name: 'list_articles', id: 'tooluse_list', args: {} })]);
   });
 });
 

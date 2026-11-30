@@ -21,6 +21,7 @@ import { stepLimitStreamConfig, turnFailureMessage } from './stepLimit.js';
 import { sessionIdFor, withSession } from './telemetry.js';
 import { buildTransportTools } from './tools.js';
 import { createRuntimeTrace } from './tracing.js';
+import { reportUnreadToolCalls } from './unreadToolCalls.js';
 
 /* ------------------------------------------------------------------ */
 /* Graph cache — keyed by a hash of everything that shapes the graph   */
@@ -385,7 +386,10 @@ async function runTurn(
           const name = (sub as { name?: string }).name ?? 'subagent';
           emit({ type: 'subagent_start', name });
           try {
-            await (sub as { output?: Promise<unknown> }).output;
+            const subOutput = await (sub as { output?: Promise<unknown> }).output as { messages?: unknown[] } | undefined;
+            // A specialist's own model messages never reach the lead's
+            // output, so its unread tool calls are reported from here.
+            reportUnreadToolCalls(subOutput?.messages, `${req.agent.slug} (specialist ${name})`, emit);
           } catch (error) {
             // Not rethrown: the parent graph decides what a failed specialist
             // means for the turn, and aborting the whole stream here would
@@ -403,7 +407,12 @@ async function runTurn(
       })(),
     ]);
 
-    await run.output;
+    const output = await run.output as { messages?: unknown[] } | undefined;
+    // A tool call the library could not read never ran and left no other
+    // sign — see `./unreadToolCalls.ts`. Every message is read: the history
+    // the graph was given is plain text turns, so only this turn's model
+    // messages can carry a call.
+    reportUnreadToolCalls(output?.messages, req.agent.slug, emit);
   } catch (err) {
     const message = turnFailureMessage(err, req.agent.maxSteps);
     emit({ type: 'error', message });
