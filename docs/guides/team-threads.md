@@ -94,7 +94,7 @@ check already writes — so it shows up where runs show up, with nothing beside 
 
 Read it at `/dashboard/missions/runs/<id>`: the outcome first, then how it
 settled and what it cost against its cap, then every post by round. The runs log
-(`/dashboard/p/runs/agent-<id>`) draws the posts as steps with the outcome as the
+(`/dashboard/runs/agent-<id>`) draws the posts as steps with the outcome as the
 summary. Over the API, `GET /api/v1/mission-runs/:id` returns the posts as
 `plan.tasks`.
 

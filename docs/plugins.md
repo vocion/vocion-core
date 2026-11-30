@@ -15,7 +15,7 @@ plugin ships the **meaning**: which agent, on what cadence, graded on what,
 with which pages and which rules. A workspace ships the **concretion**: its
 brand, its overrides, its own facts.
 
-Eleven ship in core, at `packages/core/templates/plugins/`:
+These ship in core, at `packages/core/templates/plugins/`:
 
 | Plugin | What turning it on gives you | Depends on |
 |---|---|---|
@@ -25,14 +25,13 @@ Eleven ship in core, at `packages/core/templates/plugins/`:
 | **`meeting-followup`** | After every call with a client or prospect, the follow-up ready while the call is fresh: a settled transcript or note is read (metadata first, then one typed classifier read), and a call that owes a follow-up becomes ONE card — *Approve to draft the &lt;meeting&gt; follow-up* (`meeting.draft_followup`, never-auto). Approving releases the call's record to the Follow-up writer (`read_meeting_record`) and drafts a `gmail.send` from the owner to the people outside, the project's deck or document attached as a PDF, with a decision log and open items written back to the project. The owner hears when the card is waiting and when the draft is ready. A waiting discovery card for the same call is folded into it. | `data-rooms` |
 | **`growth-loop`** | The loop a go-to-market team actually runs: the `growth_brief` — one claim, one audience, the list of what the piece may NOT say, the acceptance contract, and the number it will be judged on with its baseline, source and attribution model fixed before anything is made; five seats on one team (Demand writes the brief, Production makes one deliverable as an artifact, Quality decides fit-to-publish against that brief and nothing else, Measurement takes the reading on its due date and writes the verdict, Growth promotes inside three limits), Design declared empty; four standing missions, every way an agent acts an automation a person can read on /dashboard/schedules; Briefs, Measure and Cost-and-return on top with the team report beside them; and `team.hire_agent` — the team adding a teammate from the catalog, with the daily allowance it is hired under, refused while the workspace is over its own spend, and one Undo from being put back. | — |
 | **`factory-desk`** | Vocion in front of a delivery factory that speaks MCP: the `factory-desk` agent takes a request where it was asked, files it with the factory (`mcp.act`) and posts the ticket link, tells the thread when the factory needs a person (answering itself when the thread settled it), passes a person's answer on, and posts the release page when it ships. `factory-updates` runs the `mcp-updates` job every two minutes. The workspace adds the `factory` source. See `docs/guides/mcp-sources.md`. | |
-| **`production-watch`** | Production errors from Sentry become `incident` records: the `error-watch` job opens one when an issue is new and busy or spiking, with its cause (`deploy`, `code`, `unknown`) read by a model from the release and the stack, resolves it after a quiet hour, and raises `incident.opened` / `incident.updated`. An on-call engineer reads each one and writes the move on it; a person hears once per incident. With `software-factory` on, a deploy-caused incident wakes its Release engineer, and a major code bug becomes a factory request. The watch list is the `error-watch` automation's input. | — |
-| **`software-factory`** | Every request — bug, review, email, incident — as one `request` record; the `engineering_task` contract as the record a person reads; the `repo` registry and the `product` with its written promises; five disciplines on one team — a product manager that tags, ranks, recommends in batches of ten and then pauses, ideates as requests and authorizes nothing; a planner (architecture) that triages and writes contracts under three WIP limits; an `external-worker` engineer that executes in its own checkout and attaches the proof; a reviewer (QA) that approves nothing without evidence; the Design seat declared empty — nine standing missions, every way the product manager acts an automation a person can read on /dashboard/schedules; the AppCurious portfolio and Releases on top with agent-maintained counters, and the Backlog, Recommendations, Factory floor, Product board, Factory log and Team report as the evidence underneath; one merge bar per risk class and one authorization bar per class, earned or never. | — |
-| **`company`** | The Company app: its start page (`/dashboard/apps/company`), where a template — Software Company, Marketing Agency, Support Org — stands a whole function up in one move: teams with a lead and specialists, their measures, missions, automations, conservative trust rules and a budget on every seat, written into the workspace as its own files with you accountable. See [Company](./apps/company.md). | — |
+| **`production-watch`** | Production errors from Sentry become `incident` records: the `error-watch` job opens one when an issue is new and busy or spiking, with its cause (`deploy`, `code`, `unknown`) read by a model from the release and the stack, resolves it after a quiet hour, and raises `incident.opened` / `incident.updated`. An on-call engineer reads each one and writes the move on it; a person hears once per incident. The watch list is the `error-watch` automation's input. | — |
+| **`company`** | The Company app: its start page (`/dashboard/apps/company`), where a template — Marketing Agency or Support Org — stands a whole function up in one move: teams with a lead and specialists, their measures, missions, automations, conservative trust rules and a budget on every seat, written into the workspace as its own files with you accountable. See [Company](./apps/company.md). | — |
 | **`routines`** | Repeatable work taught once from a narrated Slate recording: the Automation analyst drafts a versioned automation (steps linked to moments, rules, escalation points, inputs, outputs read back), its expert approves it and sets its trust (Drafted, Approved, Autonomous), and it runs for every row of a list in parallel, one browser run each. Escalations reach the expert as Decisions; every write is read back into a receipt; nothing is done twice; a reconciliation finds records not on the list. The Automations app, `/dashboard/automations`, and a team graded on verified runs. See [Automations](./guides/automations.md). | — |
 | **`marketing`** | Paid search run by an agent and approved by a person: the Marketing lead reads the Google Ads account live (`ads_campaigns`, `ads_performance`, `ads_report`), publishes a short update every weekday morning and mails it, and proposes every change as a card (`google_ads.set_budget`, `add_negatives`, `add_keywords`, `set_keyword_status`, `edit_ad_text`, `create_search_campaign`, `ads.set_status`), each validated by Google before it applies and undoable. The Paid Marketing app, `/dashboard/marketing`. See [Paid Marketing](./apps/marketing.md). | — |
 | **`seo`** | SEO pages for every client from one workspace: four seats (a strategist and a writer on Opus 5.5, a SERP analyst and an editor on Sonnet 5.5), `seo_batch` and `seo_page` records on each client's project, the volume gate in code (a sample of 3 signed off first, then 10, then the rest; held while feedback is unfiled), the sign-off ask routed back onto the page, feedback filed to the client's project or the wiki, the model that ran each step on the page, and the SEO and SEO pages pages. The Search Engine Optimization app. See [Search Engine Optimization](./apps/seo.md). | `data-rooms`, `wiki` |
 | **`workspace-manager`** | **On by default** in every shared workspace. The Workspace manager reads how people used the workspace each day — did each chat get them where they wanted, where they had to ask again, which connector or skill was missing — publishes the day on Briefings and files the fixes as proposals (`org.change`). A cheap check in code runs first, so an unused day costs nothing. What it reads follows the Org's "Help improve Vocion" setting. See [Usage review](./guides/usage-review.md). | — |
-| **`red-team`** | A second reader on everything an agent publishes outside — `gmail.send`, `release.announce`, `notify.requester`, `chat.post_message`: a model from a **different vendor** than the one that wrote it reads it against the workspace's voice rules and wiki and returns typed findings. Serious findings send the draft back to the agent once, then to a person; on a person's own word they are advice and it runs. See [Action gates](#action-gates--a-second-reader-before-anything-goes-out). | — |
+| **`red-team`** | A second reader on everything an agent publishes outside — `gmail.send`, `chat.post_message`: a model from a **different vendor** than the one that wrote it reads it against the workspace's voice rules and wiki and returns typed findings. Serious findings send the draft back to the agent once, then to a person; on a person's own word they are advice and it runs. See [Action gates](#action-gates--a-second-reader-before-anything-goes-out). | — |
 | **`dashboards`** | The page a team opens every day: a Dashboard analyst builds a `dashboard` artifact from a sentence (headline figures with how they moved, a chart per trend, the tables people act from, dated and sourced) and writes the recipe that rebuilds it; Refresh re-reads it as the person, a new version each time; the Dashboards page shows one dashboard full width or a row per dashboard; an optional weekday schedule refreshes what is due from the workspace's own sources. The Dashboards app. See [Dashboards](./guides/dashboards.md). | — |
 
 Each plugin directory has a `README.md` that says what it adds and how to
@@ -188,8 +187,8 @@ several projects, and each project's apply records its own list on
 its plugins' as before, then adds the pages of every plugin the current
 project has on, from core's `templates/plugins/<slug>/pages` — the same
 pipeline, the same "workspace first, plugin yields" dedupe, the same
-`plugin:<slug>` origin. So a project that turned on `software-factory` sees
-its Factory floor even when the mounted `workspace.yaml` never named the
+`plugin:<slug>` origin. So a project that turned on `production-watch` sees
+its Incidents page even when the mounted `workspace.yaml` never named the
 plugin, and a project that did not sees nothing extra.
 
 **Where its rows sit** is decided once, in `plugin.yaml` `nav.section`
@@ -222,20 +221,20 @@ manifest says it (`features/navigation/pluginNav.ts`, `apps.ts`
 ## Apps — plugins as a person picks them
 
 The dashboard's far-left **app rail** lists apps: Workforce first, then the
-prebuilt apps (Software Factory, GTM, Company), then "Add app", which opens Apps. An app is a manifest at `packages/core/templates/apps/<id>/app.yaml`
+prebuilt apps (Production Watch, GTM, Company), then "Add app", which opens Apps. An app is a manifest at `packages/core/templates/apps/<id>/app.yaml`
 (`AppManifestSchema`, loaded by `libs/workspace/apps.ts`), not new capability:
 
 ```yaml
-id: software-factory
-name: Software Factory
-icon: git-branch # a lucide name the sidebar can draw (features/dashboard/iconByName.ts)
-tint: mint # optional: violet | sky | mint | peach | butter | rose; default derived from the id
+id: production-watch
+name: Production Watch
+icon: siren # a lucide name the sidebar can draw (features/dashboard/iconByName.ts)
+tint: rose # optional: violet | sky | mint | peach | butter | rose; default derived from the id
 order: 2 # rail position
-description: Requests become approved work, verified changes and releases.
-plugins: [software-factory, production-watch] # member plugins
+description: Production errors become incidents, each with its cause and an on-call engineer's answer.
+plugins: [production-watch] # member plugins
 surfaces: [] # core surfaces that belong to it
-entry: /dashboard/p/products # where picking it lands, when that row is there
-nav: [Software factory, Production Watch] # the nav.section labels it owns
+entry: /dashboard/p/incidents # where picking it lands, when that row is there
+nav: [Production Watch] # the nav.section labels it owns
 ```
 
 - **Installed per workspace, derived.** An app is in a workspace exactly when
@@ -309,7 +308,7 @@ recommend:
 
 A plugin's slug must match its directory name. Name every mission,
 automation, workflow, team and agent in plain words for what is done, to what
-("Draft the release announcement", "Research, brief, draft and review
+("Draft each client's Friday report", "Research, brief, draft and review
 released SEO pages") — never its slug, and never a word that only says work
 is happening, such as "continue", "keep moving", "sweep" or "nudge"; a unit
 test holds every shipped template to it (`libs/work/plainNames.ts`).
@@ -355,14 +354,14 @@ notification (`dedupe`, default the record).
 
 ```yaml
 notifications:
-  - kind: needs-person
-    label: Needs a person
-    event: factory.stopped
+  - kind: incident
+    label: Production incident
+    event: incident.opened
     who: accountable # accountable | admins | members | {user: email} | {field: payloadKey}
-    title: '{title} needs you'
-    body: '{why}. What would unblock it: {unblock}.'
-    record: {type: request, id: '{requestId}'}
-    dedupe: 'request:{requestId}:ask:{askId}'
+    title: 'Incident: {title}'
+    body: '{events} events in the last hour on {project}. Cause: {cause} — {why}'
+    record: {type: incident, id: '{incidentId}'}
+    dedupe: 'incident:{incidentId}'
 ```
 
 The applier stores each kind (`notification_rule`); `emitEvent` matches it and
@@ -370,8 +369,8 @@ calls one `notify()`, which writes one notification per person and one delivery
 per channel — in-app always, iPhone and Chrome for the devices the person
 registered, email and Slack when they turn those on — drained by one queue with
 retries (`services/notifications/`). A workspace entry with a plugin's `kind`
-replaces it; `status: disabled` turns it off. The software-factory plugin
-declares exactly two: a feature needs a person, and a feature was released.
+replaces it; `status: disabled` turns it off. The production-watch plugin
+declares exactly one: an incident was opened.
 Each person chooses channels per kind, quiet hours and devices at
 `/dashboard/notifications/settings`, `/api/v1/notifications/preferences` or MCP.
 
@@ -400,7 +399,7 @@ preview pane), **skills** (its skills and playbooks, the workspace's
 overrides marked), **automations** (trigger, what it does, the newest fire and
 its result — a match that could not start included — and a person's pause),
 **trust** (each rule in its `trust.yaml` and any class the workspace derived
-from it, `git.merge.docs`: runs on its own, or asks), **learned** (rules its
+from it, `objects.update_meta.incident`: runs on its own, or asks), **learned** (rules its
 agents follow and where each came from) and **measures** (its team's, each
 with its direction and the change against the prior window). The tab is in
 `?tab=`.
@@ -430,17 +429,17 @@ default and what it does in a person's words; a workspace sets them under
 ```yaml
 # plugin.yaml
 settings:
-  narrateRecordings:
+  monthEndClose:
     type: boolean
-    default: false
-    label: Narrate QA recordings
-    description: When a voice is connected, QA adds a second, narrated video to every recording on a feature.
+    default: true
+    label: Run the month-end close
+    description: On the second business day of each month the Controller runs the close calendar and proposes the accruals.
 
 # workspace.yaml
-plugins: [software-factory]
+plugins: [finance]
 pluginSettings:
-  software-factory:
-    narrateRecordings: true
+  finance:
+    monthEndClose: false
 ```
 
 A plugin automation that waits for an option names it with `setting:`, and the
@@ -450,25 +449,17 @@ Configure page's automations tab like every other. A key the plugin does not
 declare, or a plugin that is not on, fails the load; `setting:` on a workspace's
 own automation does too (it has `status:`).
 
-The software factory's one option, `narrateRecordings`, needs a voice connected
-on Connections (the ElevenLabs connector today, through the generic voice
-capability in `services/voice/provider.ts`). QA then narrates each recording
-filed on a feature in its own voice (`harness.voiceId` on its agent, else the
-connector's first voice), under its avatar, and the feature page offers
-Recording | Narrated (`services/jobs/narrateRecording.ts`,
-`services/artifacts/narrate.ts`).
-
 ## Setup — what a plugin needs before it works
 
-A plugin that is on is not necessarily set up: the software factory with no
-GitHub connected has seats, missions and pages and nothing to read. A plugin
+A plugin that is on is not necessarily set up: Finance with no accounting
+system connected has seats, missions and pages and nothing to read. A plugin
 says once what "set up" means for it:
 
 ```yaml
 # plugin.yaml
 setup:
-  connectors: [github] # connector slugs a person must connect
-  records: [product, repo] # object types that must hold at least one record
+  connectors: [finance] # connector slugs a person must connect
+  records: [finance_entity, account_rule] # object types that must hold at least one record
 ```
 
 Core turns that into a state (`services/plugins/setupState.ts`): a connector
@@ -492,38 +483,7 @@ create one — so onboarding can be run again from nothing
 
 When a credential is stored, core emits `source.connected` (connector,
 install id, credential id, who, when), so a plugin automation can carry setup
-on from the login. The software factory does not file anything on it: which
-of the granted repositories the factory includes is the person's choice, asked
-in the conversation the connect card returns them to.
-
-## Factory types — the roles a factory plugin's records play
-
-Core's factory services (`services/factory/`, `libs/actions/factory*`) name no
-object type. A factory plugin says once which of its types plays each role:
-
-```yaml
-factory:
-  types:
-    request: request # the ask
-    task: engineering_task # the unit a worker builds
-    plan: architecture_plan # the approach approved before a build
-    environment: environment # where a product runs
-    release: release # what shipped
-    product: product # what is built
-    repo: repo # the code it is built in
-```
-
-Every factory service reads its slugs through `factoryTypes(orgId)`
-(`libs/factory/types.ts`): the first plugin the workspace has on that declares
-the block, else the core's own factory plugin. A plugin that calls its work item
-something else runs the same loop with no core edit
-(`services/factory/renamedTypes.test.ts`), and `libs/factory/noConcretions.test.ts`
-fails the build on a type slug written where a type goes in that code.
-
-Work-row states carry their own tone (`workStateOf` in
-`libs/workspace/workQueue.ts`, written as `meta.stateTone`). A `format: badge`
-field with `toneFrom` draws that tone wherever its own `tones:` names none, so a
-page lists only the tones it changes and a new state is never drawn uncoloured.
+on from the login.
 
 ## Measures and missions — a plugin that improves itself
 
@@ -552,7 +512,7 @@ why, and the fix. Code routes on those fields, never on the critic's prose.
 actionGates:
   - name: red-team
     label: Red team
-    actions: [gmail.send, release.announce, notify.requester, chat.post_message]
+    actions: [gmail.send, chat.post_message]
     critic:
       vendor: different # a model from a different vendor than the author
       rubric: red-team-critique # a skill the plugin ships

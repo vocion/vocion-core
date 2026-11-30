@@ -144,8 +144,8 @@ agent reads back carries the ask's id and its URL on Needs you.
 
 An ask filed this way should say **what it is about**: `objectRefs` names the records, and they
 ride the `ask.decided` event beside the agent slug and the kind, so an automation filtered on
-`{ agentSlug: product-manager, kind: recommendation }` can write the person's answer back onto the
-request the recommendation was about. `groupKey` gathers a batch of asks into one decision sheet;
+`{ agentSlug: account-director, kind: recommendation }` can write the person's answer back onto the
+record the recommendation was about. `groupKey` gathers a batch of asks into one decision sheet;
 `decisionCost` says how many minutes of attention each takes, which is what a batch is metered by.
 Undo never unwrites an answer: undoing the filing of an ask a person already decided leaves the
 decision as it is and says so on the run.

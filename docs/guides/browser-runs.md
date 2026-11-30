@@ -5,7 +5,7 @@ connector: a vendor portal, a government site, anything behind a sign-in. The
 agent hands the task over, the browser works on its own, and the person
 watches it beside the conversation.
 
-It is a run, the third kind next to an engineering run (`worker_run`) and an
+It is a run, the third kind next to an external worker run (`worker_run`) and an
 agent run (`mission_run`): a task, its inputs, the outputs it owes, every step
 it took, and its result (`browser_run`, migration 0210).
 

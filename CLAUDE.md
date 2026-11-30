@@ -675,10 +675,11 @@ requirements/                       # Product specs and case studies
 - **Faster, then better, then safer when possible — in that order (Chris, 2026-09-30).** Every
   feature, and above all every agentic workflow and step, is built for speed first, quality
   second, and safety where it does not cost the speed. An agent gets the outcome and the freedom
-  to reach it; a plan, contract or scope is where it starts, never a fence (the factory worker's
-  `allowed_paths` is scope; `humanOwned` is the only wall). The system finishes its own work:
-  verified work merges itself on its trust rule, ruled by the risk of what the diff touched
-  (`recordVerdict`), and a replaced attempt closes its pull request (`supersededPulls.ts`).
+  to reach it; a plan, contract or scope is where it starts, never a fence (`repo_read_diff`
+  reports files outside a task's `allowedPaths` as a finding, never a refusal). The system
+  finishes its own work: a reversible, low-risk action runs itself once the agent's confidence
+  clears its bar, with Undo one move away (`libs/actions/autoAccept.ts`), and a failed run its
+  action calls safe to repeat tries again on its own (`libs/actions/failureRecovery.ts`).
 - **Accelerate, never block (Chris, 2026-09-29 — core, non-negotiable).** Vocion exists to
   speed a person up and raise quality, never to stop them (`docs/DESIGN-PRINCIPLES.md`,
   principle 13). In code that means:
@@ -698,8 +699,8 @@ requirements/                       # Product specs and case studies
      editing an agent's words after it writes them. Voice is the agent's `voice:` setting.
   5. **No concretions in core logic.** No type slugs, product names or tool names written into
      core behaviour. Read them from the record, the action's result (`result.record`), the
-     automation's own config (`do.requireTool`), or one shared definition
-     (`libs/factory/requestStates.ts`).
+     automation's own config (`do.requireTool`), or the type's own declaration (a type's
+     `status` field, read through `libs/objects/statusModel.ts`).
 
   Before shipping, answer six questions. Can this stop a person who asked for it? Can it fail
   without saying why? Does it read meaning from words? Does it name a type in core? Does it fence

@@ -525,9 +525,9 @@ that admits it does not know.
 CatalogCards (1 → 2 → 3 columns) ─────────────────────────────────────────
 ┌ CatalogCard ─────────────────────┐ ┌ CatalogCard (tint) ───────────────┐
 │ [mark]  KICKER          [badge]  │ │ [mark]  APP                       │
-│         Title                    │ │         Software Factory          │
-│         One sentence: the job.   │ │         Requests become releases. │
-│         Action →                 │ │         See its 2 plugins →       │
+│         Title                    │ │         Production Watch          │
+│         One sentence: the job.   │ │         Errors become incidents.  │
+│         Action →                 │ │         See its plugin →          │
 │ [small visual — optional]        │ │                                   │
 └──────────────────────────────────┘ └───────────────────────────────────┘
 ```
@@ -1312,14 +1312,14 @@ Docked just above the composer, first in its `above` slot, the way the Claude
 app asks:
 
 ```text
-PRODUCT MANAGER ASKS · 1 of 3                                   ⌄
-Which repo should the factory build in?
-Two repos match "Northwind" and the request names neither.
+ON-CALL ENGINEER ASKS · 1 of 3                                  ⌄
+Which repo should the watch map this incident to?
+Two repos match "Northwind" and the incident names neither.
 
  1  Northwind API     Recommended
-    Builds land in northwind/api; CI runs on every push.
+    The stack's frames are in northwind/api.
  2  Northwind Portal
-    Builds land in the customer portal.
+    The customer portal; one frame matches.
  3  Something else…
 ────────────────────────────────────────────────────────────────
 ↑↓ move · 1–2 pick · ↵ submit · Esc fold · Tab something else   Skip  [↵ Submit]

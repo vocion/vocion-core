@@ -5,9 +5,8 @@ self-managed instance, lists the projects it cares about, and Vocion treats
 them the way it treats GitHub repositories. What happens on them (a merge
 request opened, its pipeline finishing, an approval, the merge, a deploy
 pipeline failing on `main`) becomes the same events GitHub's activity does, so
-the same automations fire; agents read and write merge requests through the
-same tools and actions; and the software factory pushes its branches and opens
-merge requests there.
+the same automations fire, and agents read and write merge requests through
+the same tools and actions.
 
 GitLab is the second provider of the **repo family**
 (`src/services/repo/provider.ts`, `providers/gitlab.ts`). Nothing an agent is
@@ -49,9 +48,9 @@ Dedupe keys have the GitHub shape with a `gitlab:` prefix:
 again is a new event), a review adds the note id, and a pipeline run is
 `gitlab:<project>:run.failed:<pipelineId>:1:<finishedAt>`. GitLab retries a
 pipeline in place, keeping its id, so the time it finished is what tells a
-retry that failed again from a re-poll of the same failure. The poll, the
-webhook, the factory's five-minute reconcile and Vocion's own merge all build
-the same key for the same state, so whichever lands second is absorbed.
+retry that failed again from a re-poll of the same failure. The poll and the
+webhook build the same key for the same state, so whichever lands second is
+absorbed.
 
 ## Connecting it
 
@@ -60,7 +59,7 @@ the same key for the same state, so whichever lands second is absorbed.
    | Setting | Default | What it does |
    |---|---|---|
    | Projects | required | Each project's path as in its URL: `group/project` or `group/subgroup/project`, comma-separated. Nothing outside this list is read or written. |
-   | Only branches starting with | every branch | `factory/` keeps the source to what the factory pushed. Run events ignore this. |
+   | Only branches starting with | every branch | `vocion/` keeps the source to the branches Vocion's own actions push. Run events ignore this. |
    | Deploy branch | `main` | Whose finished pipelines become `run.failed` / `run.succeeded`. |
    | First sync looks back (days) | 7 | The window a first run, or a full sync, reads. |
    | GitLab instance | `https://gitlab.com` | A self-managed GitLab: its address, e.g. `https://gitlab.acme.example` (the API root `/api/v4` is accepted too and trimmed). |
@@ -71,19 +70,20 @@ the same key for the same state, so whichever lands second is absorbed.
      below): the person signs in with their GitLab account and consents once.
      The login holds an access token that lives two hours and a refresh token;
      every use refreshes an expiring token first and saves the rotated pair
-     (the sync, every agent read and write, the runner's push credential), so
-     nothing expires under a running factory.
+     (the sync, every agent read and write), so nothing expires under a
+     running agent.
    - **Paste an access token**: a personal, project or group access token. A
-     project or group token is a bot account, which is usually what a factory
-     wants: its merge requests and approvals are not a person's.
+     project or group token is a bot account, which is usually what agents
+     acting on the projects want: its merge requests and approvals are not a
+     person's.
 
    | Scope | For |
    |---|---|
    | `read_api` | the poll and every read: merge requests, diffs, files, the tree, pipelines and jobs, notes |
-   | `api` | the writes: a comment, an approval, a merge, a pipeline change, a revert, and the factory pushing its branches and opening merge requests |
+   | `api` | the writes: a comment, an approval, a pipeline change, the pipeline's own fix as a merge request, a revert |
 
-   The member role needs Developer or above to push and Maintainer to merge
-   into a protected branch, as on GitLab itself. The credential is stored
+   The member role needs Developer or above to push a branch, as on GitLab
+   itself. The credential is stored
    AES-256-GCM encrypted under the workspace's key and never shown again. One
    credential serves every `gitlab` source in the workspace; a source narrows
    by its project list.
@@ -98,15 +98,14 @@ the same key for the same state, so whichever lands second is absorbed.
 4. **Schedule it.** The source's `schedule`, like every connector:
 
    ```yaml
-   # sources/gitlab-factory.yaml
-   slug: gitlab-factory
-   name: GitLab, factory projects
+   # sources/gitlab-projects.yaml
+   slug: gitlab-projects
+   name: GitLab, product projects
    kind: gitlab
    config:
      projects:
        - northwind/platform/api
        - northwind/platform/web
-     branchPrefix: factory/
      deployBranch: main
      baseUrl: https://gitlab.com
    schedule: '*/5 * * * *'
@@ -163,57 +162,22 @@ tools and actions, unchanged, with the workspace's own GitLab credential:
 and `repo.dispatch_pipeline` read and drive GitHub Actions; on a GitLab project
 they say so and point at what does work (see Limits).
 
-### The software factory on a GitLab project
-
-- **The engineer's branch.** A repo record whose `url` (or `cloneUrl`) is the
-  project's GitLab address is what the dispatch puts on the contract. At
-  claim, the runner is handed the project's credential with `host: gitlab`;
-  it pushes as `oauth2:<token>`, opens the merge request through the API
-  (a draft, labelled `checks-failed`, for work it keeps after a failure), and
-  treats `.gitlab-ci.yml` as a person's file it never changes.
-- **QA.** The verdict binds to the merge request's head, read from GitLab, and
-  is filed on the merge request as a review.
-- **The merge.** Approving the merge card (a person, or the trust rule for its
-  risk class) merges through GitLab onto the head QA judged, only with every
-  job green, squashing unless the project forbids it, and raises `pr.merged`
-  at once. Undo opens the revert as a merge request.
-- **The reconcile.** Every five minutes open factory merge requests are read
-  back: a missed `pr.checks_completed`, `pr.merged` or `pr.closed` is raised
-  late instead of never, and a merge request that conflicts with its target
-  goes back to the engineer. A replaced attempt's merge request is closed with
-  a note.
-
 ## Using it
 
 **Read a merge request in chat.** Any agent with the gitlab source in its
 `connectorSources` has the reads. Ask in words, with the URL or the path:
 
-- "Review https://gitlab.com/northwind/platform/api/-/merge_requests/42 against
-  its contract" (reads it with `repo_read_pull`, then the diff)
+- "Review https://gitlab.com/northwind/platform/api/-/merge_requests/42 and tell
+  me what it risks" (reads it with `repo_read_pull`, then the diff)
 - "What does !42 in northwind/platform/api change outside src/?" (`repo_read_diff`)
 - "Show me .gitlab-ci.yml on main in northwind/platform/api" (`repo_read_file`)
-- "Map the architecture of northwind/platform/api" (`repo_read_tree`)
+- "Walk me through the layout of northwind/platform/api" (`repo_read_tree`)
 - "Which GitLab projects can you reach?" (`describe_sources`, asked of GitLab now)
 - "Approve !42" or "Leave a comment on !42 that the migration needs a rollback"
   runs as your action, with Undo.
 
-**Have the factory build something.** File the request on the product whose
-repo record points at the GitLab project ("Add a reassign button to the
-dispatcher's route page"). The factory plans it and dispatches an engineering
-task; a runner claims it, builds on a `factory/<task>` branch and opens the
-merge request. From there the events drive the loop:
-
-| Event | What usually answers it |
-|---|---|
-| `pr.opened` | the automation that starts QA's review of an engineering task's change |
-| `pr.checks_completed` with `conclusion: failure` | the CI-failure automation: read what failed and send the attempt back |
-| `pr.checks_completed` with `conclusion: success` | QA's review, which records a verdict and proposes the merge |
-| `pr.review_submitted` | a person's approval or request for changes, written on the task |
-| `pr.merged` | the delivery: the request records who merged it and when, and the deploy is watched |
-| `run.failed` on the deploy branch | the pipeline's owner reads the failure and answers it |
-
-An automation names an event and, if it wants, a filter, and is the same file
-for both hosts:
+**Answer an event.** An automation names an event and, if it wants, a filter,
+and is the same file for both hosts:
 
 ```yaml
 when: {event: pr.checks_completed, filter: {conclusion: failure}}
@@ -266,9 +230,8 @@ view read both hosts alike. Nothing else is mirrored.
   pipeline list (`repo_read_pipeline_runs`), re-running only the failed jobs
   of a merge request (`repo.rerun_failed_checks`; cancelling and retrying a
   pipeline by its URL works), starting a pipeline by hand
-  (`repo.dispatch_pipeline`), the environments' deploy tracking and the missed
-  deploy watch, adopting an untracked pipeline change, and publishing a page
-  to a site in a repository.
+  (`repo.dispatch_pipeline`), and publishing a page to a site in a
+  repository.
 - **Commit statuses from an outside CI** (a Jenkins posting to GitLab) are not
   read as checks: only the pipeline's jobs are.
 - **A self-managed instance served under a path prefix**
@@ -282,5 +245,5 @@ view read both hosts alike. Nothing else is mirrored.
 
 ## Related
 
-[GitHub](./github.md) · [The runner](./runner.md) ·
-[Automation](../entities/automation.md) · [Login apps](./login-apps.md)
+[GitHub](./github.md) · [Automation](../entities/automation.md) ·
+[Login apps](./login-apps.md)

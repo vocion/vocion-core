@@ -19,7 +19,7 @@ screen you decide it on.
 
 | Kind | What it is | Where it comes from | Opens at |
 |---|---|---|---|
-| **Proposal** | An action an agent wants to take with an outside effect — a CRM update, an email, an enrollment — or a change to the team the weekly [org review](./org-review.md) found (`org.change`: retire, re-scope, hire, adopt a standing rule), with its evidence. Approving executes it. A **hand-off** proposal (a merge, a deploy, a credential) is approved the same way, but approving hands it to a person to do rather than running it; see [Hand-off actions](#hand-off-actions). | `propose_action` → `action_run` (the former review queue) | `/dashboard/inbox/proposal-:id`; several about one record: `/dashboard/inbox/r/:recordKey` |
+| **Proposal** | An action an agent wants to take with an outside effect — a CRM update, an email, an enrollment — or a change to the team the weekly [org review](./org-review.md) found (`org.change`: retire, re-scope, hire, adopt a standing rule), with its evidence. Approving executes it. A **hand-off** proposal (a step a person does outside the app) is approved the same way, but approving hands it to a person to do rather than running it; see [Hand-off actions](#hand-off-actions). | `propose_action` → `action_run` (the former review queue) | `/dashboard/inbox/proposal-:id`; several about one record: `/dashboard/inbox/r/:recordKey` |
 | **Ruling** | A decision only you can make; the team is blocked on it. | [`ask`](../entities/ask.md) with `kind: ruling` — filed by an agent's `file_ask` or over `POST /api/v1/asks` | `/dashboard/inbox/:id`; several under one group: `/dashboard/inbox/g/:groupKey` |
 | **Approval** | Permission for something the team wants to do (nothing executes on answer). | `ask` · `approval` | as above |
 | **Merge** | A pull request ready for a human to merge. | `ask` · `merge` | as above |
@@ -195,12 +195,12 @@ next proposal; when there is none, back to the list.
 ## Hand-off actions
 
 Some of the work an agent asks for is done by a person, or by a system this
-app does not host: merge this branch, run this deploy, paste this credential,
-announce this release. Those are **hand-off actions** — registered actions
+app does not host: a command on a machine the app cannot reach, a setting in a
+console with no API. Those are **hand-off actions** — registered actions
 like any other (`propose_action` accepts them, `trust.yaml` gates them, the
 autonomy page lists them), whose last step is performed outside this process.
 
-The trail lands on the same `action_run` every other kind writes, so a merge
+The trail lands on the same `action_run` every other kind writes, so a step
 a person performed reads back beside a CRM update an agent performed:
 
 | Step | Who | What the run says |
@@ -226,11 +226,10 @@ card — often on a phone — needs the same things whatever the system:
 | `evidence` | Bare URLs or record refs, kept for callers that predate `sources`; URLs render as links after the named ones, refs as rows. |
 | `externalRef` | `{ system, id, url? }` naming the record in the performing system. |
 
-A specific kind may add a field — a merge carries a `riskClass` — and none
-removes one.
+A specific kind may add a field, and none removes one.
 
 The card leads with the decision header: the headline, then badges for the
-system (Deploy, Git, AWS), **Irreversible** or Reversible (from the kind's
+system the kind names, **Irreversible** or Reversible (from the kind's
 `manual.reversible`), the cost, and the target; under them, the
 recommendation said once — *send-lead suggests approving · 90% confident*.
 The **Recipe** tab shows the steps numbered, each command in its own block;
@@ -256,17 +255,12 @@ registered hand-off id), `POST /api/v1/reviews/decide` with `action:
 returns the run in any state, so a worker can poll for its approval. `done` on a
 run that was never approved, or on a kind that runs in-process, is a 409.
 
-**What ships as hand-offs.** The software factory's writes, registered in
-core under one group (`libs/actions/factory.ts`) because a plugin cannot
-register an action yet: `git.push_branch` (the only reversible one),
-`git.merge` (with `riskClass`), `deploy.release`, `deploy.provision`,
-`aws.mutate`, `credentials.write`, `release.announce`, `notify.requester`.
-The factory plugin's `trust.yaml` rules bind to these ids. A merge is one
-action id and ten ledgers: the trust rule, the risk tier and the alignment
-evidence key on `git.merge.<riskClass>` (`Action.policyKeyFor`,
-`libs/actions/policyKey.ts`), so docs can earn its way to running within
-bounds while schema never does. Adding a hand-off is a descriptor passed to
-`manualAction()` in `libs/actions/manual.ts` — nothing there knows about git.
+**What ships as hand-offs.** Nothing today: no action core registers is a
+hand-off. Adding one is a descriptor passed to `manualAction()` in
+`libs/actions/manual.ts` (its system, whether it is reversible, any field it
+adds); nothing there knows about a particular system. A kind that serves
+several ledgers declares `policyKeyFor` (`libs/actions/policyKey.ts`) like any
+other action.
 
 ## How a decision feeds learning and autonomy
 

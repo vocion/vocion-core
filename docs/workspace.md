@@ -39,7 +39,7 @@ Now: prompts are markdown, config is YAML, and every edit is reviewable like any
 <workspace-dir>/
 ├── workspace.yaml                # manifest: orgId, name, lead, defaults, base-pack pin, plugins
 ├── trust.yaml                    # which actions may auto-execute, above what confidence, at which rung / risk tier
-├── operating-intent.yaml         # what a person wants the factory doing: outcomes, what beats what, constraints, an ADVISORY budget, autonomy policy, product judgment (read at /dashboard/guide)
+├── operating-intent.yaml         # what a person wants the workspace doing: outcomes, what beats what, constraints, an ADVISORY budget, autonomy policy, product judgment (read at /dashboard/guide)
 ├── voice.yaml                    # banned constructions in outbound copy — the gate, not a suggestion (docs/guides/voice-rules.md)
 ├── agents/
 │   ├── <agent>.yaml              # agent metadata + refs

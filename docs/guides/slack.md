@@ -244,7 +244,7 @@ Reads, present for any agent whose `connectorSources` include a chat:
 | Tool | What it answers |
 |---|---|
 | `chat_read_thread` | A thread by permalink (or channel id + message id), oldest first: each message's author, text, id and attached files. A missing scope is named (`groups:history`), not swallowed. |
-| `chat_read_file` | A file attached to a message, by its id or by the permalink of a message carrying one file: an image is stored in the workspace and its URL returned (a `draw_mockup` reference); text, Markdown, CSV and JSON come back as text. Needs `files:read`. |
+| `chat_read_file` | A file attached to a message, by its id or by the permalink of a message carrying one file: an image is stored in the workspace and its URL returned; text, Markdown, CSV and JSON come back as text. Needs `files:read`. |
 
 Writes, through `propose_action`, each with Undo:
 
