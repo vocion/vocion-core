@@ -24,6 +24,7 @@ import { createPrivateKey, sign } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { appleReleaseState } from '@/libs/appStores/releases';
 import { cellNumber, reportRows } from '@/libs/appStores/sales';
+import { pemKey } from '@/libs/connectors/pem';
 import { sameHost, vendorFailure, vendorJson, vendorMessage, VendorRequestError } from '@/libs/connectors/vendorHttp';
 import { logger } from '@/libs/Logger';
 
@@ -66,8 +67,9 @@ export function appStoreConnectCredentialsFrom(bag: Record<string, unknown> | nu
   if (!KEY_ID.test(keyId)) {
     return { ok: false, message: 'The App Store Connect key ID should be 10 letters and digits, like 2X9R4HXF34. It is in the key\'s row, and in the name of the .p8 file (AuthKey_<key ID>.p8).' };
   }
-  const privateKey = raw.includes('\\n') ? raw.replace(/\\n/g, '\n') : raw;
-  if (!privateKey.includes('-----BEGIN PRIVATE KEY-----')) {
+  // However it was pasted: a one-line input drops the .p8 file's line breaks.
+  const privateKey = pemKey(raw);
+  if (!privateKey || !privateKey.startsWith('-----BEGIN PRIVATE KEY-----')) {
     return { ok: false, message: 'The App Store Connect private key should be the whole .p8 file, beginning -----BEGIN PRIVATE KEY-----.' };
   }
   const vendorNumber = read('vendorNumber');

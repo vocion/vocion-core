@@ -12,6 +12,7 @@
 import type { FetchLike } from '@/libs/connectors/vendorHttp';
 import { Buffer } from 'node:buffer';
 import { createHash, createSign } from 'node:crypto';
+import { pemKey } from '@/libs/connectors/pem';
 import { VendorRequestError } from '@/libs/connectors/vendorHttp';
 import { logger } from '@/libs/Logger';
 
@@ -44,8 +45,9 @@ export function serviceAccountFrom(bag: Record<string, unknown> | null | undefin
   if (!SERVICE_ACCOUNT_EMAIL.test(clientEmail)) {
     return { ok: false, message: `The ${vendor} service account email should end in .gserviceaccount.com. Paste the client_email value from the service account's JSON key.` };
   }
-  const privateKey = raw.includes('\\n') ? raw.replace(/\\n/g, '\n') : raw;
-  if (!privateKey.includes('-----BEGIN PRIVATE KEY-----')) {
+  // However it was pasted: literal \n from the JSON, or a line with its breaks dropped.
+  const privateKey = pemKey(raw);
+  if (!privateKey || !privateKey.startsWith('-----BEGIN PRIVATE KEY-----')) {
     return { ok: false, message: `The ${vendor} private key is not a PEM key. Paste the private_key value from the service account's JSON key, beginning -----BEGIN PRIVATE KEY-----.` };
   }
   return { ok: true, account: { clientEmail, privateKey } };
