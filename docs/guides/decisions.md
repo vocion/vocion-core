@@ -151,6 +151,9 @@ Review, in another tab. A transcript read back stamps each receipt with its run'
 status (`services/decisions/liveReceipts.ts`): an undone run reads **Undone**,
 with no second Undo. A run the person told the agent to do in so many words
 (read by the consent judge) runs at once and its line is named as they saw it.
+An action an end user runs by tapping its card (`cardRunnable`) never takes
+that shortcut and always goes up as a card, because it runs for the person who
+tapped (`services/agents/tools/recommendAction.ts`).
 
 ## How it is answered — answers first
 
