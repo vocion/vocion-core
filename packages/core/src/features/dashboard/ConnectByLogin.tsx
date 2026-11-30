@@ -2,7 +2,7 @@
 
 import type { FailedAttempt } from './LastAttemptLine';
 import { Eye, EyeOff } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { HowItsAuthored } from '@/components/ui/how-its-authored';
 import { connectStartHref } from '@/libs/connect/returnTo';
 import { client, noStoreClient } from '@/libs/Orpc';
@@ -64,7 +64,7 @@ function offeredLogin(connector: string, info: ConnectInfo | undefined) {
 }
 
 /** One input of the credential: its key in the saved document, what to call it, and whether it is secret. */
-export type CredentialInput = { name: string; label: string; secret: boolean; optional: boolean };
+export type CredentialInput = { name: string; label: string; secret: boolean; optional: boolean; help: string | null };
 
 /**
  * What the person has done with the credential in the add form. Two shapes of
@@ -103,6 +103,7 @@ export function credentialInputsFor(connector: string): CredentialInput[] {
     label: single ? credential : field.label,
     secret: field.secret,
     optional: field.optional === true,
+    help: field.help ?? null,
   }));
 }
 
@@ -277,37 +278,49 @@ function CredentialBox({ input, draft, setDraft, focusWhenShown }: {
     }
   }, [focusWhenShown]);
   const masked = input.secret && !draft.shown;
+  const helpId = useId();
   return (
-    <label className="block">
-      <span className="text-sm font-medium text-foreground/80">
-        {input.label}
-        {input.optional ? <span className="ml-1 font-normal text-muted-foreground">(optional)</span> : null}
-      </span>
-      <span className="mt-1 flex items-center gap-2">
-        <input
-          type={masked ? 'password' : 'text'}
-          autoComplete="off"
-          ref={box}
-          value={draft.values[input.name] ?? ''}
-          onChange={event => setDraft(current => ({ ...current, values: { ...current.values, [input.name]: event.target.value } }))}
-          // Not a row of dots: an empty masked box would read as a key already typed, next to "Still needed".
-          placeholder={input.secret ? 'Paste the value' : ''}
-          className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm"
-        />
-        {input.secret
-          ? (
-              <button
-                type="button"
-                aria-label={`${draft.shown ? 'Hide' : 'Show'} ${input.label}`}
-                onClick={() => (draft.shown ? hideValue(setDraft) : setDraft(current => ({ ...current, shown: true })))}
-                className="rounded-md border p-2 hover:bg-muted"
-              >
-                {draft.shown ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
-              </button>
-            )
-          : null}
-      </span>
-    </label>
+    <div>
+      <label className="block">
+        <span className="text-sm font-medium text-foreground/80">
+          {input.label}
+          {input.optional ? <span className="ml-1 font-normal text-muted-foreground">(optional)</span> : null}
+        </span>
+        <span className="mt-1 flex items-center gap-2">
+          <input
+            type={masked ? 'password' : 'text'}
+            autoComplete="off"
+            // A vendor's key is not this site's login: keep password managers
+            // from filling an email into a key ID or a saved password into a key.
+            data-1p-ignore=""
+            data-lpignore="true"
+            data-bwignore="true"
+            data-form-type="other"
+            aria-describedby={input.help ? helpId : undefined}
+            ref={box}
+            value={draft.values[input.name] ?? ''}
+            onChange={event => setDraft(current => ({ ...current, values: { ...current.values, [input.name]: event.target.value } }))}
+            // Not a row of dots: an empty masked box would read as a key already typed, next to "Still needed".
+            placeholder={input.secret ? 'Paste the value' : ''}
+            className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm"
+          />
+          {input.secret
+            ? (
+                <button
+                  type="button"
+                  aria-label={`${draft.shown ? 'Hide' : 'Show'} ${input.label}`}
+                  onClick={() => (draft.shown ? hideValue(setDraft) : setDraft(current => ({ ...current, shown: true })))}
+                  className="rounded-md border p-2 hover:bg-muted"
+                >
+                  {draft.shown ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
+                </button>
+              )
+            : null}
+        </span>
+      </label>
+      {/* Outside the label, so the input's name stays its label and the hint is its description. */}
+      {input.help ? <p id={helpId} className="mt-1 text-xs text-muted-foreground">{input.help}</p> : null}
+    </div>
   );
 }
 

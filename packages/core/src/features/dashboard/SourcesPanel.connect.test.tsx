@@ -41,6 +41,7 @@ const TILES = [
   { slug: 'jira', name: 'Jira', description: 'Issues.', icon: 'SquareKanban', authKind: 'apikey', credentialPlatform: 'jira', syncless: false, inspectable: false },
   { slug: 'slack', name: 'Slack', description: 'Channels.', icon: 'MessageSquare', authKind: 'oauth', credentialPlatform: null, syncless: false, inspectable: false },
   { slug: 'quickbooks', name: 'QuickBooks Online', description: 'Books.', icon: 'Landmark', authKind: 'oauth', credentialPlatform: 'quickbooks', syncless: false, inspectable: false },
+  { slug: 'app-store-connect', name: 'App Store Connect', description: 'An iOS app.', icon: 'Smartphone', authKind: 'apikey', credentialPlatform: 'app-store-connect', syncless: false, inspectable: true },
 ];
 
 /**
@@ -174,6 +175,22 @@ describe('the add form puts the credential inside it', () => {
     await page.getByTestId('connect-paste-guide').getByText('Details').click();
 
     await expect.element(page.getByText('Needs access to: CRM object read access')).toBeVisible();
+  });
+
+  it('a credential made of several values says under each where it lives, and keeps password managers out', async () => {
+    await render(<SourcesPanel connectInfo={{}} />);
+    await page.getByRole('button', { name: 'Connect App Store Connect' }).click();
+
+    await expect.element(page.getByText('Above the list of keys on App Store Connect → Users and Access → Integrations → App Store Connect API.')).toBeVisible();
+    await expect.element(page.getByText(/Open the downloaded AuthKey_<Key ID>\.p8 in a text editor/)).toBeVisible();
+    await expect.element(page.getByRole('link', { name: 'appstoreconnect.apple.com' })).toHaveAttribute('href', 'https://appstoreconnect.apple.com/access/integrations/api');
+
+    for (const label of ['Issuer ID', 'Key ID', 'Private key (.p8)']) {
+      const box = page.getByLabelText(label, { exact: true });
+
+      await expect.element(box).toHaveAttribute('data-1p-ignore', '');
+      await expect.element(box).toHaveAttribute('data-lpignore', 'true');
+    }
   });
 
   it('a connector with nothing to paste (QuickBooks) shows its login alone: no paste, no input', async () => {

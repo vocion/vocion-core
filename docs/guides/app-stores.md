@@ -18,8 +18,10 @@ three apps has one credential and three sources per store.
 
 ## Connecting App Store Connect
 
-1. **Make a team API key.** In App Store Connect, open Users and Access →
-   Integrations → App Store Connect API → Team Keys, and generate a key
+1. **Make a team API key.** In App Store Connect
+   (<https://appstoreconnect.apple.com/access/integrations/api>, signed in as
+   the Account Holder or an Admin), open Users and Access → Integrations →
+   App Store Connect API → Team Keys, and generate a key
    ([Apple: Creating API keys](https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api)).
    - **Access:** Admin reads and writes everything the app store tools will
      use. A narrower key works for what its role allows: Customer Support
@@ -30,7 +32,8 @@ three apps has one credential and three sources per store.
      once.
 2. **Credential** (`app-store-connect` platform): the issuer ID and key ID,
    shown in full, and the whole `.p8` file, including its BEGIN and END
-   lines, stored encrypted and never shown again. Optionally the **vendor
+   lines, stored encrypted and never shown again (pasting it into the one-line
+   box is fine: the line breaks are put back). Optionally the **vendor
    number** (top left of Payments and Financial Reports), which downloads and
    proceeds are read by; without it, `app_sales` reads ratings only.
 3. **Add an App Store Connect source** with the app's **bundle ID**
