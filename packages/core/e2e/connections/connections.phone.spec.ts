@@ -78,7 +78,8 @@ test('the page leads with what needs a person, says whose connections these are,
   await expect(page.getByText('Needs attention: not signed in yet')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Connect Jira' })).toBeVisible();
   await expect(page.locator('[data-status="paused"]')).toContainText('Paused');
-  await expect(page.getByTestId('recommended-section')).toContainText('Production Watch reads it');
+  // A recommendation with its reason: the app the fixture turned on reads Sentry.
+  await expect(page.locator('[data-recommended="sentry"]')).toContainText('Production Watch reads it');
 
   // No sideways scroll at phone width.
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
