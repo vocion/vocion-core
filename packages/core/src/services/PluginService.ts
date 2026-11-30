@@ -66,7 +66,7 @@ export async function pluginEnabled(orgId: string, slug: string): Promise<boolea
  * project has on (`project.enabled_plugins`), plus the mounted workspace's
  * own pages and its plugins' — but only when that folder is this project's.
  * A deployment hosts several projects on one mounted folder: a plugin only
- * the project turned on (squatch-factory's `software-factory` under a
+ * the project turned on (a plugin under a
  * metacto-revenue mount) is invisible to the folder alone, and the folder's
  * pages (revenue's wiki) are not squatch-factory's to show. The shell, which
  * already holds the project row, makes the same two calls itself.
@@ -295,11 +295,13 @@ export async function restorePluginsForProject(opts: { orgId: string; projectSlu
 }
 
 /**
- * Dependency-closed, in load order — the shape `project.enabled_plugins` holds after an apply.
+ * Dependency-closed, in load order — the shape `project.enabled_plugins` holds
+ * after an apply. A stored slug this core no longer ships is dropped, so a
+ * removed plugin never blocks a change to the rest (`shippedPluginSlugs`).
  * @param requested
  */
 function closeEnabledPlugins(requested: readonly string[]): string[] {
-  return resolvePlugins([...new Set(requested)]).map(p => p.manifest.slug);
+  return resolvePlugins([...new Set(requested)], { skipUnshipped: true }).map(p => p.manifest.slug);
 }
 
 /**

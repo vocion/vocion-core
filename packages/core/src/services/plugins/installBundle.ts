@@ -46,7 +46,7 @@ import { stringify } from 'yaml';
 import { db } from '@/libs/DB';
 import { applyWorkspace, loadWorkspace } from '@/libs/workspace';
 import { fieldsAfter, mergeFields } from '@/libs/workspace/bundleTrack';
-import { loadPlugin, pluginContents, resolvePlugins } from '@/libs/workspace/plugins';
+import { listPluginSlugs, loadPlugin, pluginContents, resolvePlugins } from '@/libs/workspace/plugins';
 import { WORKSPACE_LEAD_SLUG } from '@/libs/workspace/workspaceLead';
 import { agentSchema, automationSchema, missionSchema, projectSchema, workspaceVersionSchema } from '@/models/Schema';
 import { seedOwnedPlaybooks } from '@/services/playbooks/owned';
@@ -164,6 +164,8 @@ export async function installPluginBundles(opts: { orgId: string; plugins: reado
  * automations disabled (schedules removed), agents inactive. A plugin still
  * needed by one that stays on is left alone. If the workspace was led by one
  * of the agents going away, the generic lead takes over again when it exists.
+ * A plugin this core no longer ships is read from what its last install
+ * recorded (`appHistory`), so turning it off still retires what it set up.
  * @param opts
  * @param opts.orgId - The project.
  * @param opts.plugins - The plugins turned off.
@@ -173,8 +175,10 @@ export async function retirePluginBundles(opts: { orgId: string; plugins: readon
   const keep = new Set(opts.stillOn);
   const going = opts.plugins.filter(s => !keep.has(s));
   const names = { agents: [] as string[], missions: [] as string[], automations: [] as string[] };
+  const shipped = new Set(listPluginSlugs());
+  const recorded = going.some(s => !shipped.has(s)) ? (await appHistory(opts.orgId)).contents : {};
   for (const slug of going) {
-    const contents = pluginContents(loadPlugin(slug));
+    const contents = shipped.has(slug) ? pluginContents(loadPlugin(slug)) : recorded[slug] ?? { agents: [], missions: [], automations: [] };
     names.agents.push(...contents.agents);
     names.missions.push(...contents.missions);
     names.automations.push(...contents.automations);
