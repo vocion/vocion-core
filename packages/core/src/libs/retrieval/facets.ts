@@ -92,6 +92,15 @@ const PULL_REQUEST_FACETS: readonly FacetSpec[] = [
   { name: 'draft', kind: 'boolean', path: 'draft', description: 'whether it is a draft' },
 ];
 
+/** An app store review, as the app-store-connect and google-play sources stamp it (`libs/appStores/reviews.ts`). */
+const APP_REVIEW_FACETS: readonly FacetSpec[] = [
+  { name: 'rating', kind: 'number', path: 'rating', description: '1-5 stars' },
+  { name: 'replied', kind: 'boolean', path: 'replied', description: 'developer replied' },
+  { name: 'territory', kind: 'text', path: 'territory', description: 'storefront, e.g. USA (App Store)' },
+  { name: 'language', kind: 'text', path: 'language', description: 'e.g. en (Play)' },
+  { name: 'app_version', kind: 'text', path: 'appVersion', description: 'version reviewed (Play)' },
+];
+
 /**
  * Every declared facet set. Add one here when a source carries state a person
  * asks about; the search tool, `query_state` and saved views pick it up.
@@ -202,6 +211,22 @@ const DECLARED: FacetSet[] = [
       { name: 'account_type', kind: 'text', path: 'accountType', description: 'the ledger account type, e.g. Bank' },
       { name: 'balance', kind: 'number', path: 'balance', description: 'its balance' },
     ],
+  },
+  {
+    id: 'apps.review',
+    connector: 'app-store-connect',
+    match: { key: 'kind', value: 'app-review' },
+    noun: 'App Store review',
+    facets: APP_REVIEW_FACETS,
+  },
+  {
+    // Google Play's reviews carry the same metadata keys (`libs/appStores/reviews.ts`
+    // writes both), so one question about ratings or replies reads both stores.
+    id: 'apps.play_review',
+    connector: 'google-play',
+    match: { key: 'kind', value: 'app-review' },
+    noun: 'Google Play review',
+    facets: APP_REVIEW_FACETS,
   },
 ];
 

@@ -29,6 +29,7 @@
 import type { MarkFills } from './contrast';
 import {
   siAnthropic,
+  siAppstore,
   siAtlassian,
   siBrave,
   siDatabricks,
@@ -43,6 +44,7 @@ import {
   siGooglecalendar,
   siGooglecloud,
   siGoogledrive,
+  siGoogleplay,
   siGusto,
   siHubspot,
   siJira,
@@ -84,6 +86,7 @@ type BrandEntry
  */
 const BRANDS = {
   anthropic: { icon: siAnthropic },
+  appstore: { icon: siAppstore },
   atlassian: { icon: siAtlassian },
   brave: { icon: siBrave },
   databricks: { icon: siDatabricks },
@@ -99,6 +102,7 @@ const BRANDS = {
   googlecalendar: { icon: siGooglecalendar },
   googlecloud: { icon: siGooglecloud },
   googledrive: { icon: siGoogledrive },
+  googleplay: { icon: siGoogleplay },
   gusto: { icon: siGusto },
   hubspot: { icon: siHubspot },
   jira: { icon: siJira },

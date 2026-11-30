@@ -26,6 +26,7 @@ about a mark is altered.
 | Key | Brand | Source | Licence | Owner's guidelines |
 | --- | --- | --- | --- | --- |
 | `anthropic` | Anthropic | simple-icons, from https://www.anthropic.com | CC0-1.0 (drawing) | — |
+| `appstore` | App Store | simple-icons, from https://developer.apple.com/app-store | CC0-1.0 (drawing) | https://developer.apple.com/app-store/marketing/guidelines/ |
 | `atlassian` | Atlassian | simple-icons, from https://atlassian.design/resources/logo-library | CC0-1.0 (drawing) | https://atlassian.design/foundations/logos |
 | `brave` | Brave | simple-icons, from https://brave.com/brave-branding-assets | CC0-1.0 (drawing) | https://brave.com/brave-branding-assets |
 | `databricks` | Databricks | simple-icons, from https://www.databricks.com | CC0-1.0 (drawing) | https://brand.databricks.com/Styleguide/Guide/ |
@@ -40,6 +41,7 @@ about a mark is altered.
 | `googlecalendar` | Google Calendar | simple-icons, from Google's product logo set | CC0-1.0 (drawing) | https://about.google/brand-resource-center/brand-elements/ |
 | `googlecloud` | Google Cloud | simple-icons, from https://cloud.google.com | CC0-1.0 (drawing) | https://about.google/brand-resource-center/brand-elements/ |
 | `googledrive` | Google Drive | simple-icons, from https://developers.google.com/drive/web/branding | CC0-1.0 (drawing) | https://developers.google.com/drive/web/branding |
+| `googleplay` | Google Play | simple-icons, from https://partnermarketinghub.withgoogle.com/brands/google-play/ | CC0-1.0 (drawing) | https://partnermarketinghub.withgoogle.com/brands/google-play/ |
 | `gusto` | Gusto | simple-icons, from https://gusto.com | CC0-1.0 (drawing) | — |
 | `hubspot` | HubSpot | simple-icons, from https://www.hubspot.com/style-guide | CC0-1.0 (drawing) | https://www.hubspot.com/style-guide |
 | `jira` | Jira | simple-icons, from https://atlassian.design/resources/logo-library | CC0-1.0 (drawing) | https://atlassian.design/foundations/logos/ |

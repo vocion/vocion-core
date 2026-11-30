@@ -62,6 +62,11 @@ export type CredentialPlatformId
     | 'slate'
     | 'strapi'
     | 'zendesk'
+  // An app on each store (`docs/guides/app-stores.md`). One App Store Connect
+  // team key and one Play service account each reach every app of the account,
+  // so one live credential each, and each app is its own source.
+    | 'app-store-connect'
+    | 'google-play'
   // A business's numbers: the warehouse, product analytics and ad platform
   // families (`libs/connectors/families.ts`). One live credential each, so no
   // migration touches `api_token_org_platform_live_idx`; sources narrow by
@@ -2091,6 +2096,116 @@ const PLATFORMS: readonly CredentialPlatform[] = [
         pattern: null,
         shapeHint: 'is the secret Zendesk showed once, after the client was saved',
         secret: true,
+      },
+    ],
+  },
+  {
+    id: 'app-store-connect',
+    label: 'App Store Connect',
+    brand: 'appstore',
+    keySource: 'supplied',
+    // One team key reaches every app of the account, and `one-live` needs no
+    // change to `api_token_org_platform_live_idx`.
+    credentialsPerOrg: 'one-live',
+    connectorSlugs: ['app-store-connect'],
+    howToConnect: {
+      paste: {
+        credential: 'Team API key',
+        access: ['Admin, to read and write everything: reviews, releases, TestFlight, sales and finance reports', 'Or Customer Support for reviews only, App Manager for releases and TestFlight, and Finance or Sales for reports'],
+        getItAt: {
+          url: 'https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api',
+          steps: ['App Store Connect → Users and Access → Integrations → App Store Connect API → Team Keys', 'Generate a key named for Vocion, with the access above', 'Copy the Issuer ID and the Key ID, and download the .p8 file (Apple lets you download it once)'],
+        },
+      },
+    },
+    credentialsShareable: true,
+    llmProvider: null,
+    toolProvider: null,
+    keyPattern: null,
+    keyShapeHint: 'an App Store Connect issuer ID, key ID and the .p8 private key',
+    helpText: 'A team API key from App Store Connect → Users and Access → Integrations → App Store Connect API. Apple lets you download the .p8 file once, so keep it until it is saved here. Paste the whole file, including the BEGIN and END lines.',
+    fields: [
+      {
+        name: 'issuerId',
+        label: 'Issuer ID',
+        pattern: /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i,
+        shapeHint: 'is the Issuer ID shown above the list of team keys, like 57246542-96fe-1a63-e053-0824d011072a',
+        // Names the account rather than authenticating it.
+        secret: false,
+      },
+      {
+        name: 'keyId',
+        label: 'Key ID',
+        pattern: /^[A-Z0-9]{10}$/i,
+        shapeHint: 'is the 10-character Key ID in the key\'s row, also in the file name AuthKey_<key ID>.p8',
+        secret: false,
+      },
+      {
+        name: 'privateKey',
+        label: 'Private key (.p8)',
+        pattern: /-----BEGIN PRIVATE KEY-----/,
+        shapeHint: 'is the whole .p8 file, beginning -----BEGIN PRIVATE KEY-----',
+        secret: true,
+      },
+      {
+        name: 'vendorNumber',
+        label: 'Vendor number (for sales)',
+        pattern: /^\d{5,12}$/,
+        shapeHint: 'is the number at the top left of Payments and Financial Reports, like 85000000',
+        secret: false,
+        // Only the sales reports need it; reviews, releases and crashes do not.
+        optional: true,
+      },
+    ],
+  },
+  {
+    id: 'google-play',
+    label: 'Google Play',
+    brand: 'googleplay',
+    keySource: 'supplied',
+    // One service account reaches every app it is invited to, and `one-live`
+    // needs no change to `api_token_org_platform_live_idx`.
+    credentialsPerOrg: 'one-live',
+    connectorSlugs: ['google-play'],
+    howToConnect: {
+      paste: {
+        credential: 'Service account key',
+        access: ['In Google Cloud: the Google Play Android Developer API and the Google Play Developer Reporting API enabled in the service account\'s project', 'In Play Console → Users and permissions: the service account\'s email invited, with View app information and download bulk reports, View financial data, Reply to reviews, Release to testing tracks and production, and Manage store presence'],
+        getItAt: {
+          url: 'https://developers.google.com/android-publisher/getting_started',
+          steps: ['In a Google Cloud project, create a service account and a JSON key for it', 'Enable the two APIs above in that project', 'Invite the service account\'s email in Play Console → Users and permissions, with the permissions above', 'Paste the client_email and private_key values from the JSON key here'],
+        },
+      },
+    },
+    credentialsShareable: true,
+    llmProvider: null,
+    toolProvider: null,
+    keyPattern: null,
+    keyShapeHint: 'the client_email and private_key values from a service account\'s JSON key',
+    helpText: 'A Google Cloud service account that a Play Console admin has invited under Users and permissions. Pasted as two values rather than the whole file, so the email stays readable and only the key is masked.',
+    fields: [
+      {
+        name: 'clientEmail',
+        label: 'Service account email',
+        pattern: /^[^\s@]+@[^\s@]+\.gserviceaccount\.com$/,
+        shapeHint: 'is the client_email from the key file, ending .gserviceaccount.com',
+        secret: false,
+      },
+      {
+        name: 'privateKey',
+        label: 'Private key',
+        pattern: /-----BEGIN PRIVATE KEY-----/,
+        shapeHint: 'is the private_key value from the key file, beginning -----BEGIN PRIVATE KEY-----',
+        secret: true,
+      },
+      {
+        name: 'reportsBucket',
+        label: 'Reports bucket (for installs, ratings and earnings)',
+        pattern: /^(?:gs:\/\/)?pubsite_prod_[\w-]+\/?$/,
+        shapeHint: 'is the Cloud Storage URI from Play Console → Download reports, like gs://pubsite_prod_rev_01234567890987654321',
+        secret: false,
+        // Only installs, ratings and earnings need it.
+        optional: true,
       },
     ],
   },

@@ -25,6 +25,7 @@ import { apolloCompanyTools } from './apolloCompanies';
 import { apolloInScope } from './apolloDirect';
 import { apolloListTools } from './apolloLists';
 import { apolloPeopleTools } from './apolloPeople';
+import { appStoreTools } from './appStoreTools';
 import { assistantTools } from './assistant';
 import { brandLookupTool } from './brandLookup';
 import { getBriefingTool, publishBriefingTool, refreshBriefingTool } from './briefing';
@@ -462,6 +463,9 @@ function baseDomainTools(ctx: RuntimeContext): StructuredToolInterface[] {
     ...inFamily('Warehouse', warehouseTools(ctx), true),
     ...inFamily('Product analytics', analyticsTools(ctx), true),
     ...inFamily('Ads', adsTools(ctx), true),
+    // Source-gated — an app on the App Store or Google Play: releases and builds,
+    // live (`services/appStores/provider.ts`). Reviews are filed by the sync.
+    ...inFamily('App stores', appStoreTools(ctx), true),
   ] as StructuredToolInterface[];
 }
 
