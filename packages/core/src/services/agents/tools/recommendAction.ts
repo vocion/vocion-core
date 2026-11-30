@@ -15,6 +15,7 @@ import { tool } from '@langchain/core/tools';
 import { z } from 'zod';
 import { actionInSourceScope } from '@/libs/actions/availability';
 import { labelWithResolvedRefs } from '@/libs/actions/cardLabel';
+import { cardRunnableOf } from '@/libs/actions/cardRunnable';
 import { MERGE_ACTION_ID } from '@/libs/actions/mergeAction';
 import { actionInputHints, getAction, listActions } from '@/libs/actions/registry';
 import { repairActionInput } from '@/libs/actions/repairInput';
@@ -179,7 +180,13 @@ export function recommendActionTool(ctx: RuntimeContext, opts: { actionIds?: rea
       // In a person's own turn, when a model reading of their words says they
       // told the agent to take exactly this action, it runs as theirs
       // (`runProposal`), with undo, instead of waiting on a tap.
-      if (action_id && ctx.userId && !ctx.missionRunId) {
+      // Never for an action an end user runs by tapping (`cardRunnable`): it
+      // runs for the person who tapped (`ctx.caller`), and this path has no
+      // tap and no caller. On an `ask_workspace` turn with end-user cards the
+      // words it would read are the end user's ("can I talk to someone?"), so
+      // it ran the ticket at once as the agent, the ticket refused for want of
+      // a caller, and no card was put up for the user to tap.
+      if (action_id && ctx.userId && !ctx.missionRunId && !cardRunnableOf(getAction(action_id))) {
         const { personSaidToDecide } = await import('../owedDecision');
         // Judged as the action, its target and its effect, not the label
         // alone (action 5949: a revert put up where the person asked to defer).
