@@ -11,13 +11,13 @@
  * before its first Zendesk call, so the spec can approve the run in a real
  * browser without anything leaving the machine.
  *
- * Usage: tsx e2e/credentials/support/seed-member-test-ticket.ts --email <member email> --subject <ticket subject>
+ * Usage: tsx e2e/credentials/support/seed-member-test-ticket.ts --email <member email> --subject <ticket subject> [--runs-itself]
  * Prints one JSON line on stdout: { orgId, runId, conversationId }.
  */
 import process from 'node:process';
 import { and, eq } from 'drizzle-orm';
 import { db } from '@/libs/DB';
-import { accountMembershipSchema, actionRunSchema, agentSchema, autonomyPolicySchema, knowledgeSourceSchema, projectSchema, ticketHandoffSchema, userSchema } from '@/models/Schema';
+import { accountMembershipSchema, actionRunSchema, agentSchema, askSchema, autonomyPolicySchema, knowledgeSourceSchema, projectSchema, ticketHandoffSchema, userSchema } from '@/models/Schema';
 import { proposeAction } from '@/services/ActionService';
 import { createConversation } from '@/services/ConversationService';
 import 'dotenv/config';
@@ -64,6 +64,7 @@ async function workspaceOf(email: string): Promise<string> {
  */
 async function clearEarlierRun(orgId: string): Promise<void> {
   await db.delete(ticketHandoffSchema).where(eq(ticketHandoffSchema.orgId, orgId));
+  await db.delete(askSchema).where(eq(askSchema.orgId, orgId));
   await db.delete(actionRunSchema).where(and(eq(actionRunSchema.orgId, orgId), eq(actionRunSchema.actionId, ACTION_ID)));
   await db.delete(autonomyPolicySchema).where(and(eq(autonomyPolicySchema.orgId, orgId), eq(autonomyPolicySchema.actionId, ACTION_ID)));
   await db.delete(knowledgeSourceSchema).where(and(eq(knowledgeSourceSchema.orgId, orgId), eq(knowledgeSourceSchema.slug, SOURCE_SLUG)));
@@ -88,7 +89,16 @@ async function main(): Promise<void> {
     },
   });
   // The ticket waits for a person: the member's Approve is what runs it.
-  await db.insert(autonomyPolicySchema).values({ orgId, actionId: ACTION_ID, rung: 'execute-with-approval', riskTier: 'low', minConfidence: 0.5, source: 'trust.yaml' });
+  // `--runs-itself` is the chat spec's workspace: the rung runs the agent's own
+  // recommendation at once, as a live workspace's trust rule does.
+  const runsItself = process.argv.includes('--runs-itself');
+  await db.insert(autonomyPolicySchema).values({ orgId, actionId: ACTION_ID, rung: runsItself ? 'execute-within-bounds' : 'execute-with-approval', riskTier: 'low', minConfidence: 0.5, source: 'trust.yaml' });
+
+  if (runsItself) {
+    // The ticket is asked for in a real chat turn, so nothing is proposed here.
+    process.stdout.write(`${JSON.stringify({ orgId })}\n`);
+    return;
+  }
 
   const conversation = await createConversation({ orgId, agentSlug: AGENT_SLUG });
   const proposed = await proposeAction({

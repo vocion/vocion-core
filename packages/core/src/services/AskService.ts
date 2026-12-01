@@ -766,6 +766,11 @@ async function carryOutOne(row: Ask, optionId: string, decidedBy: string): Promi
       principal: { kind: 'user', id: decidedBy, role: 'member', scope: { orgId: row.orgId } },
       invokedBy: decidedBy,
       proposal: { rationale: `Chosen on ask #${row.id}: ${chosen.label}`, suggestedDecision: 'approve' },
+      // The thread the card sat in and the person who pressed it, so an action
+      // that works for a person (a hand-off ticket is filed for whoever asked)
+      // knows who that is. Without it a press in chat reached the action with
+      // nobody behind it (1 Dec 2026: every "Allow once" on a ticket failed).
+      origin: { conversationId: row.conversationId ?? null, userId: decidedBy, byPerson: true },
     } as never) as { runId: number; status: string };
     const done = res.status === 'pending' ? await executeAction(res.runId, row.orgId, { reviewedBy: decidedBy }) as { runId?: number; status: string } : res;
     await db.update(askSchema).set({ decisionNote: [row.decisionNote, `${chosen.label}: started (run #${res.runId}).`].filter(Boolean).join('\n'), updatedAt: new Date() }).where(and(eq(askSchema.orgId, row.orgId), eq(askSchema.id, row.id)));
