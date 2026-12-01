@@ -340,7 +340,7 @@ describe('describeMissingFields', () => {
   });
 
   it('names a single missing field', () => {
-    expect(describeMissingFields(['Site URL'])).toBe('a site url');
+    expect(describeMissingFields(['Site URL'])).toBe('a site URL');
   });
 
   it('leaves the article off a field that asks for several', () => {
@@ -348,7 +348,7 @@ describe('describeMissingFields', () => {
   });
 
   it('uses "an" before a label starting with a vowel', () => {
-    expect(describeMissingFields(['AWS region'])).toBe('an aws region');
+    expect(describeMissingFields(['AWS region'])).toBe('an AWS region');
   });
 
   it('keeps the article on a singular label ending in a double s', () => {
@@ -357,9 +357,9 @@ describe('describeMissingFields', () => {
   });
 
   it('joins several missing fields into one sentence', () => {
-    expect(describeMissingFields(['Site URL', 'Project keys'])).toBe('a site url and project keys');
+    expect(describeMissingFields(['Site URL', 'Project keys'])).toBe('a site URL and project keys');
     expect(describeMissingFields(['Bucket name', 'Key prefix', 'AWS region']))
-      .toBe('a bucket name, a key prefix and an aws region');
+      .toBe('a bucket name, a key prefix and an AWS region');
   });
 
   it('reads as English for every required field in the table', () => {

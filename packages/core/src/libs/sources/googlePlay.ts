@@ -94,7 +94,11 @@ export async function inspectGooglePlay(input: { config: Record<string, unknown>
       const names = await playReportNames(credentials, `stats/installs/installs_${packageName}_`, deps);
       checks.push(check('reports', `Reads the reports bucket ${credentials.reportsBucket}`, true, names.length > 0 ? `${names.length} monthly installs file${names.length === 1 ? '' : 's'} for ${packageName}.` : `No installs files for ${packageName} yet.`));
     } catch (err) {
-      checks.push(check('reports', `Reads the reports bucket ${credentials.reportsBucket}`, false, messageOf(err)));
+      // Play opens the bucket to a newly invited service account on its own schedule, up to a day later.
+      const refused = err instanceof VendorRequestError && err.status === 403;
+      checks.push(check('reports', `Reads the reports bucket ${credentials.reportsBucket}`, false, refused
+        ? `${messageOf(err)} Google can take up to a day to open the reports to a newly invited service account. If it was invited longer ago, check that it has View app information and download bulk reports as an account permission in Play Console → Users and permissions.`
+        : messageOf(err)));
     }
   }
   const failed = checks.filter(c => !c.ok);

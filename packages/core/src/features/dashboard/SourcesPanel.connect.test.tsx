@@ -122,7 +122,7 @@ const ATLASSIAN_NO_LOGIN = { providerLabel: 'Atlassian', loggedInAs: null, store
 const GITHUB_CONFIG = { repos: ['northwind/portal'], baseUrl: 'https://api.github.com', deployBranch: 'main', lookbackDays: 7 };
 
 describe('the add form puts the credential inside it', () => {
-  it('a connector with a login and a paste leads with the login, with pasting one click away and its guidance folded behind Details', async () => {
+  it('a connector with a login and a paste leads with the login, with pasting one click away and its steps open above the box', async () => {
     await render(<SourcesPanel connectInfo={{ github: NO_LOGIN }} />);
     await page.getByRole('button', { name: 'Connect GitHub' }).click();
 
@@ -139,14 +139,16 @@ describe('the add form puts the credential inside it', () => {
     await page.getByRole('button', { name: 'Advanced: use an API key instead' }).click();
 
     await expect.element(page.getByLabelText('Personal access token', { exact: true })).toBeVisible();
-    // One sentence on where to find it; the scopes and steps wait behind Details.
+    // Where to make it, the access it needs and the numbered steps come first, open, above the box they fill.
     await expect.element(page.getByRole('link', { name: 'github.com' })).toHaveAttribute('href', 'https://github.com/settings/personal-access-tokens/new');
-    await expect.element(page.getByText(/Needs access to: pull_requests:read/)).not.toBeVisible();
-
-    await page.getByTestId('connect-paste-guide').getByText('Details').click();
-
-    await expect.element(page.getByText('Make a fine-grained personal access token')).toBeVisible();
     await expect.element(page.getByText(/Needs access to: pull_requests:read/)).toBeVisible();
+    await expect.element(page.getByText('Make a fine-grained personal access token')).toBeVisible();
+    // Only what the login asks for waits behind Details.
+    await expect.element(page.getByText(/Logging in asks for/)).not.toBeVisible();
+
+    await page.getByTestId('connect-login-details').getByText('Details').click();
+
+    await expect.element(page.getByText(/Logging in asks for/)).toBeVisible();
   });
 
   it('the old two-step wording and the paste checkbox are gone', async () => {
@@ -172,9 +174,7 @@ describe('the add form puts the credential inside it', () => {
     await expect.element(page.getByRole('link', { name: /Log in with/ })).not.toBeInTheDocument();
     await expect.element(page.getByRole('button', { name: 'Advanced: use an API key instead' })).not.toBeInTheDocument();
 
-    await page.getByTestId('connect-paste-guide').getByText('Details').click();
-
-    await expect.element(page.getByText('Needs access to: CRM object read access')).toBeVisible();
+    await expect.element(page.getByTestId('connect-paste-guide').getByText('Needs access to: CRM object read access')).toBeVisible();
   });
 
   it('a credential made of several values says under each where it lives, and keeps password managers out', async () => {
@@ -191,6 +191,30 @@ describe('the add form puts the credential inside it', () => {
       await expect.element(box).toHaveAttribute('data-1p-ignore', '');
       await expect.element(box).toHaveAttribute('data-lpignore', 'true');
     }
+
+    // A .p8 is several lines, and a password box is what LastPass fills with a saved password.
+    expect(page.getByLabelText('Private key (.p8)', { exact: true }).element().tagName).toBe('TEXTAREA');
+    // The steps are open above the boxes, in the order the boxes are filled.
+    await expect.element(page.getByTestId('connect-paste-steps').getByText(/name the key Vocion/)).toBeVisible();
+  });
+
+  it('says a value of the wrong shape is wrong, under its box, and holds Connect until it is fixed', async () => {
+    await render(<SourcesPanel connectInfo={{}} />);
+    await page.getByRole('button', { name: 'Connect App Store Connect' }).click();
+
+    const keyId = page.getByLabelText('Key ID', { exact: true });
+    // What a password manager fills in: the person's email.
+    await keyId.fill('lee@northwind.example');
+    await page.getByLabelText('Issuer ID', { exact: true }).click();
+
+    await expect.element(page.getByText(/That does not look like a valid Key ID: it is the 10-character Key ID/)).toBeVisible();
+    await expect.element(keyId).toHaveAttribute('aria-invalid', 'true');
+    await expect.element(page.getByText(/^Still needed:/)).toHaveTextContent(/a valid key ID/);
+
+    await keyId.fill('NWKEY00001');
+
+    await expect.element(page.getByText(/That does not look like a valid Key ID/)).not.toBeInTheDocument();
+    await expect.element(page.getByText(/^Still needed:/)).not.toHaveTextContent(/valid/);
   });
 
   it('a connector with nothing to paste (QuickBooks) shows its login alone: no paste, no input', async () => {

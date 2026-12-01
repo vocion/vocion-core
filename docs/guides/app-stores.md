@@ -20,21 +20,24 @@ three apps has one credential and three sources per store.
 
 1. **Make a team API key.** In App Store Connect
    (<https://appstoreconnect.apple.com/access/integrations/api>, signed in as
-   the Account Holder or an Admin), open Users and Access → Integrations →
-   App Store Connect API → Team Keys, and generate a key
+   the Account Holder or an Admin), pick the team that publishes the app
+   (your name, top right, lists the teams an Apple account is on), open Users
+   and Access → Integrations → App Store Connect API → Team Keys, and
+   generate a key with the blue + next to Active
    ([Apple: Creating API keys](https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api)).
    - **Access:** Admin reads and writes everything the app store tools will
      use. A narrower key works for what its role allows: Customer Support
      for reviews, App Manager for releases and TestFlight, Finance or Sales
-     for reports.
+     and Reports for reports.
    - Copy the **Issuer ID** (above the list of keys) and the **Key ID** (in
      the key's row), and download the `.p8` file. Apple lets you download it
      once.
 2. **Credential** (`app-store-connect` platform): the issuer ID and key ID,
    shown in full, and the whole `.p8` file, including its BEGIN and END
-   lines, stored encrypted and never shown again (pasting it into the one-line
-   box is fine: the line breaks are put back). Optionally the **vendor
-   number** (top left of Payments and Financial Reports), which downloads and
+   lines, stored encrypted and never shown again (the box keeps line breaks,
+   and a key pasted onto one line has them put back). Optionally the **vendor
+   number** (Reports in the top bar opens Payments and Financial Reports; the
+   Vendor # is top left, under the team name), which downloads and
    proceeds are read by; without it, `app_sales` reads ratings only.
 3. **Add an App Store Connect source** with the app's **bundle ID**
    (`com.example.app`), on App Store Connect → the app → App Information.
@@ -48,23 +51,29 @@ on the next call.
 
 ## Connecting Google Play
 
-1. **Make a service account.** In a Google Cloud project, create a service
-   account and a JSON key for it.
+1. **Make a service account.** In the app's own Google Cloud project (for a
+   Firebase app, its Firebase project): IAM & Admin → Service accounts →
+   Create service account, then Create and close. It needs no Cloud role.
+   Then Keys → Add key → Create new key → JSON.
 2. **Enable two APIs** in that project: the Google Play Android Developer API
    (reviews, releases, listings) and the Google Play Developer Reporting API
    (the apps it sees, vitals)
    ([Google: Getting started](https://developers.google.com/android-publisher/getting_started)).
-3. **Invite the service account** in Play Console → Users and permissions,
-   by its email, with access to the app: View app information and download
-   bulk reports, View financial data, Reply to reviews, Release to testing
-   tracks and production, and Manage store presence.
+3. **Invite the service account** in the Play Console developer account that
+   publishes the app: Users and permissions → Invite new users, its email,
+   then Account permissions → Give access: View app information and download
+   bulk reports, View financial data, Release to production, Release apps to
+   testing tracks, and Reply to reviews. Account permissions rather than
+   per-app ones, because the reports bucket is the account's.
 4. **Credential** (`google-play` platform): the `client_email` and
-   `private_key` values from the JSON key. The key is stored encrypted and
-   never shown again. Optionally the **reports bucket**, copied from Play
-   Console → Download reports → Copy Cloud Storage URI
-   (`gs://pubsite_prod_…`), where installs, ratings and earnings are read;
-   the service account reads it through the "download bulk reports"
-   permission above.
+   `private_key` values from the JSON key (the whole file pasted into Private
+   key works too). The key is stored encrypted and never shown again.
+   Optionally the **reports bucket**: Play Console → Download reports →
+   Statistics → Copy Cloud Storage URI, pasted as copied
+   (`gs://pubsite_prod_…/stats/installs/`; only the bucket is kept), where
+   installs, ratings and earnings are read. Google can take up to a day to
+   open the bucket to a newly invited service account; until then Test
+   connection says so on the reports check.
 5. **Add a Google Play source** with the app's **package name**
    (`com.example.app`), shown under its name in Play Console.
 6. **Test connection.** It gets a token for the service account, lists the

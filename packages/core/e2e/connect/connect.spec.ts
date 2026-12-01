@@ -221,9 +221,8 @@ test('HubSpot, with no HubSpot app set up on this server: the login leads with w
   await expect(page.getByRole('button', { name: 'Log in with HubSpot' })).toBeDisabled();
 
   await page.getByRole('button', { name: 'Advanced: use an API key instead' }).click();
-  await page.getByTestId('connect-paste-guide').getByText('Details').click();
 
-  await expect(page.getByText('Needs access to: CRM object read access')).toBeVisible();
+  await expect(page.getByTestId('connect-paste-guide').getByText('Needs access to: CRM object read access')).toBeVisible();
 
   const field = page.getByLabel('Private-app token', { exact: true });
 

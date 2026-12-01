@@ -208,6 +208,12 @@ export type CredentialField = {
    * the form walks the person through them without opening Details.
    */
   help?: string;
+  /**
+   * The value spans several lines: a PEM private key. The form gives it a
+   * text area, which keeps its line breaks and which no password manager
+   * fills with a saved password, as it does a masked one-line box.
+   */
+  multiline?: boolean;
 };
 
 /** How one connector logs in: see `CredentialPlatform['howToConnect']`. */
@@ -2075,16 +2081,20 @@ const PLATFORMS: readonly CredentialPlatform[] = [
     howToConnect: {
       paste: {
         credential: 'Team API key',
-        access: ['Admin, to read and write everything: reviews, releases, TestFlight, sales and finance reports', 'Or Customer Support for reviews only, App Manager for releases and TestFlight, and Finance or Sales for reports'],
+        access: [
+          'Admin, to read and write everything: reviews, releases, TestFlight, sales and finance reports',
+          'Or a narrower role: Customer Support for reviews only, App Manager for releases and TestFlight, Finance or Sales and Reports for reports',
+        ],
         getItAt: {
           url: 'https://appstoreconnect.apple.com/access/integrations/api',
           steps: [
-            'Open App Store Connect → Users and Access → Integrations → App Store Connect API, signed in as the Account Holder or an Admin',
-            'Under Team Keys, press + (Request Access the first time), name the key Vocion, choose Admin access and press Generate',
-            'Copy the Issuer ID, shown above the list of keys, into Issuer ID',
+            'Sign in to App Store Connect as the Account Holder or an Admin. If your Apple account is on several teams, pick the one that publishes the app: your name, top right, lists them',
+            'Open Users and Access → Integrations → App Store Connect API → Team Keys',
+            'Press the blue + next to Active (Request Access the first time), name the key Vocion, choose Admin under Access and press Generate',
+            'Press Copy next to Issuer ID, above the list of keys, and paste it into Issuer ID',
             'Copy the new key\'s Key ID, in its row, into Key ID',
-            'Press Download in the key\'s row (Apple allows it once), open the AuthKey_<Key ID>.p8 file in a text editor, and paste all of it into Private key',
-            'For sales: copy the vendor number, at the top left of Payments and Financial Reports, into Vendor number',
+            'Press Download in the key\'s row, then Download again (Apple allows it once). Open the AuthKey_<Key ID>.p8 file in a text editor and paste all of it into Private key',
+            'For sales: Reports in the top bar opens Payments and Financial Reports. Copy the Vendor # under the team name, top left, into Vendor number',
           ],
         },
       },
@@ -2119,17 +2129,18 @@ const PLATFORMS: readonly CredentialPlatform[] = [
         pattern: /-----BEGIN PRIVATE KEY-----/,
         shapeHint: 'is the whole .p8 file, beginning -----BEGIN PRIVATE KEY-----',
         secret: true,
+        multiline: true,
         help: 'Open the downloaded AuthKey_<Key ID>.p8 in a text editor and paste all of it, BEGIN and END lines included.',
       },
       {
         name: 'vendorNumber',
         label: 'Vendor number (for sales)',
         pattern: /^\d{5,12}$/,
-        shapeHint: 'is the number at the top left of Payments and Financial Reports, like 85000000',
+        shapeHint: 'is the Vendor # at the top left of Payments and Financial Reports, like 85000000',
         secret: false,
         // Only the sales reports need it; reviews, releases and crashes do not.
         optional: true,
-        help: 'For downloads and proceeds: the number at the top left of App Store Connect → Payments and Financial Reports.',
+        help: 'For downloads and proceeds: Reports in App Store Connect\'s top bar, then the Vendor # under the team name, top left.',
       },
     ],
   },
@@ -2145,16 +2156,21 @@ const PLATFORMS: readonly CredentialPlatform[] = [
     howToConnect: {
       paste: {
         credential: 'Service account key',
-        access: ['In Google Cloud: the Google Play Android Developer API and the Google Play Developer Reporting API enabled in the service account\'s project', 'In Play Console → Users and permissions: the service account\'s email invited, with View app information and download bulk reports, View financial data, Reply to reviews, Release to testing tracks and production, and Manage store presence'],
+        access: [
+          'In Google Cloud: the Google Play Android Developer API and the Google Play Developer Reporting API turned on in the service account\'s project',
+          'In Play Console, as account permissions: View app information and download bulk reports, View financial data, Release to production, Release apps to testing tracks, and Reply to reviews',
+        ],
         getItAt: {
           url: 'https://console.cloud.google.com/iam-admin/serviceaccounts',
           steps: [
-            'In Google Cloud console → IAM & Admin → Service accounts, pick a project and press Create service account; name it vocion-play and press Done (it needs no Cloud role)',
-            'Open the service account → Keys → Add key → Create new key → JSON; a .json file downloads',
-            'In the same project, enable the Google Play Android Developer API and the Google Play Developer Reporting API (APIs & Services → Library)',
-            'In Play Console → Users and permissions → Invite new users, paste the service account\'s email, grant the app the permissions above, and send the invitation',
-            'Open the .json file in a text editor: paste the client_email value into Service account email and the private_key value into Private key',
-            'For installs, ratings and earnings: Play Console → Download reports → Statistics → Copy Cloud Storage URI, into Reports bucket',
+            'In Google Cloud console → IAM & Admin → Service accounts, choose the app\'s own project (for a Firebase app, its Firebase project) and press Create service account',
+            'Name it vocion-play and press Create and close. It needs no Cloud role',
+            'Open vocion-play → Keys → Add key → Create new key → JSON → Create. A .json file downloads',
+            'In the same project, open APIs & Services → Library and press Enable on the Google Play Android Developer API and the Google Play Developer Reporting API',
+            'In Play Console, open the developer account that publishes the app, then Users and permissions → Invite new users, and paste the service account\'s email (client_email in the .json)',
+            'Under Account permissions press Give access, tick View app information and download bulk reports, View financial data, Release to production, Release apps to testing tracks and Reply to reviews, press Apply, then Invite user → Send invite',
+            'Open the .json in a text editor: copy client_email into Service account email, and private_key into Private key',
+            'For installs, ratings and earnings: Play Console → Download reports → Statistics → Copy Cloud Storage URI, pasted as it is into Reports bucket. Google can take up to a day to open the reports to a new service account',
           ],
         },
       },
@@ -2172,7 +2188,7 @@ const PLATFORMS: readonly CredentialPlatform[] = [
         pattern: /^[^\s@]+@[^\s@]+\.gserviceaccount\.com$/,
         shapeHint: 'is the client_email from the key file, ending .gserviceaccount.com',
         secret: false,
-        help: 'The client_email value in the downloaded .json key, ending .gserviceaccount.com.',
+        help: 'client_email in the downloaded .json key, like vocion-play@your-project.iam.gserviceaccount.com.',
       },
       {
         name: 'privateKey',
@@ -2180,17 +2196,20 @@ const PLATFORMS: readonly CredentialPlatform[] = [
         pattern: /-----BEGIN PRIVATE KEY-----/,
         shapeHint: 'is the private_key value from the key file, beginning -----BEGIN PRIVATE KEY-----',
         secret: true,
-        help: 'The private_key value in the same .json file: everything between its quotes, \\n and all.',
+        multiline: true,
+        help: 'private_key in the same .json: everything between its quotes, \\n and all. Pasting the whole .json works too.',
       },
       {
         name: 'reportsBucket',
         label: 'Reports bucket (for installs, ratings and earnings)',
-        pattern: /^(?:gs:\/\/)?pubsite_prod_[\w-]+\/?$/,
-        shapeHint: 'is the Cloud Storage URI from Play Console → Download reports, like gs://pubsite_prod_rev_01234567890987654321',
+        // Play Console's Copy Cloud Storage URI names a folder in the bucket
+        // (gs://pubsite_prod_…/stats/installs/); only the bucket is kept.
+        pattern: /^(?:gs:\/\/)?pubsite_prod_[\w-]+(?:\/\S*)?$/,
+        shapeHint: 'is the Cloud Storage URI from Play Console → Download reports → Statistics, like gs://pubsite_prod_01234567890123456789/stats/installs/',
         secret: false,
         // Only installs, ratings and earnings need it.
         optional: true,
-        help: 'For installs, ratings and earnings: Play Console → Download reports → Statistics → Copy Cloud Storage URI (gs://pubsite_prod_…).',
+        help: 'For installs, ratings and earnings: Play Console → Download reports → Statistics → Copy Cloud Storage URI. Paste it as copied.',
       },
     ],
   },

@@ -35,7 +35,7 @@ import {
   initialFieldValues,
 } from '@/libs/sources/configFields';
 import { withArticle } from '@/utils/withArticle';
-import { addConnectorWithCredential, ConnectCredential, credentialInputsFor, failedAttempts, initialCredentialDraft, missingCredentialLabels } from './ConnectByLogin';
+import { addConnectorWithCredential, ConnectCredential, credentialInputsFor, failedAttempts, initialCredentialDraft, invalidCredentialLabels, missingCredentialLabels } from './ConnectByLogin';
 import { connectorIcon } from './connectors/connectorIcon';
 import { ConnectorList } from './connectors/ConnectorList';
 import { buildConnections, catalogEntries, connectorSlugFor } from './connectors/connectorRows';
@@ -1803,7 +1803,11 @@ function AddConfigurableSourceDialog({ kind, title, lead, fields, existing, conn
   const choosing = !existing;
   const [credential, setCredential] = useState(() => initialCredentialDraft(connectInfo));
   const credentialInputs = choosing ? credentialInputsFor(kind) : [];
-  const credentialMissing = missingCredentialLabels(credentialInputs, credential);
+  // A value of the wrong shape (a password manager's email in a key ID) holds Connect like a blank one.
+  const credentialMissing = [
+    ...missingCredentialLabels(credentialInputs, credential),
+    ...invalidCredentialLabels(credentialInputs, credential).map(label => `valid ${label}`),
+  ];
 
   // The saved config goes in so an edit carries through settings this form has
   // no input for, instead of deleting them.
