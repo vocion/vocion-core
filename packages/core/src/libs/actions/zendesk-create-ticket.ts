@@ -179,6 +179,13 @@ export const zendeskCreateTicketAction: Action<typeof zendeskCreateTicketInput> 
       settings: tickets.data,
       requestUrlBase: `${target.target.origin}/hc/${target.target.locale}/requests/`,
     });
-    return { ...handedOff };
+    // The Done line reads this (`libs/decisions/receipt.ts` `outcomeOf`), so the
+    // person who asked can open the ticket in one move instead of hunting for it.
+    const receipt = {
+      text: handedOff.created ? 'Ticket opened' : 'Ticket already open',
+      href: handedOff.requestUrl,
+      linkLabel: `Ticket #${handedOff.ticketId}`,
+    };
+    return { ...handedOff, receipt };
   },
 };

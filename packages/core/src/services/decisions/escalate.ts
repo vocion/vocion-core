@@ -145,7 +145,11 @@ async function fromRecommendation(rec: RecommendedActionPayload, deps: Escalatio
     const filed = await deps.file(rec).catch(() => null);
     if (filed?.status === 'done') {
       const { actionIsUndoable } = await import('@/libs/actions/undoable');
-      return [{ type: 'receipt', receipt: { runId: filed.runId, actionId: rec.actionId, label: rec.label, undoable: actionIsUndoable(rec.actionId, rec.input as Record<string, unknown> | null), ...(rec.href ? { href: rec.href } : {}) } }];
+      const { receiptForRun } = await import('./receiptFor');
+      // Read off the run, so what the action says it made (its link) is on the
+      // Done line here as it is after a pressed card.
+      const receipt = await receiptForRun(deps.orgId, { runId: filed.runId, actionId: rec.actionId, label: rec.label, undoable: actionIsUndoable(rec.actionId, rec.input as Record<string, unknown> | null), ...(rec.href ? { href: rec.href } : {}) });
+      return [{ type: 'receipt', receipt }];
     }
     if (filed?.status === 'pending') {
       return proposalEvent(deps, filed.runId);

@@ -220,6 +220,8 @@ describe('a workspace member tests zendesk.create_ticket from the dashboard', ()
     const ran = await executeAction(runId, ORG, { reviewedBy: MEMBER.id });
 
     expect(ran).toMatchObject({ status: 'done', result: { ticketId: 71, created: true, requestUrl: 'https://help.example.com/hc/en-us/requests/71' } });
+    // The Done line's link: the person who asked can open the ticket themselves.
+    expect(ran.result?.receipt).toEqual({ text: 'Ticket opened', href: 'https://help.example.com/hc/en-us/requests/71', linkLabel: 'Ticket #71' });
 
     const handoff = await handoffFor(conversationId);
 

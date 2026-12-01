@@ -290,6 +290,41 @@ email matches a Zendesk agent or admin is refused.
 A run with neither an end user nor a workspace member behind it (an agent's
 own schedule, an API token) is refused.
 
+Once the ticket is open, the chat's Done line links to it ("Ticket opened:
+Ticket #71"), so the member who asked can open the ticket themselves.
+
+### Checking the ticket link against a real Zendesk, by hand
+
+No automated test opens a real ticket. Every run would file one in the
+connected Zendesk, the repository's CI holds no Zendesk credential, and no
+committed test may call a live service. The automated tests cover the rules
+against a fake Zendesk and stop there, so the one check that the link shows in
+a browser is a walkthrough a person runs when they mean to:
+
+```bash
+# 1. Start a local app whose workspace has Zendesk connected (Connectors, above)
+#    and an agent that can recommend zendesk.create_ticket. To skip a real model,
+#    start it with the scripted one, which answers "open a ticket about my card":
+VOCION_LLM_PROVIDER=scripted \
+  VOCION_LLM_SCRIPT=e2e/credentials/scripts/zendesk-member-chat.json \
+  VOCION_DISABLE_RUNTIME=1 npm run dev:next
+
+# 2. Put your local sign-in password in a file only you can read.
+#    The walkthrough reads it from there and never prints it.
+umask 077 && printf '%s' 'your-local-password' > /path/to/private/file
+
+# 3. From packages/core: sign in, ask for a ticket, and check the Done line's link.
+WALK_EMAIL=you@your-company.example WALK_PASSWORD_FILE=/path/to/private/file \
+  npx tsx e2e/credentials/support/walk-ticket-link-by-hand.ts
+```
+
+It prints the link it found ("Ticket #71" and its address) or says why it did
+not reach one. When the workspace asks before acting, it presses Allow once on
+the card first. To check that path on purpose, add `WALK_ASK_FIRST=1`: it sets
+the new chat to "Ask first", and fails if no card shows. Each run opens one real `[TEST]` ticket tagged `vocion-test`,
+so close it in Zendesk afterwards. The script holds no secret: the Zendesk
+credential stays in the workspace, and the password stays in your file.
+
 ## Limits
 
 These limits are for the OAuth client: Test connection and the tools that use
