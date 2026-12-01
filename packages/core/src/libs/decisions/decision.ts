@@ -28,6 +28,7 @@
  * `services/decisions/DecisionService.ts`.
  */
 
+import type { ActionFailureKind } from '@/libs/actions/types';
 import { z } from 'zod';
 import { DEFAULT_DECIDER } from '@/libs/needsYou/deadlines';
 
@@ -430,6 +431,31 @@ export function answerLine(view: Pick<DecisionView, 'options'>, answer: Decision
   return answer.optionIds.map(id => view.options.find(o => o.id === id)?.label ?? id).join(', ');
 }
 
+/** What the agent is told about every failed run, whatever its kind. */
+const FAILED_RUN_NOTE = 'The approved execution FAILED. It is not pending or processing. Report the failure; inspect the provider receipt and state before proposing a recovery. Never repeat a write through a read tool, and never run it again on your own. This is what happened on that attempt, not what will happen now: when the person asks for it again, put it up again for them to approve, and never tell them it is unavailable because an earlier attempt failed.';
+
+/** Added when the outside app refused the workspace's sign-in to it. */
+const NOT_AUTHORIZED_NOTE = 'Why it failed: the app it writes to refused this workspace\'s connection, so the request could not be made. Tell the person exactly that, in plain words: the connection is not authorized, and a workspace admin has to reconnect it before this can work. Trying again before then fails the same way, so say so, and still try when they ask. Never show a key, token or any other secret value.';
+
+/** Added when the outside app could not be reached or was busy. */
+const UNAVAILABLE_NOTE = 'Why it failed: the app it writes to could not be reached or was busy, which usually passes. Say so and offer to try again.';
+
+/** Added to every failed run: what to offer when it keeps failing. */
+const KEEPS_FAILING_NOTE = 'If this has now failed more than once in this conversation, say so in one line and give the person the ways forward: try again in a little while, start a new chat, or contact support.';
+
+/**
+ * What the agent is told after an approved run failed: the standing rules,
+ * why it failed when the action could say (so the person hears "the
+ * connection is not authorized" and not only "it failed"), and what to offer
+ * when it keeps failing. The kind is a category; no error text or credential
+ * is in it.
+ * @param kind - The failure's kind, or null when the action could not say.
+ */
+export function failedRunNote(kind: ActionFailureKind | null): string {
+  const why = kind === 'not_authorized' ? [NOT_AUTHORIZED_NOTE] : kind === 'unavailable' ? [UNAVAILABLE_NOTE] : [];
+  return [FAILED_RUN_NOTE, ...why, KEEPS_FAILING_NOTE].join(' ');
+}
+
 /**
  * The typed decision event as the asking agent reads it. Not words the
  * person typed — the record of what they chose, shaped so the agent binds it
@@ -438,7 +464,7 @@ export function answerLine(view: Pick<DecisionView, 'options'>, answer: Decision
  * @param answer - The answer.
  * @param effect - The actual execution outcome, when the decision ran an action.
  */
-export function decisionForModel(view: Pick<DecisionView, 'id' | 'question' | 'options' | 'subject' | 'body' | 'refs'>, answer: DecisionAnswer, effect?: { runId: number; status: string; error?: string | null; executedInput?: Record<string, unknown>; resultLine?: string; resultContext?: string } | null): string {
+export function decisionForModel(view: Pick<DecisionView, 'id' | 'question' | 'options' | 'subject' | 'body' | 'refs'>, answer: DecisionAnswer, effect?: { runId: number; status: string; error?: string | null; failureKind?: ActionFailureKind | null; executedInput?: Record<string, unknown>; resultLine?: string; resultContext?: string } | null): string {
   const lines = [`[${view.subject === 'proposal' ? 'proposal' : 'decision'} #${view.id} answered] ${view.question}`];
   if (view.body?.trim()) {
     lines.push(`Asked with: ${view.body.trim()}`);
@@ -481,7 +507,7 @@ export function decisionForModel(view: Pick<DecisionView, 'id' | 'question' | 'o
           // on. Read as standing, it had an agent answer "the ticket system
           // is failing" to a later ask without trying (2026-12-01), so the
           // person had to start a new chat to get what worked again.
-          ? 'The approved execution FAILED. It is not pending or processing. Report the failure; inspect the provider receipt and state before proposing a recovery. Never repeat a write through a read tool, and never run it again on your own. This is what happened on that attempt, not what will happen now: when the person asks for it again, put it up again for them to approve, and never tell them it is unavailable because an earlier attempt failed.'
+          ? failedRunNote(effect.failureKind ?? null)
           : 'Report this exact execution state. Do not claim completion or submit the action again.');
   } else {
     lines.push('This is their answer to the question you asked. Act on it now; do not ask it again.');

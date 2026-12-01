@@ -27,7 +27,7 @@ import { z } from 'zod';
 import { zendeskCredentialsFrom } from '@/libs/zendesk/client';
 import { helpCenterSettingsFrom, resolveHelpCenterTarget } from '@/libs/zendesk/helpCenterSettings';
 import { zendeskTicketSettingsSchema } from '@/libs/zendesk/ticketSettings';
-import { handOffToTicket, isRetryableHandoffFailure, sourceConfigFor } from '@/services/handoff/ticketHandoff';
+import { handoffFailureKind, handOffToTicket, isRetryableHandoffFailure, sourceConfigFor } from '@/services/handoff/ticketHandoff';
 import { CardCallerSchema } from './cardRunnable';
 import { personDeciding } from './review-decline';
 
@@ -135,6 +135,7 @@ export const zendeskCreateTicketAction: Action<typeof zendeskCreateTicketInput> 
   // Busy or unreachable Zendesk: the ticket may or may not exist, but a repeat
   // sends the same Idempotency-Key and external_id, so it can only reach that one ticket.
   retryableFailure: isRetryableHandoffFailure,
+  failureKind: handoffFailureKind,
   grant: 'create_ticket',
   external: true,
   sourceSlug: ZENDESK_TICKET_SOURCE_SLUG,

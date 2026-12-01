@@ -219,7 +219,9 @@ export async function answerProposal(opts: { orgId: string; id: number; conversa
     if (verb === 'approve') {
       const execution = (result as { execution?: { status?: string; error?: string | null; result?: Record<string, unknown> | null } } | null)?.execution;
       const status = execution?.status ?? 'approved';
-      const [{ actionIsUndoable, actionLabel }, { getAction }] = await Promise.all([import('@/libs/actions/undoable'), import('@/libs/actions/registry')]);
+      const [{ actionIsUndoable, actionLabel }, { getAction }, { failureKindOf }] = await Promise.all([import('@/libs/actions/undoable'), import('@/libs/actions/registry'), import('@/libs/actions/failureRecovery')]);
+      const failedAction = status === 'failed' ? getAction(run.actionId) : undefined;
+      const failureKind = failedAction ? failureKindOf(failedAction, execution?.error) : null;
       // What the action says it did, in its own words and numbers: the agent
       // reports that line, not "done" (a bulk decline that left rows open).
       const line = execution?.result?.line;
@@ -237,6 +239,7 @@ export async function answerProposal(opts: { orgId: string; id: number; conversa
         actionId: run.actionId,
         status,
         error: execution?.error ?? null,
+        ...(failureKind ? { failureKind } : {}),
         undoable: status === 'done' && actionIsUndoable(run.actionId, run.input as Record<string, unknown> | null),
         label: asked.question || actionLabel(run.actionId),
         ...(run.actionId === 'mcp.call' && status === 'done' ? { executedInput: run.input as Record<string, unknown> } : {}),

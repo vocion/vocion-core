@@ -483,6 +483,15 @@ export type ReviewContentEdit = {
   mode?: 'draft' | 'send';
 };
 
+/**
+ * The kinds of failure a person can do something about. `not_authorized`: the
+ * outside app refused the workspace's sign-in to it (a revoked or expired
+ * token, a missing permission), so trying again fails the same way until the
+ * connection is fixed. `unavailable`: the app could not be reached or was
+ * busy, which usually passes.
+ */
+export type ActionFailureKind = 'not_authorized' | 'unavailable';
+
 export type Action<S extends z.ZodType = z.ZodType> = {
   /** Stable id, e.g. `gmail.send`. */
   id: string;
@@ -607,6 +616,18 @@ export type Action<S extends z.ZodType = z.ZodType> = {
    * a failed run again: this says whether it may repeat with nobody looking.
    */
   retryableFailure?: (error: string) => boolean;
+  /**
+   * What kind of failure a failed run's stored error (`action_run.error`) is,
+   * when it is one a person can act on. The action reads its own errors, so
+   * core never has to know an outside app's wording.
+   *
+   * What it changes: the agent that hears a failed run is told the kind, never
+   * the error's own text on a card's path, so it can say "the connection is
+   * not authorized, an admin has to reconnect it" instead of "it failed"
+   * (`failureKindOf`, `decisionForModel`). Leave it out, or answer null, for a
+   * failure that is neither.
+   */
+  failureKind?: (error: string) => ActionFailureKind | null;
   /** authz action grant required to run it, e.g. `send_email`. */
   grant: string;
   /** Touches the outside world → the autonomy gate can require approval. */

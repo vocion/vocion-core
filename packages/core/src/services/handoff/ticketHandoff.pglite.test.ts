@@ -275,6 +275,8 @@ describe('handOffToTicket', () => {
 
     expect(failed).toMatchObject({ code: 'ZENDESK_REFUSED', retryable: false });
     expect(zendeskCreateTicketAction.retryableFailure?.((failed as Error).message)).toBe(false);
+    // A refused body is not a sign-in problem: no kind, so nobody is sent to reconnect.
+    expect(zendeskCreateTicketAction.failureKind?.((failed as Error).message)).toBeNull();
     expect(creates(fake)).toHaveLength(0);
     expect(await openHandoffFor(ORG, conversationId)).toBeNull();
   });
@@ -286,7 +288,11 @@ describe('handOffToTicket', () => {
 
     const failed = await handOffToTicket(tap(conversationId, fake, credentials)).catch((error: unknown) => error);
 
-    expect(failed).toMatchObject({ code: 'ZENDESK_REFUSED' });
+    // A refused sign-in is its own kind, so the person is told the connection
+    // needs an admin, not only that it failed.
+    expect(failed).toMatchObject({ code: 'ZENDESK_NOT_AUTHORIZED', retryable: false });
+    expect(zendeskCreateTicketAction.failureKind?.((failed as Error).message)).toBe('not_authorized');
+    expect(zendeskCreateTicketAction.retryableFailure?.((failed as Error).message)).toBe(false);
     expect((await openHandoffFor(ORG, conversationId))?.requestBody).toBeTruthy();
     expect(creates(fake)).toHaveLength(0);
   });
