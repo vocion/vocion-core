@@ -263,6 +263,19 @@ describe('a workspace member tests zendesk.create_ticket from the dashboard', ()
     expect(await handoffFor(conversationId)).toBeUndefined();
   });
 
+  it('files the ticket for the member whose conversation it is when the agent\'s own recommendation ran with no person approving it', async () => {
+    const { runId, conversationId } = await agentProposesInDashboardChat(MEMBER.id);
+    const fake = zendeskKnowing([{ id: 8, role: 'agent', email: MEMBER.email }], 75);
+    routeFetchTo(fake);
+
+    const ran = await executeAction(runId, ORG, { reviewedBy: 'agent:support-lead' });
+
+    expect(ran.status).toBe('done');
+    expect(ticketsSentTo(fake)).toHaveLength(1);
+    expect(ticketsSentTo(fake)[0]).toMatchObject({ requester_id: 8, subject: expect.stringMatching(/^\[TEST\] /), tags: expect.arrayContaining(['vocion-test']) });
+    expect(await handoffFor(conversationId)).toMatchObject({ callerId: `member:${MEMBER.id}`, ticketId: 75 });
+  });
+
   it('refuses a run no person stands behind: an agent\'s schedule proposed it and a machine approved it', async () => {
     const { runId } = await agentProposesInDashboardChat('agent:support-lead');
     const fake = zendeskKnowing([], 74);
@@ -285,8 +298,16 @@ describe('workspaceMemberTesting', () => {
     expect(await workspaceMemberTesting({ orgId: ORG, origin: { userId: MEMBER.id, byPerson: true } })).toMatchObject({ id: 'member:usr-lili', email: MEMBER.email });
   });
 
-  it('does not take the person whose turn it was when the agent proposed it on its own and nobody approved', async () => {
+  it('names the member whose conversation the agent proposed it in, even though the agent proposed it on its own', async () => {
+    expect(await workspaceMemberTesting({ orgId: ORG, origin: { conversationId: 4, userId: MEMBER.id, byPerson: false } })).toMatchObject({ id: 'member:usr-lili', email: MEMBER.email });
+  });
+
+  it('does not take a person named on a run that has no conversation and that they neither asked for nor approved', async () => {
     expect(await workspaceMemberTesting({ orgId: ORG, origin: { userId: MEMBER.id, byPerson: false } })).toBeNull();
+  });
+
+  it('does not take a conversation whose turn belonged to a schedule, not a person', async () => {
+    expect(await workspaceMemberTesting({ orgId: ORG, origin: { conversationId: 4, userId: 'scheduled', byPerson: false } })).toBeNull();
   });
 
   it('files a member with no profile name under their email', async () => {
