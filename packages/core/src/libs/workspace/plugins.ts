@@ -4,7 +4,7 @@
  * A plugin is a directory at `packages/core/templates/plugins/<slug>/` with
  * a `plugin.yaml` and the same folders a workspace has: agents/, skills/,
  * playbooks/, objects/, missions/, automations/, teams/, learnings/, pages/,
- * trust.yaml. A workspace turns one on with a single line:
+ * sources/, trust.yaml. A workspace turns one on with a single line:
  *
  *   plugins: [wiki, data-rooms, proposals]
  *

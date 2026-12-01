@@ -128,6 +128,29 @@ describe('updateSourceConfig', () => {
     expect(await readConfig(sourceId)).not.toHaveProperty('populate');
   });
 
+  it('keeps the keys a declared form does not show, so saving an MCP source\'s read tools keeps its act tools', async () => {
+    const sourceId = await makeSource({
+      _connector: 'mcp',
+      readTools: ['ticket_status', 'ticket_updates'],
+      writeTools: [],
+      actTools: ['request_ticket', 'watch_updates'],
+      updatesTool: 'ticket_updates',
+      updatesWatchTool: 'watch_updates',
+    });
+
+    // The form shows Read tools and Write tools, and sends only those.
+    await updateSourceConfig({ orgId: ORG, sourceId, configJson: { readTools: ['ticket_status', 'ticket_updates', 'list_tickets'], writeTools: [] } });
+
+    expect(await readConfig(sourceId)).toEqual({
+      _connector: 'mcp',
+      readTools: ['ticket_status', 'ticket_updates', 'list_tickets'],
+      writeTools: [],
+      actTools: ['request_ticket', 'watch_updates'],
+      updatesTool: 'ticket_updates',
+      updatesWatchTool: 'watch_updates',
+    });
+  });
+
   it('refuses a config the connector would have rejected on create', async () => {
     const sourceId = await makeSource({ _connector: 'crud-fixture', baseUrl: 'https://old.example' });
 

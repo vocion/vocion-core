@@ -15,25 +15,18 @@ everything between the two.
 
 ## Setting it up
 
-1. Add a source named `factory` to the workspace (`sources/factory.yaml`):
+1. Turn the plugin on. In the app: **Apps → Workforce → Features → Factory desk**. In a workspace folder:
+   `plugins: [factory-desk]`. Either way it brings the `factory` source (`sources/factory.yaml` in this plugin),
+   with the Metacto Factory's tool names.
 
-   ```yaml
-   slug: factory
-   name: Factory
-   kind: mcp
-   config:
-     readTools: [ticket_status, ticket_updates, list_tickets, list_blockers, release_get]
-     actTools: [request_ticket, answer_ticket, decide_ticket, watch_updates]
-     updatesTool: ticket_updates
-     updatesWatchTool: watch_updates
-   ```
-
-   The tool names are the factory's own; these are the Metacto Factory's. A factory fits when it has a tool that
-   files a request and takes an `origin` object, one that answers what a ticket waits on, and a read that returns
-   `{updates: [{id, conversation, text, url, asks}]}` and takes `{ack: [ids]}`.
-2. On Connectors, add **REST or MCP API (bearer token)** for that source: the factory's MCP endpoint and a token
-   that reaches only this team's tickets.
-3. Turn the plugin on (`plugins: [factory-desk]`) and bind the channel to `factory-desk`.
+   A factory fits when it has a tool that files a request and takes an `origin` object, one that answers what a
+   ticket waits on, and a read that returns `{updates: [{id, conversation, text, url, asks}]}` and takes
+   `{ack: [ids]}`. If yours names its tools differently, give the workspace its own `sources/factory.yaml`: it
+   replaces the plugin's whole.
+2. On Connectors, click **Connect** on the factory's MCP server row and paste the factory's MCP endpoint as the
+   API base URL and a token that reaches only this team's tickets as the bearer token. For the Metacto Factory,
+   both come from the client's Setup page, Vocion card, **Make a Vocion token**.
+3. To take requests from Slack too, bind the channel to `factory-desk`.
 4. To let the desk answer the factory on its own when the thread already settled the question, add to the
    workspace's `trust.yaml`:
 

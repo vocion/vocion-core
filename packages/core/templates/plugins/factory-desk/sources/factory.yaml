@@ -1,0 +1,35 @@
+# The delivery factory, over its MCP. Turning the plugin on creates this
+# source, so a workspace with no folder (every Vocion Cloud workspace) needs
+# only Connect: on Connectors, the factory's MCP endpoint as the API base URL
+# and a token that reaches only this team's tickets as the bearer token.
+#
+# The tool names are the Metacto Factory's. A workspace whose factory names
+# them differently ships its own sources/factory.yaml, which replaces this
+# file whole.
+slug: factory
+name: Factory
+kind: mcp
+config:
+  readTools:
+    - ticket_status
+    - ticket_updates
+    - list_tickets
+    - list_blockers
+    - get_ticket
+    - release_list
+    - release_get
+    - wiki_list
+    - wiki_get
+  # Requests, run on the person's word (core: mcp.act). A fact
+  # (answer_ticket) and a person's decision (decide_ticket) are two tools, so a
+  # trust rule can let the desk answer a question on its own and still hold
+  # every decision for a person.
+  actTools:
+    - request_ticket
+    - answer_ticket
+    - decide_ticket
+    - watch_updates
+  # What the thread that asked should hear: the factory pings the workspace
+  # (watch_updates registers the address) and the updates are read then.
+  updatesTool: ticket_updates
+  updatesWatchTool: watch_updates

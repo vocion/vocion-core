@@ -41,6 +41,7 @@ import { db } from '@/libs/DB';
 import { createSyncBudget } from '@/libs/processors/budget';
 import { getProcessor, listProcessorSlugs } from '@/libs/processors/registry';
 import { DEFAULT_RUNS_ON, MAX_PROCESSOR_ATTEMPTS } from '@/libs/processors/types';
+import { configFieldsFor } from '@/libs/sources/configFields';
 import { processorRefOf } from '@/libs/sources/processor';
 import { getConnector } from '@/libs/sources/registry';
 import { crawlPoliteness } from '@/libs/sources/robots';
@@ -241,23 +242,30 @@ export async function supersedeRunningSync(
 /**
  * What a config replacement keeps from the stored row.
  *
- * The dashboard form rebuilds the whole blob from the fields it knows, and
- * a key it leaves out is dropped on purpose (see the crud tests: a stale
- * `populate` must not merge forward). The one exception is the reserved
- * `_`-prefixed keys, which no form ever shows: `_connector`, `_manifestDir`,
- * `_processor`, `_name`. Written by a manifest apply or the sources API,
- * they describe what the row IS rather than how it is configured, so a Save
- * that dropped them would make the next run sync a different source than the
- * operator has ever configured.
+ * The dashboard form rebuilds the blob from the fields it knows, and a key it
+ * shows but leaves out is dropped on purpose (see the crud tests: a stale
+ * `populate` must not merge forward). Two kinds of key are kept:
  *
- * Declared keys the caller leaves out are still dropped, so a source whose
- * config was written by the sources API (urlsFrom, feedUrl) and then saved
- * from the dashboard form loses them until the next API upsert; the API
- * writer is authoritative and re-asserts the blob.
+ * - The reserved `_`-prefixed keys, which no form ever shows: `_connector`,
+ *   `_manifestDir`, `_processor`, `_name`. Written by a manifest apply or the
+ *   sources API, they describe what the row IS rather than how it is
+ *   configured, so a Save that dropped them would make the next run sync a
+ *   different source than the operator has ever configured.
+ * - For a connector whose form is declared (`configFieldsFor`), every key that
+ *   form does not show. An MCP source's form shows Read tools and Write tools;
+ *   its act tools and updates tools come from a manifest or a plugin
+ *   (`templates/plugins/factory-desk/sources/factory.yaml`), and a Save from
+ *   the form must not take them away. On 2026-12-01 that would have left a
+ *   factory desk unable to file a ticket after someone saved its read tools.
+ *
+ * A connector with a hand-written form declares no fields, so only the
+ * reserved keys are kept for it, as before.
  * @param existing - The stored config blob.
+ * @param connectorSlug - The row's connector, whose form wrote the new blob.
  */
-function preservedConfigKeys(existing: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(existing).filter(([key]) => key.startsWith('_')));
+function preservedConfigKeys(existing: Record<string, unknown>, connectorSlug: string): Record<string, unknown> {
+  const shown = new Set(configFieldsFor(connectorSlug).map(field => field.key));
+  return Object.fromEntries(Object.entries(existing).filter(([key]) => key.startsWith('_') || (shown.size > 0 && !shown.has(key))));
 }
 
 /**
@@ -303,7 +311,7 @@ export async function updateSourceConfig(input: {
   connector.configSchema.parse(input.configJson);
   await db
     .update(knowledgeSourceSchema)
-    .set({ configJson: { ...preservedConfigKeys(existing), ...input.configJson, _connector: connectorSlug } })
+    .set({ configJson: { ...preservedConfigKeys(existing, connectorSlug), ...input.configJson, _connector: connectorSlug } })
     .where(and(
       eq(knowledgeSourceSchema.id, input.sourceId),
       eq(knowledgeSourceSchema.orgId, input.orgId),
