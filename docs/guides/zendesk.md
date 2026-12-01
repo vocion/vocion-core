@@ -290,6 +290,9 @@ email matches a Zendesk agent or admin is refused.
 A run with neither an end user nor a workspace member behind it (an agent's
 own schedule, an API token) is refused.
 
+Once the ticket is open, the chat's Done line links to it ("Ticket opened:
+Ticket #71"), so the member who asked can open the ticket themselves.
+
 ## Limits
 
 These limits are for the OAuth client: Test connection and the tools that use

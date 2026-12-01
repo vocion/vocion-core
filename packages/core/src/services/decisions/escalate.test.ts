@@ -115,6 +115,17 @@ describe('inside trust: it ran', () => {
     expect(await db.select().from(askSchema)).toHaveLength(0);
   });
 
+  it('the Done receipt carries the link the run says it made, so the person can open it in one move', async () => {
+    const made = { text: 'Ticket opened', href: 'https://help.example.com/hc/en-us/requests/71', linkLabel: 'Ticket #71' };
+    const [run] = await db.insert(actionRunSchema).values({ orgId: ORG, actionId: 'zendesk.create_ticket', input: {}, status: 'done', result: { ticketId: 71, receipt: made } }).returning();
+    const file = vi.fn(async () => ({ runId: run!.id, status: 'done' }));
+
+    const out = await escalate({ type: 'recommended_action', recommendation: { actionId: 'zendesk.create_ticket', input: {}, label: 'Create a ticket' } }, { ...turn, file });
+
+    expect(out).toHaveLength(1);
+    expect(out![0]).toMatchObject({ type: 'receipt', receipt: { runId: run!.id, label: 'Create a ticket', outcome: made } });
+  });
+
   it('…and one left pending is the proposal\'s own approval', async () => {
     const [run] = await db.insert(actionRunSchema).values({ orgId: ORG, actionId: 'hubspot.update', input: {}, status: 'pending', proposal: { origin: { conversationId: 392 } } }).returning();
     const d = decisionOf(await escalate({ type: 'recommended_action', recommendation: { actionId: 'hubspot.update', input: {}, label: 'Move Northwind' } }, { ...turn, file: async () => ({ runId: run!.id, status: 'pending' }) }));
