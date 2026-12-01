@@ -10,7 +10,7 @@ vi.mock('@/libs/DB');
 vi.mock('@/services/chat/synthesis', () => ({ invalidateChipCache: vi.fn() }));
 
 const { db } = await import('@/libs/DB');
-const { agentSchema, automationSchema, missionSchema, projectSchema, tenantAccountSchema, workspaceVersionSchema } = await import('@/models/Schema');
+const { agentSchema, automationSchema, knowledgeSourceSchema, missionSchema, projectSchema, tenantAccountSchema, workspaceVersionSchema } = await import('@/models/Schema');
 const { togglePluginForProject, addPluginsForProject } = await import('@/services/PluginService');
 const { installManifest, installPluginBundles, leadToAdopt } = await import('./installBundle');
 
@@ -115,6 +115,28 @@ describe('turning an app on in a workspace with no folder', () => {
     const scheduled = (await automationsOf(LED)).filter(a => (a.whenConfig as { schedule?: string }).schedule);
 
     expect(scheduled.every(a => (a.whenConfig as { timezone?: string }).timezone === 'America/New_York')).toBe(true);
+  });
+});
+
+describe('an app that brings the connection its agents read', () => {
+  const DESK = 'proj_install_contoso';
+
+  it('sets the factory desk\'s factory source up with the plugin, so only Connect is left', async () => {
+    await db.insert(projectSchema).values({ id: DESK, accountId: 'acct-install', slug: 'contoso', name: 'Contoso Supply', leadAgentSlug: 'workspace-lead' });
+
+    const res = await togglePluginForProject({ orgId: DESK, projectSlug: 'contoso', workspaceDir: null, slug: 'factory-desk', enabled: true, appliedBy: 'user:mara' });
+
+    expect(res.installed).toMatchObject({ plugins: ['factory-desk'], errors: 0, leadAdopted: 'factory-desk' });
+
+    const [factory] = await db.select().from(knowledgeSourceSchema).where(and(eq(knowledgeSourceSchema.orgId, DESK), eq(knowledgeSourceSchema.slug, 'factory')));
+
+    expect(factory?.configJson).toMatchObject({
+      _connector: 'mcp',
+      actTools: expect.arrayContaining(['request_ticket', 'answer_ticket', 'decide_ticket', 'watch_updates']),
+      updatesTool: 'ticket_updates',
+      updatesWatchTool: 'watch_updates',
+    });
+    expect((await agentRow(DESK, 'factory-desk'))?.connectorSources).toContain('factory');
   });
 });
 

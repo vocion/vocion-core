@@ -376,13 +376,21 @@ export function loadWorkspace(contextPath: string): LoadedWorkspace {
       return { ...parsed, sourceFile: file };
     });
 
-  const sources = walkDir(join(abs, 'sources'))
-    .filter(f => f.endsWith('.yaml') || f.endsWith('.yml'))
-    .map((file) => {
-      files.push(file);
-      const parsed = parseFile(file, SourceManifestSchema, 'source');
-      return { ...parsed, sourceFile: file, manifestDir: abs };
-    });
+  // A plugin may ship the sources its agents read (the factory desk's
+  // `factory`), so turning it on in a workspace with no folder sets the
+  // connection up too; the credential still arrives through Connect. A
+  // workspace file with the same slug replaces the plugin's whole.
+  const sources = inheritBy(
+    walkDir(join(abs, 'sources'))
+      .filter(f => f.endsWith('.yaml') || f.endsWith('.yml'))
+      .map((file) => {
+        files.push(file);
+        const parsed = parseFile(file, SourceManifestSchema, 'source');
+        return { ...parsed, sourceFile: file, manifestDir: abs };
+      }),
+    extras.sources,
+    s => s.slug,
+  );
 
   // Teams (F1): slug comes from the filename, so a team can't disagree
   // with its own path. teams/revenue-ops.yaml → slug "revenue-ops".
@@ -846,6 +854,7 @@ type PluginExtras = {
   automations: LoadedAutomation[];
   teams: LoadedTeam[];
   learningSteps: LoadedLearningStep[];
+  sources: LoadedSource[];
   trust: TrustManifest[];
 };
 
@@ -893,15 +902,15 @@ function settingAllows(plugin: LoadedPlugin, automation: { slug: string; setting
 }
 
 /**
- * The non-composable kinds a plugin ships: automations, teams, learning steps
- * and trust rules. Read as shipped (no {{env}} substitution, not sha-tracked —
+ * The non-composable kinds a plugin ships: automations, teams, learning steps,
+ * sources and trust rules. Read as shipped (no {{env}} substitution, not sha-tracked —
  * the plugin version covers provenance). Two plugins shipping one automation or
  * team slug is an error, like the composable kinds.
  * @param plugins - enabled plugins, in load order
  * @param pluginSettings - workspace.yaml `pluginSettings`, which turns setting-gated automations on
  */
 function loadPluginExtras(plugins: LoadedPlugin[], pluginSettings: Record<string, Record<string, boolean>> = {}): PluginExtras {
-  const out: PluginExtras = { automations: [], teams: [], learningSteps: [], trust: [] };
+  const out: PluginExtras = { automations: [], teams: [], learningSteps: [], sources: [], trust: [] };
   assertPluginSettings(plugins, pluginSettings);
   const seen = new Map<string, string>();
   const claim = (kind: string, slug: string, plugin: string) => {
@@ -929,6 +938,11 @@ function loadPluginExtras(plugins: LoadedPlugin[], pluginSettings: Record<string
       const parsed = validateOrThrow(LearningStepManifestSchema, parseYaml(readFileSync(file, 'utf8')), file, 'learningStep');
       claim('learning step', parsed.name, name);
       out.learningSteps.push({ ...parsed, sourceFile: file });
+    }
+    for (const file of walkDir(join(root, 'sources')).filter(isYamlFile)) {
+      const parsed = validateOrThrow(SourceManifestSchema, parseYaml(readFileSync(file, 'utf8')), file, 'source');
+      claim('source', parsed.slug, name);
+      out.sources.push({ ...parsed, sourceFile: file, manifestDir: root });
     }
     const trustFile = ['trust.yaml', 'trust.yml'].map(n => join(/* turbopackIgnore: true */ root, n)).find(existsSync);
     if (trustFile) {

@@ -267,6 +267,33 @@ describe('loadWorkspace with plugins', () => {
     expect(ws.trust?.rules.filter(r => r.action === 'wiki.write_page')).toHaveLength(1);
   });
 
+  it('a plugin brings the source its agents read, so a workspace with no folder gets it by turning the plugin on', () => {
+    const ws = loadWorkspace(makeWorkspace('plugins: [factory-desk]\n'));
+    const factory = ws.sources.find(s => s.slug === 'factory');
+
+    expect(factory?.kind).toBe('mcp');
+    expect(factory?.config).toMatchObject({
+      actTools: expect.arrayContaining(['request_ticket', 'answer_ticket', 'decide_ticket', 'watch_updates']),
+      updatesTool: 'ticket_updates',
+      updatesWatchTool: 'watch_updates',
+    });
+    expect(factory?.manifestDir).toBe(loadPlugin('factory-desk').sourcePath);
+    // The desk reads it by slug, so the source and the agent arrive together.
+    expect(ws.agents.find(a => a.slug === 'factory-desk')?.connectorSources).toContain('factory');
+  });
+
+  it('a workspace source with the plugin\'s slug replaces it outright', () => {
+    const ws = loadWorkspace(makeWorkspace(
+      'plugins: [factory-desk]\n',
+      { 'sources/factory.yaml': 'slug: factory\nname: Our factory\nkind: mcp\nconfig:\n  readTools: [ticket_status]\n' },
+    ));
+    const factory = ws.sources.filter(s => s.slug === 'factory');
+
+    expect(factory).toHaveLength(1);
+    expect(factory[0]?.name).toBe('Our factory');
+    expect(factory[0]?.config).toEqual({ readTools: ['ticket_status'] });
+  });
+
   it('disable: reaches a plugin agent — and everything that names it then fails loudly, naming the agent', () => {
     // The team it leads…
     expect(() => loadWorkspace(makeWorkspace('plugins: [wiki]\ndisable:\n  agents: [wiki-researcher]\n'))).toThrow(/team "wiki" has unknown lead "wiki-researcher"/);
