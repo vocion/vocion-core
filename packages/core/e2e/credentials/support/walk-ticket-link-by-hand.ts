@@ -22,7 +22,9 @@
  *
  * Optional: WALK_APP_URL (default http://localhost:3000) and WALK_MESSAGE
  * (default: the line the scripted model in `../scripts/zendesk-member-chat.json`
- * answers).
+ * answers). WALK_ASK_FIRST=1 sets the new chat to "Ask first" before asking,
+ * so the ticket waits on an Allow once card, and the walkthrough fails if no
+ * card shows. That is how to check the link after a pressed card.
  */
 import type { Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
@@ -35,9 +37,10 @@ const DEFAULT_MESSAGE = 'open a ticket about my card';
 const TICKET_LINK = 'main a[href*="/requests/"]';
 const FIRST_PAGE_TIMEOUT_MS = 120_000;
 const CARD_WAIT_MS = 20_000;
+const MENU_WAIT_MS = 3_000;
 const LINK_WAIT_MS = 90_000;
 
-type Walk = { appUrl: string; email: string; password: string; message: string };
+type Walk = { appUrl: string; email: string; password: string; message: string; askFirst: boolean };
 
 function readWalk(): Walk {
   const email = process.env.WALK_EMAIL;
@@ -54,6 +57,7 @@ function readWalk(): Walk {
     email,
     password,
     message: process.env.WALK_MESSAGE ?? DEFAULT_MESSAGE,
+    askFirst: process.env.WALK_ASK_FIRST === '1',
   };
 }
 
@@ -65,10 +69,28 @@ async function signIn(page: Page, walk: Walk): Promise<void> {
   await page.waitForURL('**/dashboard**', { timeout: FIRST_PAGE_TIMEOUT_MS });
 }
 
+/**
+ * The composer's (+) menu holds how much this chat may do on its own. "Ask
+ * first" sits under Autonomy, which is sometimes folded shut.
+ * @param page - The chat page, with the composer showing.
+ */
+async function setAskFirst(page: Page): Promise<void> {
+  await page.getByTestId('composer-attach').last().click();
+  const askFirst = page.getByText('Ask first', { exact: true }).first();
+  const showing = await askFirst.waitFor({ timeout: MENU_WAIT_MS }).then(() => true, () => false);
+  if (!showing) {
+    await page.getByText('Autonomy', { exact: true }).first().click();
+  }
+  await askFirst.click();
+}
+
 async function askForTicket(page: Page, walk: Walk): Promise<void> {
   await page.goto(`${walk.appUrl}/dashboard/chat?new=1`);
   const composer = page.locator('textarea[data-agent-composer]').last();
   await composer.waitFor({ timeout: FIRST_PAGE_TIMEOUT_MS });
+  if (walk.askFirst) {
+    await setAskFirst(page);
+  }
   await composer.click();
   await composer.pressSequentially(walk.message, { delay: 5 });
   await page.getByRole('button', { name: 'Send message' }).last().click();
@@ -101,6 +123,9 @@ async function main(): Promise<void> {
     await signIn(page, walk);
     await askForTicket(page, walk);
     const asked = await allowOnceIfAsked(page);
+    if (walk.askFirst && !asked) {
+      throw new Error('WALK_ASK_FIRST=1 was set, but no Allow once card showed.');
+    }
     const link = page.locator(TICKET_LINK).last();
     await link.waitFor({ timeout: LINK_WAIT_MS });
     const label = ((await link.textContent()) ?? '').trim();

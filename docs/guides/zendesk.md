@@ -320,7 +320,8 @@ WALK_EMAIL=you@your-company.example WALK_PASSWORD_FILE=/path/to/private/file \
 
 It prints the link it found ("Ticket #71" and its address) or says why it did
 not reach one. When the workspace asks before acting, it presses Allow once on
-the card first. Each run opens one real `[TEST]` ticket tagged `vocion-test`,
+the card first. To check that path on purpose, add `WALK_ASK_FIRST=1`: it sets
+the new chat to "Ask first", and fails if no card shows. Each run opens one real `[TEST]` ticket tagged `vocion-test`,
 so close it in Zendesk afterwards. The script holds no secret: the Zendesk
 credential stays in the workspace, and the password stays in your file.
 
