@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { appStoreConnectCredentialsFrom, appStoreRatings, ascSalesDay } from '@/libs/appStoreConnect/client';
 import { resetServiceAccountTokens } from '@/libs/google/serviceAccount';
 import { googlePlayCredentialsFrom, playMonthEarnings, playMonthStats } from '@/libs/googlePlay/client';
+import { validatePlatformCredential } from '@/libs/platforms/registry';
 import { cellNumber, proceedsByCurrency, reportRows, reportText } from './sales';
 
 const ec = generateKeyPairSync('ec', { namedCurve: 'prime256v1', privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
@@ -104,6 +105,12 @@ describe('Play\'s report files', () => {
 
   it('takes the bucket as Play Console copies it', () => {
     expect(googlePlayCredentialsFrom({ ...PLAY, reportsBucket: 'gs://pubsite_prod_rev_00000000000000000001/' })).toMatchObject({ ok: true, credentials: { reportsBucket: 'pubsite_prod_rev_00000000000000000001' } });
+
+    // Statistics → Copy Cloud Storage URI names the installs folder, and the form takes it as copied.
+    const copied = { ...PLAY, reportsBucket: 'gs://pubsite_prod_00000000000000000001/stats/installs/' };
+
+    expect(() => validatePlatformCredential('google-play', copied)).not.toThrow();
+    expect(googlePlayCredentialsFrom(copied)).toMatchObject({ ok: true, credentials: { reportsBucket: 'pubsite_prod_00000000000000000001' } });
     expect(googlePlayCredentialsFrom({ ...PLAY, reportsBucket: 'gs://northwind-backups' })).toEqual({ ok: false, message: expect.stringContaining('Copy Cloud Storage URI') });
   });
 

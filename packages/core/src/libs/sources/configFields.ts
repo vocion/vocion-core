@@ -1293,6 +1293,15 @@ function writeNestedValue(target: Record<string, unknown>, dottedKey: string, va
 }
 
 /**
+ * A field's label as it reads inside a sentence: lower case, except the
+ * acronyms, so "Issuer ID" reads "issuer ID" and "AWS region" "AWS region".
+ * @param label - The label as the form shows it.
+ */
+export function labelInSentence(label: string): string {
+  return label.split(' ').map(word => (/[A-Z].*[A-Z]/.test(word) ? word : word.toLowerCase())).join(' ');
+}
+
+/**
  * The sentence the dialog shows in place of an enabled submit button, naming
  * what still has to be filled in.
  * @param missingLabels - Labels of the required fields left blank.
@@ -1301,7 +1310,7 @@ export function describeMissingFields(missingLabels: string[]): string | null {
   if (missingLabels.length === 0) {
     return null;
   }
-  const named = missingLabels.map(label => withArticle(label.toLowerCase()));
+  const named = missingLabels.map(label => withArticle(labelInSentence(label)));
   if (named.length === 1) {
     return named[0]!;
   }

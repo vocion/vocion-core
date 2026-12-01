@@ -7,6 +7,7 @@ import { HowItsAuthored } from '@/components/ui/how-its-authored';
 import { connectStartHref } from '@/libs/connect/returnTo';
 import { client, noStoreClient } from '@/libs/Orpc';
 import { accessForDisplay, afterLoginText, howToConnectFor, platformForConnectorSlug } from '@/libs/platforms/registry';
+import { labelInSentence } from '@/libs/sources/configFields';
 import { useConnectScope } from './connectors/connectScope';
 import { ProviderLoginButton } from './ProviderLoginButton';
 
@@ -63,8 +64,22 @@ function offeredLogin(connector: string, info: ConnectInfo | undefined) {
   return info?.providerLabel ? howToConnectFor(connector)?.login : undefined;
 }
 
-/** One input of the credential: its key in the saved document, what to call it, and whether it is secret. */
-export type CredentialInput = { name: string; label: string; secret: boolean; optional: boolean; help: string | null };
+/**
+ * One input of the credential: its key in the saved document, what to call it,
+ * whether it is secret, and the shape the server will hold it to, so the form
+ * says a value is wrong before Connect sends it.
+ */
+export type CredentialInput = {
+  name: string;
+  label: string;
+  secret: boolean;
+  optional: boolean;
+  help: string | null;
+  /** A PEM key: a text area, never a password box a password manager fills. */
+  multiline: boolean;
+  pattern: RegExp | null;
+  shapeHint: string;
+};
 
 /**
  * What the person has done with the credential in the add form. Two shapes of
@@ -104,6 +119,9 @@ export function credentialInputsFor(connector: string): CredentialInput[] {
     secret: field.secret,
     optional: field.optional === true,
     help: field.help ?? null,
+    multiline: field.multiline === true,
+    pattern: field.pattern,
+    shapeHint: field.shapeHint,
   }));
 }
 
@@ -127,6 +145,31 @@ export function missingCredentialLabels(inputs: CredentialInput[], draft: Creden
     return [];
   }
   return inputs.filter(input => !input.optional && (draft.values[input.name] ?? '').trim() === '').map(input => input.label);
+}
+
+/**
+ * Whether a typed value has the shape the server holds it to. An empty value
+ * is not wrong here; it is missing, and says so on its own line.
+ * @param input - The credential input.
+ * @param value - What the person typed or pasted.
+ */
+export function credentialValueFits(input: CredentialInput, value: string): boolean {
+  const trimmed = value.trim();
+  return trimmed === '' || !input.pattern || input.pattern.test(trimmed);
+}
+
+/**
+ * The names of the credential inputs whose value has the wrong shape: a
+ * password manager's email in a key ID, a saved password in a private key.
+ * Connect waits for them, so a wrong value is never sent to the server.
+ * @param inputs - The credential's inputs.
+ * @param draft - The form's state.
+ */
+export function invalidCredentialLabels(inputs: CredentialInput[], draft: CredentialDraft): string[] {
+  if (draft.keepStored) {
+    return [];
+  }
+  return inputs.filter(input => !credentialValueFits(input, draft.values[input.name] ?? '')).map(input => input.label);
 }
 
 /**
@@ -271,14 +314,41 @@ function CredentialBox({ input, draft, setDraft, focusWhenShown }: {
   setDraft: (update: (current: CredentialDraft) => CredentialDraft) => void;
   focusWhenShown: boolean;
 }) {
-  const box = useRef<HTMLInputElement>(null);
+  const box = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   useEffect(() => {
     if (focusWhenShown) {
       box.current?.focus();
     }
   }, [focusWhenShown]);
+  // Said once the person leaves the box, not on every keystroke of a value still being typed.
+  const [left, setLeft] = useState(false);
   const masked = input.secret && !draft.shown;
   const helpId = useId();
+  const problemId = useId();
+  const value = draft.values[input.name] ?? '';
+  const wrong = left && !credentialValueFits(input, value);
+  const described = [wrong ? problemId : null, input.help ? helpId : null].filter(Boolean).join(' ') || undefined;
+  const shared = {
+    'autoComplete': 'off',
+    // A vendor's key is not this site's login: keep password managers from
+    // filling an email into a key ID or a saved password into a key. LastPass
+    // ignores these on a password box, so a PEM key gets a text area instead.
+    'data-1p-ignore': '',
+    'data-lpignore': 'true',
+    'data-bwignore': 'true',
+    'data-form-type': 'other',
+    'aria-describedby': described,
+    'aria-invalid': wrong || undefined,
+    value,
+    'onChange': (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      const next = event.target.value;
+      setDraft(current => ({ ...current, values: { ...current.values, [input.name]: next } }));
+    },
+    'onBlur': () => setLeft(true),
+    // Not a row of dots: an empty masked box would read as a key already typed, next to "Still needed".
+    'placeholder': input.secret ? 'Paste the value' : '',
+  };
+  const boxClass = `w-full rounded-md border bg-background px-3 py-2 font-mono text-sm ${wrong ? 'border-destructive' : 'border-input'}`;
   return (
     <div>
       <label className="block">
@@ -286,24 +356,19 @@ function CredentialBox({ input, draft, setDraft, focusWhenShown }: {
           {input.label}
           {input.optional ? <span className="ml-1 font-normal text-muted-foreground">(optional)</span> : null}
         </span>
-        <span className="mt-1 flex items-center gap-2">
-          <input
-            type={masked ? 'password' : 'text'}
-            autoComplete="off"
-            // A vendor's key is not this site's login: keep password managers
-            // from filling an email into a key ID or a saved password into a key.
-            data-1p-ignore=""
-            data-lpignore="true"
-            data-bwignore="true"
-            data-form-type="other"
-            aria-describedby={input.help ? helpId : undefined}
-            ref={box}
-            value={draft.values[input.name] ?? ''}
-            onChange={event => setDraft(current => ({ ...current, values: { ...current.values, [input.name]: event.target.value } }))}
-            // Not a row of dots: an empty masked box would read as a key already typed, next to "Still needed".
-            placeholder={input.secret ? 'Paste the value' : ''}
-            className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm"
-          />
+        <span className="mt-1 flex items-start gap-2">
+          {input.multiline
+            ? (
+                <textarea
+                  {...shared}
+                  ref={box}
+                  rows={4}
+                  spellCheck={false}
+                  // Masked by the browser's text security where it has it; never a password box.
+                  className={`${boxClass} resize-y break-all ${masked ? '[-webkit-text-security:disc]' : ''}`}
+                />
+              )
+            : <input {...shared} ref={box} type={masked ? 'password' : 'text'} className={boxClass} />}
           {input.secret
             ? (
                 <button
@@ -319,53 +384,76 @@ function CredentialBox({ input, draft, setDraft, focusWhenShown }: {
         </span>
       </label>
       {/* Outside the label, so the input's name stays its label and the hint is its description. */}
+      {wrong ? <p id={problemId} className="mt-1 text-xs text-destructive">{`That does not look like a valid ${input.label}: it ${input.shapeHint}.`}</p> : null}
       {input.help ? <p id={helpId} className="mt-1 text-xs text-muted-foreground">{input.help}</p> : null}
     </div>
   );
 }
 
 /**
- * Where to get the key, in one sentence, with the technical part — the
- * permissions it needs, the vendor's steps, the scopes a login asks for —
- * folded behind Details. Every line comes from the declaration.
- * @param props - The declared paste instructions and the login's access.
- * @param props.paste - `howToConnect.paste`, when the connector takes a pasted key.
+ * How to get the key, before the boxes it goes in: where to make one, the
+ * access it needs, then the vendor's steps, numbered and open, because a
+ * person follows them in order and fills each box as a step reaches it. The
+ * access comes first, as the steps refer to it ("the scopes listed above").
+ * Every line comes from the declaration.
+ * @param props - The declared paste instructions.
+ * @param props.paste - `howToConnect.paste`.
  * @param props.paste.credential - What the vendor calls it.
  * @param props.paste.access - The permissions it needs.
  * @param props.paste.getItAt - Where to make one.
  * @param props.paste.getItAt.url - The vendor's page.
  * @param props.paste.getItAt.steps - The vendor's steps.
- * @param props.loginAccess - What the login asks for, when there is a login.
  */
-function PasteHelp({ paste, loginAccess }: { paste?: { credential: string; access: readonly string[]; getItAt?: { url: string; steps: readonly string[] } }; loginAccess?: readonly string[] }) {
-  const access = paste?.access ?? [];
-  const steps = paste?.getItAt?.steps ?? [];
-  const hasDetails = access.length > 0 || steps.length > 0 || (loginAccess?.length ?? 0) > 0;
-  if (!paste?.getItAt && !hasDetails) {
+function PasteGuide({ paste }: { paste: { credential: string; access: readonly string[]; getItAt?: { url: string; steps: readonly string[] } } }) {
+  const access = paste.access;
+  const steps = paste.getItAt?.steps ?? [];
+  if (!paste.getItAt && access.length === 0) {
     return null;
   }
+  // Scopes read best on one line; sentences (a role, or a narrower one) each on their own.
+  const inline = access.join(', ').length <= 160;
   return (
-    <div className="space-y-1.5 text-xs text-muted-foreground" data-testid="connect-paste-guide">
-      {paste?.getItAt && (
+    <div className="space-y-1.5 rounded-lg bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground" data-testid="connect-paste-guide">
+      {paste.getItAt && (
         <p>
-          {`Find your ${paste.credential.toLowerCase()} at `}
+          {`Make your ${labelInSentence(paste.credential)} at `}
           <a href={paste.getItAt.url} target="_blank" rel="noreferrer" className="font-medium text-brand-amber-deep hover:underline">{hostOf(paste.getItAt.url)}</a>
           .
         </p>
       )}
-      {hasDetails && (
-        <HowItsAuthored label="Details">
-          <div className="space-y-1.5" data-testid="connect-details">
-            {loginAccess && loginAccess.length > 0 && <p>{`Logging in asks for: ${accessForDisplay(loginAccess)}`}</p>}
-            {access.length > 0 && <p>{`Needs access to: ${access.join(', ')}`}</p>}
-            {steps.length > 0 && (
-              <ol className="list-decimal space-y-0.5 pl-4">
-                {steps.map(step => <li key={step}>{step}</li>)}
-              </ol>
-            )}
-          </div>
-        </HowItsAuthored>
+      {access.length > 0 && inline && <p>{`Needs access to: ${access.join(', ')}`}</p>}
+      {access.length > 0 && !inline && (
+        <div>
+          <p>Needs access to:</p>
+          <ul className="list-disc space-y-0.5 pl-4">
+            {access.map(line => <li key={line}>{line}</li>)}
+          </ul>
+        </div>
       )}
+      {steps.length > 0 && (
+        <ol className="list-decimal space-y-1 pl-4 text-foreground/80" data-testid="connect-paste-steps">
+          {steps.map(step => <li key={step}>{step}</li>)}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+/**
+ * What a login asks for, folded behind Details: technical, and only for the
+ * person who wants to check it before pressing the button.
+ * @param props - The login's declared access.
+ * @param props.access - What the login asks for.
+ */
+function LoginDetails({ access }: { access: readonly string[] }) {
+  if (access.length === 0) {
+    return null;
+  }
+  return (
+    <div className="text-xs text-muted-foreground" data-testid="connect-login-details">
+      <HowItsAuthored label="Details">
+        <p data-testid="connect-details">{`Logging in asks for: ${accessForDisplay(access)}`}</p>
+      </HowItsAuthored>
     </div>
   );
 }
@@ -498,8 +586,9 @@ function ConnectCredentialChoice(props: {
           {advanced}
         </div>
       )}
+      {props.login && <LoginDetails access={props.login.access} />}
+      {showPaste && props.paste && <PasteGuide paste={props.paste} />}
       {showPaste && <div className="space-y-3">{props.children}</div>}
-      {(showPaste || props.login) && <PasteHelp paste={showPaste ? props.paste : undefined} loginAccess={props.login?.access} />}
     </div>
   );
 }

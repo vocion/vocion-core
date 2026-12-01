@@ -20,6 +20,12 @@ describe('a pasted private key', () => {
     expect(() => createPrivateKey(rebuilt!)).not.toThrow();
   });
 
+  it('is found inside a whole service-account .json pasted into the box', () => {
+    const json = JSON.stringify({ type: 'service_account', project_id: 'northwind-field', private_key: privateKey, client_email: 'play-reader@northwind-field.iam.gserviceaccount.com' }, null, 2);
+
+    expect(pemKey(json)).toBe(privateKey);
+  });
+
   it('is refused when there is no key in it', () => {
     expect(pemKey('1234qwer')).toBeNull();
     expect(pemKey('-----BEGIN PRIVATE KEY-----\nnot base64 at all!\n-----END PRIVATE KEY-----')).toBeNull();

@@ -48,23 +48,29 @@ on the next call.
 
 ## Connecting Google Play
 
-1. **Make a service account.** In a Google Cloud project, create a service
-   account and a JSON key for it.
+1. **Make a service account.** In the app's own Google Cloud project (for a
+   Firebase app, its Firebase project): IAM & Admin → Service accounts →
+   Create service account, then Create and close. It needs no Cloud role.
+   Then Keys → Add key → Create new key → JSON.
 2. **Enable two APIs** in that project: the Google Play Android Developer API
    (reviews, releases, listings) and the Google Play Developer Reporting API
    (the apps it sees, vitals)
    ([Google: Getting started](https://developers.google.com/android-publisher/getting_started)).
-3. **Invite the service account** in Play Console → Users and permissions,
-   by its email, with access to the app: View app information and download
-   bulk reports, View financial data, Reply to reviews, Release to testing
-   tracks and production, and Manage store presence.
+3. **Invite the service account** in the Play Console developer account that
+   publishes the app: Users and permissions → Invite new users, its email,
+   then Account permissions → Give access: View app information and download
+   bulk reports, View financial data, Release to production, Release apps to
+   testing tracks, and Reply to reviews. Account permissions rather than
+   per-app ones, because the reports bucket is the account's.
 4. **Credential** (`google-play` platform): the `client_email` and
-   `private_key` values from the JSON key. The key is stored encrypted and
-   never shown again. Optionally the **reports bucket**, copied from Play
-   Console → Download reports → Copy Cloud Storage URI
-   (`gs://pubsite_prod_…`), where installs, ratings and earnings are read;
-   the service account reads it through the "download bulk reports"
-   permission above.
+   `private_key` values from the JSON key (the whole file pasted into Private
+   key works too). The key is stored encrypted and never shown again.
+   Optionally the **reports bucket**: Play Console → Download reports →
+   Statistics → Copy Cloud Storage URI, pasted as copied
+   (`gs://pubsite_prod_…/stats/installs/`; only the bucket is kept), where
+   installs, ratings and earnings are read. Google can take up to a day to
+   open the bucket to a newly invited service account; until then Test
+   connection says so on the reports check.
 5. **Add a Google Play source** with the app's **package name**
    (`com.example.app`), shown under its name in Play Console.
 6. **Test connection.** It gets a token for the service account, lists the

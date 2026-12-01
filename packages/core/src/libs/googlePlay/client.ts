@@ -65,7 +65,7 @@ export function googlePlayCredentialsFrom(bag: Record<string, unknown> | null | 
   const raw = typeof bag?.reportsBucket === 'string' ? bag.reportsBucket.trim() : '';
   const bucket = raw.replace(/^gs:\/\//, '').replace(/\/.*$/, '');
   if (raw && !REPORTS_BUCKET.test(bucket)) {
-    return { ok: false, message: 'The Google Play reports bucket should look like gs://pubsite_prod_rev_01234567890987654321. Copy it from Play Console → Download reports → Copy Cloud Storage URI.' };
+    return { ok: false, message: 'The Google Play reports bucket should look like gs://pubsite_prod_01234567890123456789/stats/installs/. Copy it from Play Console → Download reports → Statistics → Copy Cloud Storage URI.' };
   }
   return { ok: true, credentials: { ...parsed.account, ...(bucket ? { reportsBucket: bucket } : {}) } };
 }
