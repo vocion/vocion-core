@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CAN_DO_RULE, canDoNudge, failedStepsLine, worthCheckingCanDo } from './canDo';
+import { CAN_DO_RULE, canDoNudge, failedStepsLine, toolThatPutsUp, triedNoAct, worthCheckingCanDo } from './canDo';
 
 vi.mock('@/services/budget/chargeModelCall', () => ({ chargeModelCall: vi.fn(async () => undefined) }));
 
@@ -74,9 +74,22 @@ describe('can before can\'t (a HubSpot deal update, 2026-10-28)', () => {
     await readUnableClaim({ ...ask, triedNothing: true }, modelHearing({ claims_unable: true, action_id: 'zendesk.create_ticket' }, idle));
     await readUnableClaim({ ...ask, triedNothing: false }, modelHearing({ claims_unable: false, action_id: null }, busy));
 
-    expect(idle.join('\n')).toContain('ran no step at all on this turn');
+    expect(idle.join('\n')).toContain('tried no action on this turn');
     expect(idle.join('\n')).toContain('IS a claim that it cannot');
-    expect(busy.join('\n')).not.toContain('ran no step at all on this turn');
+    expect(busy.join('\n')).not.toContain('tried no action on this turn');
+  });
+
+  it('counts a turn as having tried nothing when it only looked things up, and as having tried when it put an action up or a step failed', () => {
+    expect(triedNoAct([], [])).toBe(true);
+    expect(triedNoAct([{ tool: 'search_knowledge' }, { tool: 'read_record' }], [])).toBe(true);
+    expect(triedNoAct([{ tool: 'search_knowledge' }, { tool: 'recommend_action' }], [])).toBe(false);
+    expect(triedNoAct([{ tool: 'propose_action' }], [])).toBe(false);
+    expect(triedNoAct([{ tool: 'search_knowledge' }], [{ tool: 'search_knowledge', message: 'timed out' }])).toBe(false);
+  });
+
+  it('puts a card action up with recommend_action and proposes any other', () => {
+    expect(toolThatPutsUp(true)).toBe('recommend_action');
+    expect(toolThatPutsUp(false)).toBe('propose_action');
   });
 
   it('nudges a card action through the tool that puts it up, and says an old failure is no reason not to try', () => {

@@ -256,12 +256,12 @@ export const UnableClaimSchema = z.object({
 export type UnableClaim = z.infer<typeof UnableClaimSchema>;
 
 /**
- * Added to the read when the turn made no tool call. Without it the read
+ * Added to the read when the turn tried no action. Without it the read
  * cannot tell "the step I just ran failed" from "it failed an hour ago, so I
  * did not try", and it let the second through as a real failure (2026-12-01,
  * a ticket hand-off that had failed twice before the fix was deployed).
  */
-const TRIED_NOTHING_NOTE = 'The agent ran no step at all on this turn before answering. So any failure its reply describes happened earlier in the conversation, not now. A reply that points at an earlier failure, or sends the person to do it themselves, without trying again now, IS a claim that it cannot.';
+const TRIED_NOTHING_NOTE = 'The agent tried no action on this turn before answering; at most it looked things up. So any failure its reply describes happened earlier in the conversation, not now. A reply that points at an earlier failure, or sends the person to do it themselves, without trying again now, IS a claim that it cannot.';
 
 /**
  * CAN BEFORE CAN'T (2026-10-28, a HubSpot deal update: "I can't execute the
@@ -274,7 +274,7 @@ const TRIED_NOTHING_NOTE = 'The agent ran no step at all on this turn before ans
  * the read is told so (`triedNothing`), counted off the turn's own tool
  * calls and never off the reply's words.
  * @param input - The turn.
- * @param input.triedNothing - The turn made no tool call at all before answering.
+ * @param input.triedNothing - The turn tried no action before answering (`triedNoAct` in `canDo.ts`).
  * @param input.orgId - The workspace.
  * @param input.message - What the person asked.
  * @param input.reply - What the agent answered.

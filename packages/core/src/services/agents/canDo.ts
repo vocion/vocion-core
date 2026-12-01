@@ -20,8 +20,8 @@
  *
  * An old failure is not a "can't" either (2026-12-01): a ticket hand-off
  * failed twice, the cause was fixed, and the same chat kept answering "the
- * ticket system is failing" without trying. A turn that made no tool call is
- * read as such (`triedNothing`), and the nudge says to try again now.
+ * ticket system is failing" without trying. A turn that tried no action
+ * (`triedNoAct`) is read as such, and both passes say to try again now.
  */
 
 /** The harness rule, stated once in every agent's prompt (`services/agents/harness.ts`). */
@@ -29,6 +29,34 @@ export const CAN_DO_RULE = 'CAN BEFORE CAN\'T: before you tell the person an act
 
 /** A tool call that failed this turn. */
 export type FailedStep = { tool: string; message: string };
+
+/** The tools that put an action up or run it. Every other call is a lookup. */
+const ACT_TOOLS: readonly string[] = ['propose_action', 'recommend_action'];
+
+/** What the turn is told when it answered about an old failure without trying. */
+export const OLD_FAILURE_LINE = 'You tried no action on this turn. A failure earlier in this conversation says what happened then, not what will happen now: the person is asking again, so try it again now.';
+
+/**
+ * Whether a turn answered without trying any action: no call to a tool that
+ * puts an action up, and no step of its own that failed. Lookups do not
+ * count as trying, because a turn that reads a record and then says "it
+ * failed earlier" has still tried nothing. A failed step of this turn does
+ * count, because then the reply may be reporting a real failure.
+ * @param calls - The turn's tool calls so far.
+ * @param failures - The turn's failed tool calls.
+ */
+export function triedNoAct(calls: ReadonlyArray<{ tool: string }>, failures: readonly FailedStep[]): boolean {
+  return failures.length === 0 && !calls.some(call => ACT_TOOLS.includes(call.tool));
+}
+
+/**
+ * The tool that puts an action up from chat: an action that runs from a card
+ * the person presses goes up with `recommend_action`, any other is proposed.
+ * @param runsFromCard - The action is card-runnable (`cardRunnableOf`).
+ */
+export function toolThatPutsUp(runsFromCard: boolean): 'propose_action' | 'recommend_action' {
+  return runsFromCard ? 'recommend_action' : 'propose_action';
+}
 
 /**
  * Whether a finished turn is worth reading for an "I can't". Pure: only a
@@ -67,14 +95,14 @@ export function failedStepsLine(failures: readonly FailedStep[]): string {
  * @param failures - The turn's failed tool calls.
  * @param how - How this turn got here.
  * @param how.tool - The tool that puts this action up: `recommend_action` for an action that runs from a card the person presses, else `propose_action`.
- * @param how.triedNothing - The turn made no tool call, so a failure it spoke of is an earlier turn's.
+ * @param how.triedNothing - The turn tried no action (`triedNoAct`), so a failure it spoke of is an earlier turn's.
  */
 export function canDoNudge(actionId: string, failures: readonly FailedStep[], how: { tool?: 'propose_action' | 'recommend_action'; triedNothing?: boolean } = {}): string {
   const failed = failedStepsLine(failures);
   const tool = how.tool ?? 'propose_action';
   return [
     `You said you cannot do this, but you have the action ${actionId}: ${tool === 'recommend_action' ? 'put it up' : 'propose it'} now with ${tool} (action_id "${actionId}"), with the input it takes.`,
-    ...(how.triedNothing ? ['You tried nothing on this turn. A failure earlier in this conversation says what happened then, not what will happen now: the person is asking again, so try it again now.'] : []),
+    ...(how.triedNothing ? [OLD_FAILURE_LINE] : []),
     failed ? `These steps failed this turn:\n${failed}\nIf the action fails too, say which step failed and its error, in one line; never "I can't".` : 'If it fails, say which step failed and its error, in one line; never "I can\'t".',
   ].join('\n');
 }
