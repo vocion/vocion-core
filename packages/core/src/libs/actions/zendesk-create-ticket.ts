@@ -79,16 +79,41 @@ export async function zendeskTopicGuide(orgId: string): Promise<string | null> {
  * name and email are the honest requester, and the hand-off marks the ticket
  * as a test (`TicketHandoffInput.memberTest`) so support can tell it apart.
  *
- * WHO counts. The person who approved the run, else the person whose own turn
- * proposed it (`personDeciding`: never an agent, a token or the system), and
- * only when they are a member of the Org this workspace belongs to. The
- * membership lookup is the tenant boundary: an id from anywhere else gets null.
+ * WHO counts. The person who approved the run (`personDeciding`: never an
+ * agent, a token or the system), else the person whose conversation it was
+ * proposed in (`personWhoseConversationItIs`), and only when they are a member
+ * of the Org this workspace belongs to. The membership lookup is the tenant
+ * boundary: an id from anywhere else gets null.
+ *
+ * WHY the conversation's person counts even when the agent proposed it. In
+ * dashboard chat the agent files its own recommendation the moment it makes
+ * it (`fileRecommendation`, `origin.byPerson: false`) and the workspace's
+ * trust rule can run it at once, so no person ever approves it: the first
+ * dashboard tests on a live workspace all failed that way (2026-12-01). The
+ * ticket is about that person's own conversation, so they are who it is for.
+ * An end user's tap never gets here: it always carries `ctx.caller`
+ * (`endUserCaller` refuses a tap without one), and this is only asked when
+ * there is none.
  * A member with no name on their profile is filed under their email. Their id
  * comes back as `member:<Vocion user id>` (`MEMBER_CALLER_PREFIX`).
  * @param ctx - The run's context.
  */
+/**
+ * The person whose conversation this run was proposed in, or null when the
+ * run has no conversation or names nobody. What comes back is only a
+ * candidate: `workspaceMemberTesting` still checks it is a member's id, so a
+ * schedule's or a token's name here gets nobody a ticket.
+ * @param ctx - The run's context.
+ */
+function personWhoseConversationItIs(ctx: ActionContext): string | null {
+  if (typeof ctx.origin?.conversationId !== 'number') {
+    return null;
+  }
+  return ctx.origin.userId ?? null;
+}
+
 export async function workspaceMemberTesting(ctx: ActionContext): Promise<ActionCaller | null> {
-  const personId = personDeciding(ctx);
+  const personId = personDeciding(ctx) ?? personWhoseConversationItIs(ctx);
   if (!personId) {
     return null;
   }
@@ -117,7 +142,7 @@ export const zendeskCreateTicketAction: Action<typeof zendeskCreateTicketInput> 
     const memberTesting = ctx.caller ? null : await workspaceMemberTesting(ctx);
     const requester = ctx.caller ?? memberTesting;
     if (!requester) {
-      throw new Error('zendesk.create_ticket runs from an end user\'s tap (run_workspace_card or talk_to_a_person), or from a signed-in workspace member\'s own run as a test, because the ticket is filed for that person. This run has neither.');
+      throw new Error('zendesk.create_ticket runs from an end user\'s tap (run_workspace_card or talk_to_a_person), or from a signed-in workspace member\'s own conversation or approval as a test, because the ticket is filed for that person. This run has neither.');
     }
     const conversationId = ctx.origin?.conversationId;
     if (typeof conversationId !== 'number') {

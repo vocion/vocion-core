@@ -50,9 +50,11 @@ vi.mock('@/libs/crypto/credentialVault', async (importOriginal) => {
 const { db } = await import('@/libs/DB');
 const { eq } = await import('drizzle-orm');
 const { FakeZendesk, tokenAnswer } = await import('@/libs/zendesk/fakeZendesk');
-const { accountMembershipSchema, actionRunSchema, agentSchema, autonomyPolicySchema, conversationMessageSchema, conversationSchema, knowledgeSourceSchema, projectSchema, sourceCredentialSchema, sourceDekSchema, sourceInstallSchema, tenantAccountSchema, ticketHandoffSchema, trustRuleSchema, userSchema } = await import('@/models/Schema');
+const { accountMembershipSchema, actionRunSchema, askSchema, agentSchema, autonomyPolicySchema, conversationMessageSchema, conversationSchema, knowledgeSourceSchema, projectSchema, sourceCredentialSchema, sourceDekSchema, sourceInstallSchema, tenantAccountSchema, ticketHandoffSchema, trustRuleSchema, userSchema } = await import('@/models/Schema');
 const { executeAction, proposeAction } = await import('@/services/ActionService');
+const { decideAsk } = await import('@/services/AskService');
 const { createConversation } = await import('@/services/ConversationService');
+const { raiseDecision } = await import('@/services/decisions/DecisionService');
 const { ensureInstall, storeCredential } = await import('@/services/SourceCredentialService');
 const { workspaceMemberTesting } = await import('./zendesk-create-ticket');
 
@@ -115,6 +117,7 @@ function ticketsSentTo(fake: InstanceType<typeof FakeZendesk>): Array<Record<str
 /** Delete every row these tests write, children first. */
 async function clearRows(): Promise<void> {
   await db.delete(ticketHandoffSchema);
+  await db.delete(askSchema);
   await db.delete(actionRunSchema);
   await db.delete(autonomyPolicySchema);
   await db.delete(trustRuleSchema);
@@ -263,6 +266,41 @@ describe('a workspace member tests zendesk.create_ticket from the dashboard', ()
     expect(await handoffFor(conversationId)).toBeUndefined();
   });
 
+  it('files the ticket for the member whose conversation it is when the agent\'s own recommendation ran with no person approving it', async () => {
+    const { runId, conversationId } = await agentProposesInDashboardChat(MEMBER.id);
+    const fake = zendeskKnowing([{ id: 8, role: 'agent', email: MEMBER.email }], 75);
+    routeFetchTo(fake);
+
+    const ran = await executeAction(runId, ORG, { reviewedBy: 'agent:support-lead' });
+
+    expect(ran.status).toBe('done');
+    expect(ticketsSentTo(fake)).toHaveLength(1);
+    expect(ticketsSentTo(fake)[0]).toMatchObject({ requester_id: 8, subject: expect.stringMatching(/^\[TEST\] /), tags: expect.arrayContaining(['vocion-test']) });
+    expect(await handoffFor(conversationId)).toMatchObject({ callerId: `member:${MEMBER.id}`, ticketId: 75 });
+  });
+
+  it('files the ticket for the member who pressed Allow once on the approval card in their conversation', async () => {
+    const conversation = await createConversation({ orgId: ORG, agentSlug: 'support-lead' });
+    await raiseDecision({
+      orgId: ORG,
+      conversationId: conversation.id,
+      ownerUserId: MEMBER.id,
+      agentSlug: 'support-lead',
+      kind: 'approval',
+      question: 'Create a ticket',
+      options: [{ id: 'allow', label: 'Allow once', action: { id: ACTION_ID, input: TICKET } }, { id: 'deny', label: 'Deny' }],
+    });
+    const [card] = await db.select().from(askSchema).where(eq(askSchema.conversationId, conversation.id));
+    const fake = zendeskKnowing([{ id: 8, role: 'agent', email: MEMBER.email }], 76);
+    routeFetchTo(fake);
+
+    await decideAsk({ orgId: ORG, id: card!.id, decision: 'allow', decidedBy: MEMBER.id, chosenOptionIds: ['allow'] });
+
+    expect(ticketsSentTo(fake)).toHaveLength(1);
+    expect(ticketsSentTo(fake)[0]).toMatchObject({ requester_id: 8, subject: expect.stringMatching(/^\[TEST\] /), tags: expect.arrayContaining(['vocion-test']) });
+    expect(await handoffFor(conversation.id)).toMatchObject({ callerId: `member:${MEMBER.id}`, ticketId: 76 });
+  });
+
   it('refuses a run no person stands behind: an agent\'s schedule proposed it and a machine approved it', async () => {
     const { runId } = await agentProposesInDashboardChat('agent:support-lead');
     const fake = zendeskKnowing([], 74);
@@ -285,8 +323,16 @@ describe('workspaceMemberTesting', () => {
     expect(await workspaceMemberTesting({ orgId: ORG, origin: { userId: MEMBER.id, byPerson: true } })).toMatchObject({ id: 'member:usr-lili', email: MEMBER.email });
   });
 
-  it('does not take the person whose turn it was when the agent proposed it on its own and nobody approved', async () => {
+  it('names the member whose conversation the agent proposed it in, even though the agent proposed it on its own', async () => {
+    expect(await workspaceMemberTesting({ orgId: ORG, origin: { conversationId: 4, userId: MEMBER.id, byPerson: false } })).toMatchObject({ id: 'member:usr-lili', email: MEMBER.email });
+  });
+
+  it('does not take a person named on a run that has no conversation and that they neither asked for nor approved', async () => {
     expect(await workspaceMemberTesting({ orgId: ORG, origin: { userId: MEMBER.id, byPerson: false } })).toBeNull();
+  });
+
+  it('does not take a conversation whose turn belonged to a schedule, not a person', async () => {
+    expect(await workspaceMemberTesting({ orgId: ORG, origin: { conversationId: 4, userId: 'scheduled', byPerson: false } })).toBeNull();
   });
 
   it('files a member with no profile name under their email', async () => {

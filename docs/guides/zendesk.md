@@ -256,9 +256,10 @@ host and locale.
 `zendesk.create_ticket` files a ticket for the person who asked. From your own
 app that is the end user your app names on the tap (`run_workspace_card` or
 `talk_to_a_person`, see [Agent tools](agent-tools.md)). In the Vocion dashboard
-there is no end user, so a signed-in member of the workspace's Org who runs the
-action (approves the agent's ticket card in chat or in Review) is the
-requester, and the ticket is marked as a test:
+there is no end user, so a signed-in member of the workspace's Org is the
+requester, and the ticket is marked as a test. That member is whoever approved
+the run in chat or in Review, or, when the agent's ticket ran without waiting
+for anyone, the member whose conversation it was:
 
 - **Requester:** the member's own name and email, from their Vocion profile.
   If a Zendesk user already has that exact email, the ticket is filed for that
