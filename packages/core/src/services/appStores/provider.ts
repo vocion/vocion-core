@@ -21,13 +21,12 @@ import type { AppStability } from '@/libs/appStores/stability';
 import type { FamilySource } from '@/libs/connectors/families';
 import type { GooglePlayCredentials } from '@/libs/googlePlay/client';
 import { APP_STORE_NOTES_MAX, APP_STORE_REPLY_MAX, appStoreConnectCredentialsFrom, appStoreRatings, ascBetaGroups, ascBuilds, ascCancelReviewSubmission, ascDeleteReply, ascDiagnostics, ascGroupBuild, ascInviteTester, ascReleaseVersion, ascRemoveTester, ascReply, ascReview, ascSalesDay, ascSetPhasedRelease, ascSetWhatsNew, ascSubmitForReview, ascTesterCrashes, ascVersionLocalizations, ascVersions, findAscApp } from '@/libs/appStoreConnect/client';
+import { appHandle, appIdsOf } from '@/libs/appStores/apps';
 import { releaseRefusal, rolloutRefusal, submitRefusal } from '@/libs/appStores/releases';
 import { reviewDoc, STORE_LABEL } from '@/libs/appStores/reviews';
 import { proceedsByCurrency } from '@/libs/appStores/sales';
 import { familySourcesForOrg } from '@/libs/connectors/families';
 import { googlePlayCredentialsFrom, PLAY_NOTES_MAX, PLAY_REPLY_MAX, playAnomalies, playErrorIssues, playMonthEarnings, playMonthStats, playPromote, playReleasesAndBuilds, playReply, playReview, playSetReleaseNotes, playSetRollout, playVitals, searchPlayApps } from '@/libs/googlePlay/client';
-import { appStoreConnectConfigSchema } from '@/libs/sources/appStoreConnect';
-import { googlePlayConfigSchema } from '@/libs/sources/googlePlay';
 import { familySourceCredentials, noCredentialMessage } from '@/services/connectors/familyCredentials';
 
 export type AppStoreKind = 'app-store-connect' | 'google-play';
@@ -134,15 +133,11 @@ async function credentialsFor<T>(orgId: string, source: FamilySource, vendor: st
   return parsed.credentials;
 }
 
-async function appStoreConnectProvider(orgId: string, source: FamilySource): Promise<AppStoreProvider> {
+async function appStoreConnectProvider(orgId: string, source: FamilySource, bundleId: string): Promise<AppStoreProvider> {
   const credentials: AppStoreConnectCredentials = await credentialsFor(orgId, source, 'App Store Connect', appStoreConnectCredentialsFrom);
-  const config = appStoreConnectConfigSchema.safeParse(source.config);
-  if (!config.success) {
-    throw new Error(`The ${source.slug} source has no bundle ID. Set it on the source.`);
-  }
-  const found = await findAscApp(credentials, config.data.bundleId);
+  const found = await findAscApp(credentials, bundleId);
   if (!found) {
-    throw new Error(`The App Store Connect key sees no app with bundle ID ${config.data.bundleId} (source ${source.slug}).`);
+    throw new Error(`The App Store Connect key sees no app with bundle ID ${bundleId} (source ${source.slug}).`);
   }
   return {
     kind: 'app-store-connect',
@@ -254,13 +249,8 @@ async function appStoreConnectProvider(orgId: string, source: FamilySource): Pro
   };
 }
 
-async function googlePlayProvider(orgId: string, source: FamilySource): Promise<AppStoreProvider> {
+async function googlePlayProvider(orgId: string, source: FamilySource, packageName: string): Promise<AppStoreProvider> {
   const credentials: GooglePlayCredentials = await credentialsFor(orgId, source, 'Google Play', googlePlayCredentialsFrom);
-  const config = googlePlayConfigSchema.safeParse(source.config);
-  if (!config.success) {
-    throw new Error(`The ${source.slug} source has no package name. Set it on the source.`);
-  }
-  const packageName = config.data.packageName;
   // The app's name labels the documents the same way the sync does, and a
   // failure to read it (the Reporting API is off) leaves the package name.
   const name = await searchPlayApps(credentials)
@@ -350,60 +340,116 @@ async function googlePlayProvider(orgId: string, source: FamilySource): Promise<
 }
 
 /**
- * The provider for an app store source: the one named, else the only one.
+ * The store a source is on.
+ * @param source - An app store source.
+ */
+function storeOf(source: FamilySource): AppStore {
+  return source.kind === 'google-play' ? 'google-play' : 'app-store';
+}
+
+/** One app a source reads: the source, and the app's bundle ID or package name. */
+type AppTarget = { source: FamilySource; app: string };
+
+/**
+ * Every app the sources read, one entry per app: a source names several (an
+ * app and its dev build). A source with no app named still has an entry, so
+ * its absence is said rather than skipped.
+ * @param sources - The app store sources.
+ */
+function appTargetsOf(sources: readonly FamilySource[]): Array<AppTarget | { source: FamilySource; app: null }> {
+  return sources.flatMap((source): Array<AppTarget | { source: FamilySource; app: null }> => {
+    const ids = appIdsOf(source.config, source.kind === 'google-play' ? 'packageNames' : 'bundleIds');
+    return ids.length > 0 ? ids.map(app => ({ source, app })) : [{ source, app: null }];
+  });
+}
+
+/**
+ * The apps a request means: the one named, by its bundle ID or package name
+ * or by its source's slug, else every one.
  * @param orgId - The workspace.
  * @param opts - What to resolve by.
- * @param opts.sourceSlug - The source to use, when the caller names one.
+ * @param opts.sourceSlug - An app's bundle ID or package name, or a source's slug.
  * @param opts.slugs - Only these sources: an agent's own, narrowed by the person's ACL.
  */
-export async function appStoreProviderFor(orgId: string, opts: { sourceSlug?: string | null; slugs?: readonly string[] } = {}): Promise<AppStoreProvider> {
+async function appTargetsFor(orgId: string, opts: { sourceSlug?: string | null; slugs?: readonly string[] }) {
   const sources = await familySourcesForOrg(orgId, 'apps', opts.slugs);
-  if (sources.length === 0) {
-    throw new Error('No app store is connected here. Add an App Store Connect or Google Play source at /dashboard/connectors.');
+  const all = appTargetsOf(sources);
+  const named = opts.sourceSlug?.trim();
+  // An app and its twin on the other store often share an identifier, so a
+  // store prefix (`app-store:` / `google-play:`, or `ios:` / `android:`) picks one.
+  const prefixed = named?.match(/^(app-store|google-play|ios|android):(.+)$/);
+  const store = prefixed ? (prefixed[1] === 'ios' || prefixed[1] === 'app-store' ? 'app-store' : 'google-play') : null;
+  const id = prefixed ? prefixed[2]!.trim() : named;
+  const chosen = named
+    ? all.filter(t => (t.app === id && (!store || storeOf(t.source) === store)) || (!store && t.source.slug === named))
+    : all;
+  const listed = () => all.map(t => (t.app ? appHandle(storeOf(t.source), t.app) : `${t.source.slug} (no app named)`)).join(', ') || 'none';
+  return { sources, all, chosen, named, listed };
+}
+
+/**
+ * The provider for one app on an app store source.
+ * @param orgId - The workspace.
+ * @param target - The source and the app.
+ */
+async function providerForTarget(orgId: string, target: AppTarget | { source: FamilySource; app: null }): Promise<AppStoreProvider> {
+  const { source, app } = target;
+  if (!app) {
+    throw new Error(`The ${source.slug} source names no app. Add its ${source.kind === 'google-play' ? 'package names' : 'bundle IDs'} in the source's settings.`);
   }
-  const listed = () => sources.map(s => `${s.slug} (${s.kind})`).join(', ');
-  let chosen: FamilySource | undefined;
-  if (opts.sourceSlug) {
-    chosen = sources.find(s => s.slug === opts.sourceSlug);
-    if (!chosen) {
-      throw new Error(`No app store source named ${opts.sourceSlug}. Connected: ${listed()}.`);
-    }
-  } else if (sources.length > 1) {
-    throw new Error(`There are ${sources.length} app store sources; name one (source). Connected: ${listed()}.`);
-  } else {
-    chosen = sources[0]!;
-  }
-  switch (chosen.kind) {
+  switch (source.kind) {
     case 'app-store-connect':
-      return appStoreConnectProvider(orgId, chosen);
+      return appStoreConnectProvider(orgId, source, app);
     case 'google-play':
-      return googlePlayProvider(orgId, chosen);
+      return googlePlayProvider(orgId, source, app);
     default:
-      throw new Error(`${chosen.slug} is a ${chosen.kind} source, which no app store provider serves.`);
+      throw new Error(`${source.slug} is a ${source.kind} source, which no app store provider serves.`);
   }
 }
 
 /**
- * Every app store source in reach, each with its provider or why it has none,
- * for a read that answers across the stores at once ("is 1.4 out on both?").
+ * The provider for one app: the one named (by bundle ID or package name, or
+ * by a source that reads only one app), else the only one.
  * @param orgId - The workspace.
- * @param opts - Which sources.
- * @param opts.sourceSlug - Only this source, when the caller names one.
+ * @param opts - What to resolve by.
+ * @param opts.sourceSlug - The app's bundle ID or package name (store-prefixed when both stores share it, `google-play:com.example.app`), or its source's slug.
  * @param opts.slugs - Only these sources: an agent's own, narrowed by the person's ACL.
  */
-export async function appStoreProvidersFor(orgId: string, opts: { sourceSlug?: string | null; slugs?: readonly string[] } = {}): Promise<Array<{ slug: string; provider: AppStoreProvider } | { slug: string; error: string }>> {
-  const sources = await familySourcesForOrg(orgId, 'apps', opts.slugs);
-  const chosen = opts.sourceSlug ? sources.filter(s => s.slug === opts.sourceSlug) : sources;
+export async function appStoreProviderFor(orgId: string, opts: { sourceSlug?: string | null; slugs?: readonly string[] } = {}): Promise<AppStoreProvider> {
+  const { sources, chosen, named, listed } = await appTargetsFor(orgId, opts);
+  if (sources.length === 0) {
+    throw new Error('No app store is connected here. Add an App Store Connect or Google Play source at /dashboard/connectors.');
+  }
   if (chosen.length === 0) {
-    throw new Error(opts.sourceSlug
-      ? `No app store source named ${opts.sourceSlug}. Connected: ${sources.map(s => `${s.slug} (${s.kind})`).join(', ') || 'none'}.`
+    throw new Error(`No app or app store source named ${named}. Connected: ${listed()}.`);
+  }
+  if (chosen.length > 1) {
+    throw new Error(`That covers ${chosen.length} apps; name one: ${chosen.map(t => (t.app ? appHandle(storeOf(t.source), t.app) : t.source.slug)).join(', ')}.`);
+  }
+  return providerForTarget(orgId, chosen[0]!);
+}
+
+/**
+ * The provider for each app in reach (or for the one named, by its bundle ID,
+ * package name or source), each failure said in its own entry, so a read
+ * across both stores answers for every app it can.
+ * @param orgId - The workspace.
+ * @param opts - What to resolve by.
+ * @param opts.sourceSlug - One app's bundle ID or package name, or a source's slug.
+ * @param opts.slugs - Only these sources: an agent's own, narrowed by the person's ACL.
+ */
+export async function appStoreProvidersFor(orgId: string, opts: { sourceSlug?: string | null; slugs?: readonly string[] } = {}): Promise<Array<{ slug: string; app: string | null; provider: AppStoreProvider } | { slug: string; app: string | null; error: string }>> {
+  const { sources, chosen, named, listed } = await appTargetsFor(orgId, opts);
+  if (chosen.length === 0) {
+    throw new Error(named && sources.length > 0
+      ? `No app or app store source named ${named}. Connected: ${listed()}.`
       : 'No app store is connected here. Add an App Store Connect or Google Play source at /dashboard/connectors.');
   }
-  return Promise.all(chosen.map(async (source) => {
+  return Promise.all(chosen.map(async (target) => {
     try {
-      return { slug: source.slug, provider: await appStoreProviderFor(orgId, { sourceSlug: source.slug, slugs: [source.slug] }) };
+      return { slug: target.source.slug, app: target.app, provider: await providerForTarget(orgId, target) };
     } catch (err) {
-      return { slug: source.slug, error: err instanceof Error ? err.message : String(err) };
+      return { slug: target.source.slug, app: target.app, error: err instanceof Error ? err.message : String(err) };
     }
   }));
 }

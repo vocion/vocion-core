@@ -40,13 +40,14 @@ export function appStoreTools(ctx: RuntimeContext): StructuredToolInterface[] {
   return [releasesTool(ctx), buildsTool(ctx), stabilityTool(ctx), salesTool(ctx)];
 }
 
-const sourceArg = z.string().optional().describe('One app store source; leave out to read every app this agent holds.');
+const sourceArg = z.string().optional().describe('One app, by its bundle ID or package name (the identifier each result carries); leave out to read every app this agent holds.');
 
 /**
- * Each app store source in reach, read with `read`; a source that cannot be
- * read says why in its own entry, and the others still answer.
+ * Each app in reach (a source can read several: an app and its dev build),
+ * read with `read`; an app that cannot be read says why in its own entry, and
+ * the others still answer.
  * @param ctx - The turn.
- * @param source - The one source asked for, if any.
+ * @param source - The one app asked for (bundle ID, package name or source), if any.
  * @param read - What to read from each.
  */
 async function eachApp(ctx: RuntimeContext, source: string | undefined, read: (p: AppStoreProvider) => Promise<Record<string, unknown>>): Promise<string> {
@@ -55,7 +56,7 @@ async function eachApp(ctx: RuntimeContext, source: string | undefined, read: (p
     const reached = await appStoreProvidersFor(ctx.orgId, { sourceSlug: source ?? null, slugs: familySourceSlugs(ctx, 'apps') });
     const apps = await Promise.all(reached.map(async (entry) => {
       if ('error' in entry) {
-        return { source: entry.slug, ok: false, error: entry.error };
+        return { source: entry.slug, identifier: entry.app, ok: false, error: entry.error };
       }
       const p = entry.provider;
       try {

@@ -95,6 +95,7 @@ const PULL_REQUEST_FACETS: readonly FacetSpec[] = [
 /** An app store review, as the app-store-connect and google-play sources stamp it (`libs/appStores/reviews.ts`). */
 const APP_REVIEW_FACETS: readonly FacetSpec[] = [
   { name: 'rating', kind: 'number', path: 'rating', description: '1-5 stars' },
+  { name: 'app', kind: 'text', path: 'app', description: 'bundle ID or package name' },
   { name: 'replied', kind: 'boolean', path: 'replied', description: 'developer replied' },
   { name: 'territory', kind: 'text', path: 'territory', description: 'storefront, e.g. USA (App Store)' },
   { name: 'language', kind: 'text', path: 'language', description: 'e.g. en (Play)' },

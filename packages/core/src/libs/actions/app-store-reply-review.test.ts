@@ -88,7 +88,7 @@ describe('app_store.reply_review', () => {
     const result = await appStoreReplyReviewAction.execute(ctx, input);
 
     expect(store.calls).toEqual([`reply:${input.reply}`]);
-    expect(result).toMatchObject({ replied: true, store: 'app-store', source: 'northwind-ios', replyId: 'resp-2', previousReply: 'Thanks!', line: 'Replied to a 2-star review on App Store (Apple publishes it after its check).' });
+    expect(result).toMatchObject({ replied: true, store: 'app-store', source: 'app-store:com.northwind.field', replyId: 'resp-2', previousReply: 'Thanks!', line: 'Replied to a 2-star review on App Store (Apple publishes it after its check).' });
     expect(state.filed.map(r => r.reply?.body)).toEqual([input.reply]);
   });
 

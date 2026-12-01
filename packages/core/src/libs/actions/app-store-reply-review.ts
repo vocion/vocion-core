@@ -18,6 +18,7 @@ import type { AppReview } from '@/libs/appStores/reviews';
 import type { AppStoreProvider } from '@/services/appStores/provider';
 import { z } from 'zod';
 import { APP_STORE_REPLY_MAX } from '@/libs/appStoreConnect/client';
+import { appHandle } from '@/libs/appStores/apps';
 import { stars, storePageUrl } from '@/libs/appStores/reviews';
 import { FAMILY_KINDS } from '@/libs/connectors/families';
 import { logger } from '@/libs/Logger';
@@ -27,7 +28,7 @@ export const APP_STORE_REPLY_ACTION_ID = 'app_store.reply_review';
 const replyInput = z.object({
   reviewId: z.string().trim().min(1).max(300).describe('The review\'s id: `reviewId` on the review document.'),
   reply: z.string().trim().min(1).max(APP_STORE_REPLY_MAX).describe('The public reply, plain text. Google Play takes at most 350 characters, the App Store 5,970. Answer the reviewer\'s point, say what changed or what to try, and never ask for personal details in public.'),
-  source: z.string().optional().describe('The app store source the review is on (the review document\'s source), when the workspace has more than one.'),
+  source: z.string().optional().describe('The app the review is on: the review document\'s store and app, as app-store:<bundle ID> or google-play:<package name>, when the workspace has more than one app.'),
 });
 
 type Input = z.infer<typeof replyInput>;
@@ -71,7 +72,7 @@ async function refile(orgId: string, provider: AppStoreProvider, reviewId: strin
       await fileReview(orgId, provider, review);
     }
   } catch (err) {
-    logger.warn('app_store.reply_review: the review could not be filed again; the next sync will', { source: provider.source.slug, error: err instanceof Error ? err.message : String(err) });
+    logger.warn('app_store.reply_review: the review could not be filed again; the next sync will', { source: appHandle(provider.store, provider.app.identifier), error: err instanceof Error ? err.message : String(err) });
   }
 }
 
@@ -157,7 +158,7 @@ export const appStoreReplyReviewAction: Action<typeof replyInput> = {
     return {
       replied: true,
       store: provider.store,
-      source: provider.source.slug,
+      source: appHandle(provider.store, provider.app.identifier),
       reviewId: input.reviewId,
       rating: before.rating,
       replyId: made.id,

@@ -23,8 +23,8 @@ const { appStoreProviderFor, appStoreProvidersFor } = await import('./provider')
 
 const ec = generateKeyPairSync('ec', { namedCurve: 'prime256v1', privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
 const rsa = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
-const IOS: FamilySource = { id: 1, slug: 'northwind-ios', kind: 'app-store-connect', config: { bundleId: 'com.northwind.field' }, apiTokenId: null };
-const ANDROID: FamilySource = { id: 2, slug: 'northwind-android', kind: 'google-play', config: { packageName: 'com.northwind.field' }, apiTokenId: null };
+const IOS: FamilySource = { id: 1, slug: 'northwind-ios', kind: 'app-store-connect', config: { bundleIds: ['com.northwind.field'] }, apiTokenId: null };
+const ANDROID: FamilySource = { id: 2, slug: 'northwind-android', kind: 'google-play', config: { packageNames: ['com.northwind.field'] }, apiTokenId: null };
 
 /**
  * Apple's and Google's APIs, answered by URL prefix.
@@ -54,8 +54,41 @@ afterEach(() => {
 });
 
 describe('choosing the app store source', () => {
-  it('names the sources when there are several and none was named', async () => {
-    await expect(appStoreProviderFor('org_northwind')).rejects.toThrow('There are 2 app store sources; name one (source). Connected: northwind-ios (app-store-connect), northwind-android (google-play).');
+  it('names the apps, store-prefixed, when there are several and none was named', async () => {
+    await expect(appStoreProviderFor('org_northwind')).rejects.toThrow('That covers 2 apps; name one: app-store:com.northwind.field, google-play:com.northwind.field.');
+  });
+
+  it('asks for the store when an app and its twin share an identifier, and takes it prefixed', async () => {
+    await expect(appStoreProviderFor('org_northwind', { sourceSlug: 'com.northwind.field' })).rejects.toThrow('That covers 2 apps; name one: app-store:com.northwind.field, google-play:com.northwind.field.');
+
+    network([['https://playdeveloperreporting.googleapis.com/v1beta1/apps:search', 200, { apps: [{ packageName: 'com.northwind.field', displayName: 'Northwind Field' }] }]]);
+
+    expect((await appStoreProviderFor('org_northwind', { sourceSlug: 'android:com.northwind.field' })).store).toBe('google-play');
+    expect((await appStoreProviderFor('org_northwind', { sourceSlug: 'google-play:com.northwind.field' })).source.slug).toBe('northwind-android');
+  });
+
+  it('reads an app and its dev build from one source, each its own provider', async () => {
+    state.sources = [{ ...IOS, config: { bundleIds: ['com.northwind.field', 'com.northwind.field.dev'] } }];
+    network([['https://api.appstoreconnect.apple.com/v1/apps', 200, { data: [
+      { type: 'apps', id: '1000000001', attributes: { name: 'Northwind Field (dev)', bundleId: 'com.northwind.field.dev' } },
+      { type: 'apps', id: '1000000002', attributes: { name: 'Northwind Field', bundleId: 'com.northwind.field' } },
+    ] }]]);
+
+    const reached = await appStoreProvidersFor('org_northwind');
+
+    expect(reached.map(r => ('error' in r ? [r.app, r.error] : [r.app, r.provider.app.appId]))).toEqual([
+      ['com.northwind.field', '1000000002'],
+      ['com.northwind.field.dev', '1000000001'],
+    ]);
+    await expect(appStoreProviderFor('org_northwind', { sourceSlug: 'northwind-ios' })).rejects.toThrow('That covers 2 apps; name one: app-store:com.northwind.field, app-store:com.northwind.field.dev.');
+    expect((await appStoreProviderFor('org_northwind', { sourceSlug: 'com.northwind.field.dev' })).app.name).toBe('Northwind Field (dev)');
+  });
+
+  it('says a source names no app, rather than skipping it', async () => {
+    state.sources = [{ ...IOS, config: {} }];
+    const reached = await appStoreProvidersFor('org_northwind');
+
+    expect(reached).toEqual([{ slug: 'northwind-ios', app: null, error: 'The northwind-ios source names no app. Add its bundle IDs in the source\'s settings.' }]);
   });
 
   it('finds the App Store app by its bundle ID', async () => {

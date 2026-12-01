@@ -14,12 +14,13 @@ import type { Action, ReviewCard } from './types';
 import type { AscBetaGroup } from '@/libs/appStoreConnect/client';
 import type { AppStoreProvider } from '@/services/appStores/provider';
 import { z } from 'zod';
+import { appHandle } from '@/libs/appStores/apps';
 
 export const TESTFLIGHT_ADD_BUILD_ACTION_ID = 'app_store.testflight_add_build';
 export const TESTFLIGHT_INVITE_ACTION_ID = 'app_store.testflight_invite';
 
 const groupArg = z.string().trim().min(1).max(200).describe('The TestFlight group, by its id or its name, from app_builds.');
-const sourceArg = z.string().optional().describe('The App Store source, when the workspace has more than one.');
+const sourceArg = z.string().optional().describe('The app, by its bundle ID, when the workspace has more than one app.');
 
 type TestFlight = NonNullable<AppStoreProvider['testflight']>;
 
@@ -104,7 +105,7 @@ export const testflightAddBuildAction: Action<typeof addBuildInput> = {
   async execute(ctx, input) {
     const { provider, testflight, group } = await testflightFor(ctx.orgId, input.source, input.group);
     await testflight.groupBuild(group.id, input.build.trim(), true);
-    return { added: true, source: provider.source.slug, build: input.build.trim(), groupId: group.id, line: `Added build ${input.build.trim()} to TestFlight group ${group.name}.` };
+    return { added: true, source: appHandle(provider.store, provider.app.identifier), build: input.build.trim(), groupId: group.id, line: `Added build ${input.build.trim()} to TestFlight group ${group.name}.` };
   },
   async undo(ctx, input, result) {
     const groupId = typeof result?.groupId === 'string' ? result.groupId : input.group;
@@ -167,7 +168,7 @@ export const testflightInviteAction: Action<typeof inviteInput> = {
   async execute(ctx, input) {
     const { provider, testflight, group } = await testflightFor(ctx.orgId, input.source, input.group);
     const { testerId, existing } = await testflight.invite(group.id, { email: input.email.trim(), firstName: input.first_name, lastName: input.last_name });
-    return { invited: true, source: provider.source.slug, testerId, groupId: group.id, existing, line: existing ? `Added ${input.email.trim()}, already a tester, to TestFlight group ${group.name}.` : `Invited ${input.email.trim()} to TestFlight group ${group.name}.` };
+    return { invited: true, source: appHandle(provider.store, provider.app.identifier), testerId, groupId: group.id, existing, line: existing ? `Added ${input.email.trim()}, already a tester, to TestFlight group ${group.name}.` : `Invited ${input.email.trim()} to TestFlight group ${group.name}.` };
   },
   async undo(ctx, input, result) {
     const testerId = typeof result?.testerId === 'string' ? result.testerId : null;

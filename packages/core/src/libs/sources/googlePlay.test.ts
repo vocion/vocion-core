@@ -30,18 +30,18 @@ describe('the Google Play connector', () => {
   });
 
   it('gets a token, finds the app among those the account sees, and reads its reviews', async () => {
-    const r = await inspectGooglePlay({ config: { packageName: 'com.northwind.field' }, credentials: CREDS }, { fetch: fakePlay([
+    const r = await inspectGooglePlay({ config: { packageNames: ['com.northwind.field'] }, credentials: CREDS }, { fetch: fakePlay([
       [REPORTING, 200, { apps: [{ name: 'apps/com.northwind.field', packageName: 'com.northwind.field', displayName: 'Northwind Field' }] }],
       [REVIEWS, 200, { reviews: [] }],
     ]) });
 
-    expect(r.checks.map(c => [c.key, c.ok])).toEqual([['apps', true], ['app', true], ['reviews', true]]);
-    expect(r.checks.find(c => c.key === 'reviews')?.detail).toBe('No reviews written or changed in the last week, which is all Play\'s API returns.');
+    expect(r.checks.map(c => [c.key, c.ok])).toEqual([['apps', true], ['app:com.northwind.field', true], ['reviews:com.northwind.field', true]]);
+    expect(r.checks.find(c => c.key === 'reviews:com.northwind.field')?.detail).toBe('No reviews written or changed in the last week, which is all Play\'s API returns.');
     expect(r.error).toBeNull();
   });
 
   it('says Google refused the service account, and stops there', async () => {
-    const r = await inspectGooglePlay({ config: { packageName: 'com.northwind.field' }, credentials: CREDS }, { fetch: fakePlay([], [400, { error: 'invalid_grant', error_description: 'Invalid JWT Signature.' }]) });
+    const r = await inspectGooglePlay({ config: { packageNames: ['com.northwind.field'] }, credentials: CREDS }, { fetch: fakePlay([], [400, { error: 'invalid_grant', error_description: 'Invalid JWT Signature.' }]) });
 
     expect(r.authorized).toBe(false);
     expect(r.checks).toHaveLength(1);
@@ -49,24 +49,24 @@ describe('the Google Play connector', () => {
   });
 
   it('still reads reviews when only the Reporting API is off, and names it', async () => {
-    const r = await inspectGooglePlay({ config: { packageName: 'com.northwind.field' }, credentials: CREDS }, { fetch: fakePlay([
+    const r = await inspectGooglePlay({ config: { packageNames: ['com.northwind.field'] }, credentials: CREDS }, { fetch: fakePlay([
       [REPORTING, 403, { error: { code: 403, message: 'Google Play Developer Reporting API has not been used in project 100000000001 before or it is disabled.' } }],
       [REVIEWS, 200, { reviews: [{ reviewId: 'gp:1' }] }],
     ]) });
 
-    expect(r.checks.map(c => [c.key, c.ok])).toEqual([['apps', false], ['reviews', true]]);
+    expect(r.checks.map(c => [c.key, c.ok])).toEqual([['apps', false], ['reviews:com.northwind.field', true]]);
     expect(r.error).toMatch(/Reporting API has not been used/);
   });
 
   it('refuses a package name that is not one, without calling Play with it', async () => {
-    const r = await inspectGooglePlay({ config: { packageName: '../admin' }, credentials: CREDS }, { fetch: fakePlay([[REPORTING, 200, { apps: [] }]]) });
+    const r = await inspectGooglePlay({ config: { packageNames: ['../admin'] }, credentials: CREDS }, { fetch: fakePlay([[REPORTING, 200, { apps: [] }]]) });
 
-    expect(r.checks.find(c => c.key === 'reviews')).toMatchObject({ ok: false, detail: '"../admin" is not an Android package name, like com.example.app.' });
+    expect(r.checks.find(c => c.key === 'reviews:../admin')).toMatchObject({ ok: false, detail: '"../admin" is not an Android package name, like com.example.app.' });
   });
 
   it('files each review with its rating, language, version and reply as filters', async () => {
     const docs: IngestDoc[] = [];
-    const ctx = { sourceId: 1, orgId: 'org_northwind', config: { packageName: 'com.northwind.field' }, credentials: CREDS };
+    const ctx = { sourceId: 1, orgId: 'org_northwind', config: { packageNames: ['com.northwind.field'] }, credentials: CREDS };
     for await (const doc of syncGooglePlayReviews(ctx, { fetch: fakePlay([
       [REPORTING, 200, { apps: [{ packageName: 'com.northwind.field', displayName: 'Northwind Field' }] }],
       [REVIEWS, 200, { reviews: [{ reviewId: 'gp:1', authorName: 'Field Tech', comments: [
@@ -89,7 +89,7 @@ describe('the Google Play connector', () => {
 
   it('labels reviews with the package name when the app\'s name cannot be read', async () => {
     const docs: IngestDoc[] = [];
-    for await (const doc of syncGooglePlayReviews({ sourceId: 1, orgId: 'org_northwind', config: { packageName: 'com.northwind.field' }, credentials: CREDS }, { fetch: fakePlay([
+    for await (const doc of syncGooglePlayReviews({ sourceId: 1, orgId: 'org_northwind', config: { packageNames: ['com.northwind.field'] }, credentials: CREDS }, { fetch: fakePlay([
       [REPORTING, 403, { error: { message: 'disabled' } }],
       [REVIEWS, 200, { reviews: [{ reviewId: 'gp:1', comments: [{ userComment: { text: 'ok', starRating: 4 } }] }] }],
     ]) })) {
