@@ -1,0 +1,37 @@
+{
+  "name": "Vocion",
+  "logo": "logo.png",
+  "colors": {
+    "background": "#0B1020",
+    "accent": "#7D8CFF",
+    "text": "#FFFFFF",
+    "subtitle": "#F6F2EB",
+    "muted": "#697386",
+    "line": "#1B2547"
+  },
+  "fonts": {
+    "bold": "fonts/Outfit-SemiBold.ttf",
+    "regular": "fonts/Inter-Medium.ttf"
+  },
+  "voice": {
+    "id": "SAz9YHcvj6GT2YYXdXww",
+    "name": "River",
+    "model": "eleven_v3"
+  },
+  "copy": {
+    "cardFooter": "vocion.ai",
+    "cardEyebrow": null,
+    "tone": "Plain and direct, for the people who run a team's work. Say what the agents do for them, not how they are built. Short sentences, no hype.",
+    "rules": [
+      "Vocion is one word with a capital V. The logo sets it in capitals; lines and captions never do.",
+      "Vocion is said VO-shun (rhymes with lotion). In a beat's spoken text write it \"Votion\" (never \"Vo-shun\", which the voice gets wrong) and give that beat a transcript that spells it Vocion, so captions and Slate subtitles read correctly.",
+      "Say Org (capital O) for a company's account, as the app does.",
+      "Vocion is open source. Say so plainly; don't call it free."
+    ],
+    "neverSay": []
+  },
+  "music": {
+    "release": "Original dark imperial orchestral march for a short software release announcement: a menacing minor-key theme in heavy low brass (trombones, tubas, French horns), militaristic snare and pounding timpani, a driving low-string ostinato, cold and commanding, the feel of a vast fleet arriving, around 100 BPM, powerful but held back enough that a spoken voiceover sits clearly on top. Instrumental only, no vocals, no choir, no sound effects, short ominous brass intro, steady marching energy, final heavy chord.",
+    "demo": "Original dark cinematic orchestral bed for a software walkthrough: a brooding minor-key ostinato in low strings and contrabassoon, muted horns and low brass stating a slow imperial motif, soft martial snare and distant timpani, tense and controlled, around 85 BPM, never loud, unobtrusive so a spoken voiceover sits clearly on top. Instrumental only, no vocals, no choir, no sound effects, no big hits, low ominous intro, quiet unresolved ending."
+  }
+}
