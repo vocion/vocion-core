@@ -9,7 +9,7 @@ rating, reply, storefront, language and app version.
 |---|---|---|
 | Connector kind | `app-store-connect` | `google-play` |
 | Credential platform | `app-store-connect`: a team API key (plus a vendor number for sales) | `google-play`: a service account (plus a reports bucket for installs, ratings and earnings) |
-| One source is | one app, by bundle ID | one app, by package name |
+| One source is | the team's apps it names, by bundle ID (an app and its dev build, say) | the account's apps it names, by package name |
 | A sync files | every review, with its developer reply | the reviews Play returns: those written or changed in the last week |
 | Deleted reviews | dropped by the weekly full pass | kept as last read (see below) |
 
@@ -39,10 +39,12 @@ three apps has one credential and three sources per store.
    number** (Reports in the top bar opens Payments and Financial Reports; the
    Vendor # is top left, under the team name), which downloads and
    proceeds are read by; without it, `app_sales` reads ratings only.
-3. **Add an App Store Connect source** with the app's **bundle ID**
-   (`com.example.app`), on App Store Connect → the app → App Information.
+3. **Add an App Store Connect source** with the apps' **bundle IDs**
+   (`com.example.app, com.example.app.dev`), on App Store Connect → the app →
+   App Information. Once the key is saved, the form lists the apps it sees
+   to tick instead (on Change settings, or a second connection).
 4. **Test connection.** It checks that Apple accepts the key, lists the apps
-   the key sees, finds the bundle ID among them, and reads one review.
+   the key sees, finds each bundle ID among them, and reads a review of each.
    Read-only.
 
 Each request is signed with a new 15-minute token (Apple refuses one that
@@ -74,8 +76,9 @@ on the next call.
    installs, ratings and earnings are read. Google can take up to a day to
    open the bucket to a newly invited service account; until then Test
    connection says so on the reports check.
-5. **Add a Google Play source** with the app's **package name**
-   (`com.example.app`), shown under its name in Play Console.
+5. **Add a Google Play source** with the apps' **package names**
+   (`com.example.app, com.example.app.dev`), shown under each app's name in
+   Play Console; ticked from a list once the service account is saved.
 6. **Test connection.** It gets a token for the service account, lists the
    apps it sees through the Reporting API, and reads the app's reviews
    through the Android Publisher API. Each check names the API it used, so a
@@ -134,7 +137,7 @@ to an agent holding an app store source:
 |---|---|
 | `reviewId` | `reviewId` on the review document |
 | `reply` | the public reply, plain text: at most 350 characters on Google Play, 5,970 on the App Store |
-| `source` | the review document's source, when the workspace has more than one app store source |
+| `source` | the review's app, `app-store:<bundle ID>` or `google-play:<package name>` (the review document's `store` and `app`), when the workspace has more than one app |
 
 - **The card** shows the review, the reply there now when there is one (it is
   replaced: both stores keep one reply per review), and the new reply as an
@@ -237,7 +240,7 @@ every one, because it decides what users install.
 | `change` | `pause` (Google Play: halt), `resume`, `complete` (everyone, now), or `share` (Google Play only) |
 | `fraction` | for `share`: the new share of users, 0 to 1 |
 | `reason` | why, in a sentence shown on the card |
-| `source` | when the workspace has more than one app store source |
+| `source` | the app, by bundle ID or package name (prefixed `app-store:` / `google-play:` when both stores share it), when the workspace has more than one app |
 
 - A change the store would refuse is refused before it is queued, with the
   reason: a release that is not rolling out, a phased release that has not

@@ -17,12 +17,13 @@ import type { Action, ReviewCard } from './types';
 import type { AppRelease } from '@/libs/appStores/releases';
 import type { AppStoreProvider } from '@/services/appStores/provider';
 import { z } from 'zod';
+import { appHandle } from '@/libs/appStores/apps';
 import { FAMILY_KINDS } from '@/libs/connectors/families';
 
 export const APP_STORE_RELEASE_ACTION_ID = 'app_store.release';
 export const APP_STORE_SUBMIT_ACTION_ID = 'app_store.submit_for_review';
 
-const sourceArg = z.string().optional().describe('The app store source, when the workspace has more than one.');
+const sourceArg = z.string().optional().describe('The app, by its bundle ID or package name (prefixed app-store: or google-play: when both stores use it), when the workspace has more than one app.');
 
 async function lookup(orgId: string, source: string | undefined, releaseId: string): Promise<{ provider: AppStoreProvider; release: AppRelease }> {
   const { appStoreProviderFor, releaseById } = await import('@/services/appStores/provider');
@@ -100,7 +101,7 @@ export const appStoreReleaseAction: Action<typeof releaseInput> = {
     return {
       released: true,
       store: provider.store,
-      source: provider.source.slug,
+      source: appHandle(provider.store, provider.app.identifier),
       release: input.release,
       now: { id: after.id, state: after.state, storeState: after.storeState, track: after.track, rollout: after.rollout },
       line: `${provider.vendor}: released ${nameOf(release)}${input.to_track ? ` to ${input.to_track}` : ''}; it is now ${after.state}${after.track ? ` on ${after.track}` : ''}.`,
@@ -171,7 +172,7 @@ export const appStoreSubmitForReviewAction: Action<typeof submitInput> = {
       throw new Error(refusal);
     }
     const submissionId = await provider.appReview.submit(release);
-    return { submitted: true, source: provider.source.slug, release: input.release, submissionId, line: `Submitted ${nameOf(release)} for App Review.` };
+    return { submitted: true, source: appHandle(provider.store, provider.app.identifier), release: input.release, submissionId, line: `Submitted ${nameOf(release)} for App Review.` };
   },
   async undo(ctx, input, result) {
     const submissionId = typeof result?.submissionId === 'string' ? result.submissionId : null;

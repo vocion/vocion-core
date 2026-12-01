@@ -1,5 +1,7 @@
 /**
- * Google Play connector — one Android app, through a service account.
+ * Google Play connector — the Android apps of one developer account, through a
+ * service account. A source names the apps it reads (`packageNames`: usually
+ * the app and its dev build).
  *
  * A sync files each review as a document, with its star rating, language, app
  * version and developer reply as filters (`libs/retrieval/facets.ts`). Play's
@@ -20,6 +22,7 @@ import type { ReviewedApp } from '@/libs/appStores/reviews';
 import type { PlayDeps } from '@/libs/googlePlay/client';
 import type { IngestDoc } from '@/services/IngestionService';
 import { z } from 'zod';
+import { appIdsOf } from '@/libs/appStores/apps';
 import { reviewDoc } from '@/libs/appStores/reviews';
 import { VendorRequestError } from '@/libs/connectors/vendorHttp';
 import { ANDROID_PUBLISHER_API, checkedPackage, googlePlayCredentialsFrom, PLAY_SCOPES, playReportNames, playRequest, playReviews, searchPlayApps } from '@/libs/googlePlay/client';
@@ -27,11 +30,11 @@ import { InspectInputError } from './inspect';
 
 export const googlePlayConfigSchema = z.object({
   /**
-   * The app's package name, `com.example.app`: its application ID. Its shape
-   * is checked before it goes into a request (`checkedPackage`), with a
-   * sentence saying what a package name looks like.
+   * The apps' package names, `com.example.app` and `com.example.app.dev`:
+   * their application IDs. Each one's shape is checked before it goes into a
+   * request (`checkedPackage`), with a sentence saying what one looks like.
    */
-  packageName: z.string().trim().min(1),
+  packageNames: z.array(z.string().trim().min(1)).min(1),
 });
 
 function check(key: string, label: string, ok: boolean, detail: string | null): ConnectorCheck {
@@ -46,7 +49,7 @@ function messageOf(err: unknown): string {
  * Test connection: Google issues a token for the service account, the account
  * sees the app, and it can read the app's reviews. Read-only. Nothing is saved.
  * @param input - Config and credential, as typed or as vaulted.
- * @param input.config - The source config (`packageName`).
+ * @param input.config - The source config (`packageNames`).
  * @param input.credentials - The credential values.
  * @param deps - The network, injected in tests.
  */
@@ -57,7 +60,7 @@ export async function inspectGooglePlay(input: { config: Record<string, unknown>
   }
   const credentials = parsed.credentials;
   const checks: ConnectorCheck[] = [];
-  const packageName = typeof input.config.packageName === 'string' ? input.config.packageName.trim() : '';
+  const packageNames = appIdsOf(input.config, 'packageNames');
 
   let listed: Array<{ packageName: string; name: string | null }> | null = null;
   try {
@@ -74,22 +77,26 @@ export async function inspectGooglePlay(input: { config: Record<string, unknown>
     checks.push(check('apps', 'Lists the apps the service account sees (Play Developer Reporting API)', false, messageOf(err)));
   }
 
-  if (!packageName) {
-    return { reachable: true, authorized: true, checks, note: 'Add the app\'s package name to check that the service account can read its reviews.', error: checks.some(c => !c.ok) ? checks.filter(c => !c.ok).map(c => c.detail).join(' ') : null };
+  if (packageNames.length === 0) {
+    return { reachable: true, authorized: true, checks, note: 'Add the apps\' package names to check that the service account can read their reviews.', error: checks.some(c => !c.ok) ? checks.filter(c => !c.ok).map(c => c.detail).join(' ') : null };
   }
-  if (listed && listed.length > 0) {
-    const app = listed.find(a => a.packageName === packageName);
-    checks.push(check('app', `Finds ${packageName}`, Boolean(app), app ? `${app.name ?? packageName}.` : `Not among the apps the service account sees.`));
+  for (const packageName of packageNames) {
+    if (listed && listed.length > 0) {
+      const app = listed.find(a => a.packageName === packageName);
+      checks.push(check(`app:${packageName}`, `Finds ${packageName}`, Boolean(app), app ? `${app.name ?? packageName}.` : `Not among the apps the service account sees.`));
+    }
+    try {
+      const url = `${ANDROID_PUBLISHER_API}/applications/${encodeURIComponent(checkedPackage(packageName))}/reviews?maxResults=1`;
+      const body = await playRequest<{ reviews?: unknown[] } | null>(credentials, { url, scope: PLAY_SCOPES.publisher, what: `${packageName}'s reviews` }, deps);
+      const count = body?.reviews?.length ?? 0;
+      checks.push(check(`reviews:${packageName}`, `Reads ${packageName}'s reviews (Android Publisher API)`, true, count > 0 ? 'At least one review from the last week.' : 'No reviews written or changed in the last week, which is all Play\'s API returns.'));
+    } catch (err) {
+      checks.push(check(`reviews:${packageName}`, `Reads ${packageName}'s reviews (Android Publisher API)`, false, messageOf(err)));
+    }
   }
-  try {
-    const url = `${ANDROID_PUBLISHER_API}/applications/${encodeURIComponent(checkedPackage(packageName))}/reviews?maxResults=1`;
-    const body = await playRequest<{ reviews?: unknown[] } | null>(credentials, { url, scope: PLAY_SCOPES.publisher, what: 'the app\'s reviews' }, deps);
-    const count = body?.reviews?.length ?? 0;
-    checks.push(check('reviews', 'Reads the app\'s reviews (Android Publisher API)', true, count > 0 ? 'At least one review from the last week.' : 'No reviews written or changed in the last week, which is all Play\'s API returns.'));
-  } catch (err) {
-    checks.push(check('reviews', 'Reads the app\'s reviews (Android Publisher API)', false, messageOf(err)));
-  }
+  // The bucket is the developer account's, one for every app: reading it once checks the access.
   if (credentials.reportsBucket) {
+    const packageName = packageNames[0]!;
     try {
       const names = await playReportNames(credentials, `stats/installs/installs_${packageName}_`, deps);
       checks.push(check('reports', `Reads the reports bucket ${credentials.reportsBucket}`, true, names.length > 0 ? `${names.length} monthly installs file${names.length === 1 ? '' : 's'} for ${packageName}.` : `No installs files for ${packageName} yet.`));
@@ -112,7 +119,7 @@ export async function inspectGooglePlay(input: { config: Record<string, unknown>
 }
 
 /**
- * The reviews Play returns for the source's app (the last week's), as documents.
+ * The reviews Play returns for each of the source's apps (the last week's), as documents.
  * @param ctx - The run.
  * @param deps - The network, injected in tests.
  * @yields {IngestDoc} One document per review.
@@ -123,29 +130,29 @@ export async function* syncGooglePlayReviews(ctx: SourceContext, deps?: PlayDeps
     throw new Error(parsed.message);
   }
   const config = googlePlayConfigSchema.parse(ctx.config);
-  // The app's name only labels the documents, and needs a second API, so a
-  // failure to read it leaves the package name in its place.
-  const name = await searchPlayApps(parsed.credentials, deps)
-    .then(apps => apps.find(a => a.packageName === config.packageName)?.name ?? null)
-    .catch(() => null);
-  const app: ReviewedApp = { store: 'google-play', appId: config.packageName, identifier: config.packageName, name };
-  for await (const review of playReviews(parsed.credentials, config.packageName, deps)) {
-    ctx.onProgress?.({ kind: 'fetched', uri: `review:${review.id}` });
-    yield reviewDoc(review, app);
+  // The apps' names only label the documents, and need a second API, so a
+  // failure to read them leaves the package names in their place.
+  const listed = await searchPlayApps(parsed.credentials, deps).catch(() => []);
+  for (const packageName of config.packageNames) {
+    const app: ReviewedApp = { store: 'google-play', appId: packageName, identifier: packageName, name: listed.find(a => a.packageName === packageName)?.name ?? null };
+    for await (const review of playReviews(parsed.credentials, packageName, deps)) {
+      ctx.onProgress?.({ kind: 'fetched', uri: `review:${review.id}` });
+      yield reviewDoc(review, app);
+    }
   }
 }
 
 export const googlePlayConnector: SourceConnector<typeof googlePlayConfigSchema> = {
   slug: 'google-play',
   name: 'Google Play',
-  description: 'An Android app on Google Play: its reviews and ratings, filed and searchable, plus releases, vitals and sales read live. Connects with a service account.',
+  description: 'Your Android apps on Google Play (an app and its dev build, say): their reviews and ratings, filed and searchable, plus releases, vitals and sales read live. Connects with a service account.',
   icon: 'Smartphone',
   category: 'engineering',
   brand: 'googleplay',
   authKind: 'apikey',
   configSchema: googlePlayConfigSchema,
   windowedListing: true,
-  inspectNote: 'Gets a token for the service account, lists the apps it sees, and reads one review. Read-only. Nothing is saved.',
+  inspectNote: 'Gets a token for the service account, lists the apps it sees, and reads a review of each app named. Read-only. Nothing is saved.',
   recordNoun: () => ({ one: 'review', other: 'reviews' }),
 
   async inspect({ config, credentials }) {

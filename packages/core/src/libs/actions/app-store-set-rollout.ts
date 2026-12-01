@@ -16,6 +16,7 @@ import type { Action, ReviewCard } from './types';
 import type { AppRelease, RolloutChange } from '@/libs/appStores/releases';
 import type { AppStoreProvider } from '@/services/appStores/provider';
 import { z } from 'zod';
+import { appHandle } from '@/libs/appStores/apps';
 import { FAMILY_KINDS } from '@/libs/connectors/families';
 
 export const APP_STORE_SET_ROLLOUT_ACTION_ID = 'app_store.set_rollout';
@@ -25,7 +26,7 @@ const rolloutInput = z.object({
   change: z.enum(['pause', 'resume', 'complete', 'share']).describe('pause (Google Play: halt), resume, complete (everyone, now; cannot be taken back), or share (Google Play only: a larger share of users).'),
   fraction: z.number().gt(0).lt(1).optional().describe('For share: the new share of users, 0 to 1 (0.5 for half). Play cannot go back to a smaller one.'),
   reason: z.string().max(400).optional().describe('Why, in a sentence a person reads on the card: "crash-free users fell from 99.6% to 97.1% since 1.4 reached 20%".'),
-  source: z.string().optional().describe('The app store source, when the workspace has more than one.'),
+  source: z.string().optional().describe('The app, by its bundle ID or package name (prefixed app-store: or google-play: when both stores use it), when the workspace has more than one app.'),
 });
 
 type Input = z.infer<typeof rolloutInput>;
@@ -135,7 +136,7 @@ export const appStoreSetRolloutAction: Action<typeof rolloutInput> = {
     return {
       changed: true,
       store: provider.store,
-      source: provider.source.slug,
+      source: appHandle(provider.store, provider.app.identifier),
       release: input.release,
       change: input.change,
       from: before.rollout ? { state: before.rollout.state, fraction: before.rollout.fraction } : null,

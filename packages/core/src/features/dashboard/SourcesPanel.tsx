@@ -33,6 +33,7 @@ import {
   describeMissingFields,
   fieldValuesFromConfig,
   initialFieldValues,
+  splitListInput,
 } from '@/libs/sources/configFields';
 import { withArticle } from '@/utils/withArticle';
 import { addConnectorWithCredential, ConnectCredential, credentialInputsFor, failedAttempts, initialCredentialDraft, invalidCredentialLabels, missingCredentialLabels } from './ConnectByLogin';
@@ -1649,6 +1650,30 @@ function SourceConfigInput({ field, value, onChange, onChangeKey, loginChoices }
         </span>
         {helpText}
       </label>
+    );
+  }
+
+  if (loginChoices && loginChoices.length > 0 && field.type === 'stringArray') {
+    // Several things the key reaches (an app and its dev build): ticked, not typed.
+    const picked = splitListInput(value);
+    const choices = [...loginChoices, ...picked.filter(v => !loginChoices.some(choice => choice.value === v)).map(v => ({ value: v, label: v }))];
+    return (
+      <fieldset className="block" data-testid={`login-choices-${field.key}`}>
+        <legend>{labelText}</legend>
+        <div className="mt-1.5 space-y-1.5">
+          {choices.map(choice => (
+            <label key={choice.value} className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={picked.includes(choice.value)}
+                onChange={e => onChange(e.target.checked ? [...picked, choice.value] : picked.filter(v => v !== choice.value))}
+              />
+              {choice.label}
+            </label>
+          ))}
+        </div>
+        <span className="mt-1 block text-xs text-muted-foreground">Everything the saved key sees. Tick each one this connection reads.</span>
+      </fieldset>
     );
   }
 

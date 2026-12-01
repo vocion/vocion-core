@@ -35,26 +35,44 @@ describe('the App Store Connect connector', () => {
   });
 
   it('checks the key, finds the app among those it sees, and reads a review', async () => {
-    const r = await inspectAppStoreConnect({ config: { bundleId: 'com.northwind.field' }, credentials: CREDS }, { fetch: fakeApple([
+    const r = await inspectAppStoreConnect({ config: { bundleIds: ['com.northwind.field'] }, credentials: CREDS }, { fetch: fakeApple([
       ['/v1/apps/1000000002/customerReviews', 200, { data: [{ type: 'customerReviews', id: 'r-2', attributes: { createdDate: '2026-11-20T10:00:00-08:00' } }] }],
       ['/v1/apps', 200, APPS],
     ]) });
 
-    expect(r.checks.map(c => [c.key, c.ok])).toEqual([['key', true], ['apps', true], ['app', true], ['reviews', true]]);
-    expect(r.checks.find(c => c.key === 'app')?.detail).toBe('Northwind Field, Apple ID 1000000002.');
-    expect(r.checks.find(c => c.key === 'reviews')?.detail).toBe('Latest review written 2026-11-20.');
+    expect(r.checks.map(c => [c.key, c.ok])).toEqual([['key', true], ['apps', true], ['app:com.northwind.field', true], ['reviews:com.northwind.field', true]]);
+    expect(r.checks.find(c => c.key === 'app:com.northwind.field')?.detail).toBe('Northwind Field, Apple ID 1000000002.');
+    expect(r.checks.find(c => c.key === 'reviews:com.northwind.field')?.detail).toBe('Latest review written 2026-11-20.');
     expect(r.error).toBeNull();
   });
 
+  it('checks each app the source names: the app and its dev build', async () => {
+    const r = await inspectAppStoreConnect({ config: { bundleIds: ['com.northwind.field', 'com.northwind.field.dev'] }, credentials: CREDS }, { fetch: fakeApple([
+      ['/v1/apps/1000000002/customerReviews', 200, { data: [{ type: 'customerReviews', id: 'r-2', attributes: { createdDate: '2026-11-20T10:00:00-08:00' } }] }],
+      ['/v1/apps/1000000001/customerReviews', 200, { data: [] }],
+      ['/v1/apps', 200, APPS],
+    ]) });
+
+    expect(r.checks.map(c => [c.key, c.ok])).toEqual([
+      ['key', true],
+      ['apps', true],
+      ['app:com.northwind.field', true],
+      ['reviews:com.northwind.field', true],
+      ['app:com.northwind.field.dev', true],
+      ['reviews:com.northwind.field.dev', true],
+    ]);
+    expect(r.checks.find(c => c.key === 'reviews:com.northwind.field.dev')?.detail).toBe('No reviews yet.');
+  });
+
   it('names the apps the key does see when the bundle ID is not one of them', async () => {
-    const r = await inspectAppStoreConnect({ config: { bundleId: 'com.northwind.other' }, credentials: CREDS }, { fetch: fakeApple([['/v1/apps', 200, APPS]]) });
+    const r = await inspectAppStoreConnect({ config: { bundleIds: ['com.northwind.other'] }, credentials: CREDS }, { fetch: fakeApple([['/v1/apps', 200, APPS]]) });
 
     expect(r.checks.find(c => c.key === 'apps')?.detail).toBe('2 apps: Northwind Field (dev) (com.northwind.field.dev), Northwind Field (com.northwind.field).');
     expect(r.error).toBe('The key sees no app with bundle ID com.northwind.other.');
   });
 
   it('says the key was refused, and stops there', async () => {
-    const r = await inspectAppStoreConnect({ config: { bundleId: 'com.northwind.field' }, credentials: CREDS }, { fetch: fakeApple([['/v1/apps', 401, { status: '401', detail: 'Provide a properly configured and signed bearer token.' }]]) });
+    const r = await inspectAppStoreConnect({ config: { bundleIds: ['com.northwind.field'] }, credentials: CREDS }, { fetch: fakeApple([['/v1/apps', 401, { status: '401', detail: 'Provide a properly configured and signed bearer token.' }]]) });
 
     expect(r.authorized).toBe(false);
     expect(r.checks).toHaveLength(1);
@@ -63,7 +81,7 @@ describe('the App Store Connect connector', () => {
 
   it('files each review with its rating, storefront and reply as filters', async () => {
     const docs: IngestDoc[] = [];
-    const ctx = { sourceId: 1, orgId: 'org_northwind', config: { bundleId: 'com.northwind.field' }, credentials: CREDS };
+    const ctx = { sourceId: 1, orgId: 'org_northwind', config: { bundleIds: ['com.northwind.field'] }, credentials: CREDS };
     for await (const doc of syncAppStoreReviews(ctx, { fetch: fakeApple([['/v1/apps/1000000002/customerReviews', 200, REVIEWS], ['/v1/apps', 200, APPS]]) })) {
       docs.push(doc);
     }
@@ -82,11 +100,11 @@ describe('the App Store Connect connector', () => {
 
   it('fails a sync whose bundle ID the key does not see, saying what to check', async () => {
     const run = async () => {
-      for await (const _doc of syncAppStoreReviews({ sourceId: 1, orgId: 'org_northwind', config: { bundleId: 'com.northwind.other' }, credentials: CREDS }, { fetch: fakeApple([['/v1/apps', 200, { data: [] }]]) })) {
+      for await (const _doc of syncAppStoreReviews({ sourceId: 1, orgId: 'org_northwind', config: { bundleIds: ['com.northwind.other'] }, credentials: CREDS }, { fetch: fakeApple([['/v1/apps', 200, { data: [] }]]) })) {
         // drained
       }
     };
 
-    await expect(run()).rejects.toThrow('The App Store Connect key sees no app with bundle ID com.northwind.other. Check the bundle ID on the source, and that the key\'s role reaches the app.');
+    await expect(run()).rejects.toThrow('The App Store Connect key sees no app with bundle ID com.northwind.other. Check the bundle IDs on the source, and that the key\'s role reaches the app.');
   });
 });

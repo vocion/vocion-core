@@ -950,25 +950,29 @@ export const CONFIG_FIELDS: Record<string, ConfigField[]> = {
   // account reads the default `{subdomain}.zendesk.com`.
   'zendesk': [],
 
-  // One app per source; the credential names the account (`docs/guides/app-stores.md`).
+  // Every app the key reaches that the workspace reads: usually an app and its
+  // dev build. The credential names the account (`docs/guides/app-stores.md`).
+  // Once a key is saved, the form ticks apps off the list the key sees.
   'app-store-connect': [
     {
-      key: 'bundleId',
-      label: 'Bundle ID',
-      type: 'text',
+      key: 'bundleIds',
+      label: 'Bundle IDs',
+      type: 'stringArray',
       required: true,
-      placeholder: 'com.example.app',
-      help: 'The app\'s bundle ID, on App Store Connect → the app → App Information.',
+      choicesFromLogin: true,
+      placeholder: 'com.example.app, com.example.app.dev',
+      help: 'Each app this connection reads, the app and its dev build say, separated by commas. A bundle ID is on App Store Connect → the app → App Information.',
     },
   ],
   'google-play': [
     {
-      key: 'packageName',
-      label: 'Package name',
-      type: 'text',
+      key: 'packageNames',
+      label: 'Package names',
+      type: 'stringArray',
       required: true,
-      placeholder: 'com.example.app',
-      help: 'The app\'s package name (application ID), shown under its name in Play Console.',
+      choicesFromLogin: true,
+      placeholder: 'com.example.app, com.example.app.dev',
+      help: 'Each app this connection reads, the app and its dev build say, separated by commas. A package name (application ID) is shown under the app\'s name in Play Console.',
     },
   ],
 

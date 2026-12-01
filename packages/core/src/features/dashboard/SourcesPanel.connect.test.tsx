@@ -198,6 +198,31 @@ describe('the add form puts the credential inside it', () => {
     await expect.element(page.getByTestId('connect-paste-steps').getByText(/name the key Vocion/)).toBeVisible();
   });
 
+  it('with a key saved, ticks the apps it sees off a list, and saves every one ticked on the one connection', async () => {
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input).startsWith('/rpc/sources/login-choices?connector=app-store-connect')
+      ? new Response(JSON.stringify({ choices: [
+          { value: 'com.northwind.field', label: 'Northwind Field (com.northwind.field)' },
+          { value: 'com.northwind.field.dev', label: 'Northwind Field (dev) (com.northwind.field.dev)' },
+        ] }), { status: 200 })
+      : realFetch(input, init)));
+    addConnector.mockResolvedValue({ sourceId: 9, firstSync: 'started' });
+    await render(<SourcesPanel connectInfo={{ 'app-store-connect': { providerLabel: null, loggedInAs: null, stored: { kind: 'paste', account: null, hint: '…KEY1', revealable: true }, lastAttempt: null } }} />);
+    await page.getByRole('button', { name: 'Connect App Store Connect' }).click();
+
+    const picker = page.getByTestId('login-choices-bundleIds');
+
+    await expect.element(picker.getByText('Everything the saved key sees. Tick each one this connection reads.')).toBeVisible();
+
+    await picker.getByRole('checkbox', { name: 'Northwind Field (com.northwind.field)' }).click();
+    await picker.getByRole('checkbox', { name: 'Northwind Field (dev) (com.northwind.field.dev)' }).click();
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+
+    await vi.waitFor(() => expect(addConnector).toHaveBeenCalledTimes(1));
+
+    expect(addConnector.mock.calls[0]![0]).toMatchObject({ connector: 'app-store-connect', config: { bundleIds: ['com.northwind.field', 'com.northwind.field.dev'] }, credential: { keepStored: true } });
+  });
+
   it('says a value of the wrong shape is wrong, under its box, and holds Connect until it is fixed', async () => {
     await render(<SourcesPanel connectInfo={{}} />);
     await page.getByRole('button', { name: 'Connect App Store Connect' }).click();

@@ -1,7 +1,8 @@
 /**
- * App Store Connect connector — one iOS app, through a team API key.
+ * App Store Connect connector — the iOS apps of one team, through its API key.
  *
- * A sync files each of the app's customer reviews as a document, with its
+ * A source names the apps it reads (`bundleIds`: usually the app and its dev
+ * build), all reached by the one key. A sync files each app's customer reviews as a document, with its
  * star rating, storefront and developer reply as filters
  * (`libs/retrieval/facets.ts`), so "one-star reviews with no reply" is one
  * query. The first run reads every review; later runs read the ones written
@@ -20,17 +21,19 @@ import type { ReviewedApp } from '@/libs/appStores/reviews';
 import type { IngestDoc } from '@/services/IngestionService';
 import { z } from 'zod';
 import { appStoreConnectCredentialsFrom, ascRequest, ascReviews, ascSalesDay, findAscApp, listAscApps } from '@/libs/appStoreConnect/client';
+import { appIdsOf } from '@/libs/appStores/apps';
 import { reviewDoc } from '@/libs/appStores/reviews';
 import { VendorRequestError } from '@/libs/connectors/vendorHttp';
 import { InspectInputError } from './inspect';
 
 export const appStoreConnectConfigSchema = z.object({
   /**
-   * The app's bundle ID, `com.example.app`: the same identifier the build
-   * uses. Its shape is not checked here: a bundle ID the key does not see is
-   * reported by Test connection and by the sync, naming the apps it does see.
+   * The apps' bundle IDs, `com.example.app` and `com.example.app.dev`: the
+   * identifiers the builds use. Their shape is not checked here: a bundle ID
+   * the key does not see is reported by Test connection and by the sync,
+   * naming the apps it does see.
    */
-  bundleId: z.string().trim().min(1),
+  bundleIds: z.array(z.string().trim().min(1)).min(1),
 });
 
 /** An incremental run re-reads a day before its watermark, for clock skew and slow indexing on Apple's side. */
@@ -48,7 +51,7 @@ function messageOf(err: unknown): string {
  * Test connection: the key signs and is accepted, it sees the app, and it can
  * read the app's reviews. Read-only. Nothing is saved.
  * @param input - Config and credential, as typed or as vaulted.
- * @param input.config - The source config (`bundleId`).
+ * @param input.config - The source config (`bundleIds`).
  * @param input.credentials - The credential values.
  * @param deps - The network, injected in tests.
  */
@@ -72,30 +75,34 @@ export async function inspectAppStoreConnect(input: { config: Record<string, unk
   const listed = apps.slice(0, 10).map(app => `${app.name ?? app.bundleId} (${app.bundleId})`).join(', ');
   checks.push(check('apps', 'Lists the apps the key sees', apps.length > 0, apps.length > 0 ? `${apps.length} app${apps.length === 1 ? '' : 's'}: ${listed}${apps.length > 10 ? ', …' : ''}.` : 'The key sees no apps. Give it a role with access to the app (Admin covers every read and write).'));
 
-  const bundleId = typeof input.config.bundleId === 'string' ? input.config.bundleId.trim() : '';
-  if (!bundleId) {
-    return { reachable: true, authorized: true, checks, note: 'Add the app\'s bundle ID to check that the key sees that app and can read its reviews.', error: null };
+  const bundleIds = appIdsOf(input.config, 'bundleIds');
+  if (bundleIds.length === 0) {
+    return { reachable: true, authorized: true, checks, note: 'Add the apps\' bundle IDs to check that the key sees them and can read their reviews.', error: null };
   }
-  const app = apps.find(a => a.bundleId === bundleId) ?? await findAscApp(credentials, bundleId, deps).catch(() => null);
-  if (!app) {
-    const detail = `The key sees no app with bundle ID ${bundleId}.`;
-    checks.push(check('app', `Finds ${bundleId}`, false, detail));
-    return { reachable: true, authorized: true, checks, note: null, error: detail };
+  const found: Array<{ id: string; sku: string | null }> = [];
+  for (const bundleId of bundleIds) {
+    const app = apps.find(a => a.bundleId === bundleId) ?? await findAscApp(credentials, bundleId, deps).catch(() => null);
+    if (!app) {
+      checks.push(check(`app:${bundleId}`, `Finds ${bundleId}`, false, `The key sees no app with bundle ID ${bundleId}.`));
+      continue;
+    }
+    found.push(app);
+    checks.push(check(`app:${bundleId}`, `Finds ${bundleId}`, true, `${app.name ?? bundleId}, Apple ID ${app.id}.`));
+    try {
+      const page = await ascRequest<AscPage>(credentials, { path: `/v1/apps/${encodeURIComponent(app.id)}/customerReviews`, query: { 'sort': '-createdDate', 'limit': 1, 'fields[customerReviews]': 'createdDate,rating' }, what: `${bundleId}'s reviews` }, deps);
+      const latest = page?.data?.[0]?.attributes?.createdDate;
+      checks.push(check(`reviews:${bundleId}`, `Reads ${bundleId}'s reviews`, true, typeof latest === 'string' ? `Latest review written ${latest.slice(0, 10)}.` : 'No reviews yet.'));
+    } catch (err) {
+      checks.push(check(`reviews:${bundleId}`, `Reads ${bundleId}'s reviews`, false, messageOf(err)));
+    }
   }
-  checks.push(check('app', `Finds ${bundleId}`, true, `${app.name ?? bundleId}, Apple ID ${app.id}.`));
-
-  try {
-    const page = await ascRequest<AscPage>(credentials, { path: `/v1/apps/${encodeURIComponent(app.id)}/customerReviews`, query: { 'sort': '-createdDate', 'limit': 1, 'fields[customerReviews]': 'createdDate,rating' }, what: 'the app\'s reviews' }, deps);
-    const latest = page?.data?.[0]?.attributes?.createdDate;
-    checks.push(check('reviews', 'Reads the app\'s reviews', true, typeof latest === 'string' ? `Latest review written ${latest.slice(0, 10)}.` : 'The app has no reviews yet.'));
-  } catch (err) {
-    checks.push(check('reviews', 'Reads the app\'s reviews', false, messageOf(err)));
-  }
-  if (credentials.vendorNumber) {
+  // The sales report is the vendor's, one for every app: one app found is enough to check it.
+  const first = found[0];
+  if (credentials.vendorNumber && first) {
     // Three days back: a day Apple has surely made its report for.
     const date = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
     try {
-      const day = await ascSalesDay(credentials, credentials.vendorNumber, { id: app.id, sku: app.sku }, date, deps);
+      const day = await ascSalesDay(credentials, credentials.vendorNumber, { id: first.id, sku: first.sku }, date, deps);
       checks.push(check('sales', `Reads the sales report for vendor ${credentials.vendorNumber}`, true, day ? `${date}: ${day.downloads ?? 0} downloads, ${day.updates ?? 0} updates.` : `No report for ${date} yet.`));
     } catch (err) {
       checks.push(check('sales', `Reads the sales report for vendor ${credentials.vendorNumber}`, false, messageOf(err)));
@@ -112,7 +119,7 @@ export async function inspectAppStoreConnect(input: { config: Record<string, unk
 }
 
 /**
- * The reviews of the source's app, as documents.
+ * The reviews of each of the source's apps, as documents.
  * @param ctx - The run.
  * @param deps - The network, injected in tests.
  * @yields {IngestDoc} One document per review.
@@ -123,26 +130,28 @@ export async function* syncAppStoreReviews(ctx: SourceContext, deps?: AscDeps): 
     throw new Error(parsed.message);
   }
   const config = appStoreConnectConfigSchema.parse(ctx.config);
-  const found = await findAscApp(parsed.credentials, config.bundleId, deps);
-  if (!found) {
-    throw new Error(`The App Store Connect key sees no app with bundle ID ${config.bundleId}. Check the bundle ID on the source, and that the key's role reaches the app.`);
-  }
-  const app: ReviewedApp = { store: 'app-store', appId: found.id, identifier: found.bundleId, name: found.name };
   const since = ctx.since ? new Date(ctx.since.getTime() - SINCE_OVERLAP_MS) : null;
-  const reviews = ascReviews(parsed.credentials, found.id, {
-    since,
-    onTruncated: () => ctx.onProgress?.({ kind: 'error', message: 'Stopped after 500 pages of reviews; the rest are read on the next run.' }),
-  }, deps);
-  for await (const review of reviews) {
-    ctx.onProgress?.({ kind: 'fetched', uri: `review:${review.id}` });
-    yield reviewDoc(review, app);
+  for (const bundleId of config.bundleIds) {
+    const found = await findAscApp(parsed.credentials, bundleId, deps);
+    if (!found) {
+      throw new Error(`The App Store Connect key sees no app with bundle ID ${bundleId}. Check the bundle IDs on the source, and that the key's role reaches the app.`);
+    }
+    const app: ReviewedApp = { store: 'app-store', appId: found.id, identifier: found.bundleId, name: found.name };
+    const reviews = ascReviews(parsed.credentials, found.id, {
+      since,
+      onTruncated: () => ctx.onProgress?.({ kind: 'error', message: `Stopped after 500 pages of ${bundleId}'s reviews; the rest are read on the next run.` }),
+    }, deps);
+    for await (const review of reviews) {
+      ctx.onProgress?.({ kind: 'fetched', uri: `review:${review.id}` });
+      yield reviewDoc(review, app);
+    }
   }
 }
 
 export const appStoreConnectConnector: SourceConnector<typeof appStoreConnectConfigSchema> = {
   slug: 'app-store-connect',
   name: 'App Store Connect',
-  description: 'An iOS app on the App Store: its reviews and ratings, filed and searchable, plus releases, TestFlight builds, crashes and sales read live. Connects with a team API key.',
+  description: 'Your iOS apps on the App Store (an app and its dev build, say): their reviews and ratings, filed and searchable, plus releases, TestFlight builds, crashes and sales read live. Connects with a team API key.',
   icon: 'Smartphone',
   category: 'engineering',
   brand: 'appstore',
@@ -150,7 +159,7 @@ export const appStoreConnectConnector: SourceConnector<typeof appStoreConnectCon
   configSchema: appStoreConnectConfigSchema,
   // Weekly: picks up replies written in App Store Connect and drops reviews Apple removed.
   defaultReconcileCron: '0 5 * * 0',
-  inspectNote: 'Checks the key, lists the apps it sees, and reads one review. Read-only. Nothing is saved.',
+  inspectNote: 'Checks the key, lists the apps it sees, and reads a review of each app named. Read-only. Nothing is saved.',
   recordNoun: () => ({ one: 'review', other: 'reviews' }),
 
   async inspect({ config, credentials }) {

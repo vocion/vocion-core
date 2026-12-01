@@ -14,6 +14,7 @@ import type { AppRelease } from '@/libs/appStores/releases';
 import type { AppStoreProvider } from '@/services/appStores/provider';
 import { z } from 'zod';
 import { APP_STORE_NOTES_MAX } from '@/libs/appStoreConnect/client';
+import { appHandle } from '@/libs/appStores/apps';
 import { FAMILY_KINDS } from '@/libs/connectors/families';
 
 export const APP_STORE_RELEASE_NOTES_ACTION_ID = 'app_store.set_release_notes';
@@ -22,7 +23,7 @@ const notesInput = z.object({
   release: z.string().trim().min(1).max(200).describe('The release\'s id, from app_releases.'),
   language: z.string().trim().min(2).max(20).describe('The language, as the store names it: en-US, pt-BR.'),
   text: z.string().max(APP_STORE_NOTES_MAX).describe('The "What\'s New", plain text. Google Play takes at most 500 characters, the App Store 4,000. Say what changed for the user, not how it was built.'),
-  source: z.string().optional().describe('The app store source, when the workspace has more than one.'),
+  source: z.string().optional().describe('The app, by its bundle ID or package name (prefixed app-store: or google-play: when both stores use it), when the workspace has more than one app.'),
 });
 
 type Input = z.infer<typeof notesInput>;
@@ -99,7 +100,7 @@ export const appStoreSetReleaseNotesAction: Action<typeof notesInput> = {
       throw new Error(length);
     }
     const previous = await provider.setReleaseNotes(release, input.language, input.text);
-    return { set: true, source: provider.source.slug, release: input.release, language: input.language, previous, line: `Set the ${input.language} What's New of ${release.version ?? release.builds.join(', ')} on ${provider.vendor}.` };
+    return { set: true, source: appHandle(provider.store, provider.app.identifier), release: input.release, language: input.language, previous, line: `Set the ${input.language} What's New of ${release.version ?? release.builds.join(', ')} on ${provider.vendor}.` };
   },
   async undo(ctx, input, result) {
     const previous = typeof result?.previous === 'string' ? result.previous : '';
