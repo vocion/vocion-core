@@ -6189,7 +6189,10 @@ export const ticketHandoffSchema = pgTable(
     sourceSlug: text('source_slug').notNull(),
     /** `open` until its ticket is solved, closed or gone, or its create was refused for good; then `closed`. */
     status: text('status').default('open').notNull(),
-    /** The end user who tapped the card, by the caller app's own id. The ticket's requester. */
+    /**
+     * Who the ticket is for, its requester: the end user who tapped the card, by the caller app's own id, or
+     * `member:<Vocion user id>` for a workspace member's test from the dashboard (`libs/actions/zendesk-create-ticket.ts`).
+     */
     callerId: text('caller_id').notNull(),
     /** Sent as the Idempotency-Key, and part of the ticket's external id. */
     idempotencyKey: text('idempotency_key').notNull(),

@@ -110,7 +110,25 @@ function requesterAmong(users: UserSummary[], matchedBy: string): number | null 
   if (users.length === 0) {
     return null;
   }
-  return users.reduce((first, user) => (user.id < first.id ? user : first)).id;
+  return firstMadeOf(users).id;
+}
+
+/**
+ * The user with the lowest id (the first made) among these, so every tap
+ * picks the same one. Only called with at least one user.
+ * @param users - The users a lookup matched, never empty.
+ */
+function firstMadeOf(users: UserSummary[]): UserSummary {
+  return users.reduce(lowerIdOf);
+}
+
+/**
+ * Whichever of two users has the lower id.
+ * @param first - One user.
+ * @param second - The other.
+ */
+function lowerIdOf(first: UserSummary, second: UserSummary): UserSummary {
+  return second.id < first.id ? second : first;
 }
 
 /**
@@ -191,8 +209,8 @@ async function usersByEmail(credentials: ZendeskCredentials, email: string, deps
  * fresh one, which finds the user once search shows it. An accepted create
  * leaves the account with two end users for that email.
  *
- * The caller's id and email are never blank here: the only caller is a card
- * tap, whose caller `CardCallerSchema` (`libs/actions/cardRunnable.ts`) trims
+ * The caller's id and email are never blank here: this is only called for an
+ * end user's tap, whose caller `CardCallerSchema` (`libs/actions/cardRunnable.ts`) trims
  * and requires, with a valid email.
  * @param credentials - The client.
  * @param caller - The end user who tapped the card.
@@ -212,17 +230,64 @@ export async function requesterIdFor(credentials: ZendeskCredentials, caller: Ac
   if (byEmail !== null) {
     return byEmail;
   }
+  return createEndUser(credentials, { name: caller.name, email: caller.email, external_id: caller.id, role: REQUESTER_ROLE }, deps);
+}
+
+/**
+ * Make a new Zendesk end user with POST /api/v2/users and answer its id.
+ * Only ever a create: no existing user is changed by it.
+ * @param credentials - The client.
+ * @param user - The user to make, as Zendesk's `user` object.
+ * @param deps - Injected for tests.
+ */
+async function createEndUser(credentials: ZendeskCredentials, user: Record<string, string>, deps: ZendeskDeps): Promise<number> {
   const made = await zendeskRequest(credentials, {
     path: '/api/v2/users',
     scopes: HANDOFF_SCOPES,
     method: 'POST',
-    body: JSON.stringify({ user: { name: caller.name, email: caller.email, external_id: caller.id, role: REQUESTER_ROLE } }),
+    body: JSON.stringify({ user }),
   }, deps);
   const id = (made.user as { id?: unknown } | undefined)?.id;
   if (typeof id !== 'number') {
     throw new ZendeskError('Zendesk answered POST /api/v2/users without a user id, so there is no requester to file the ticket for.', null);
   }
   return id;
+}
+
+/**
+ * The Zendesk user a workspace member's TEST ticket is filed for, when the
+ * member opened it from the Vocion dashboard to try the hand-off
+ * (`zendesk.create_ticket` with no end user's tap behind it).
+ *
+ * It differs from `requesterIdFor` in two ways, both because the person is
+ * staff and the ticket is marked as a test:
+ *   - a Zendesk agent or admin is NOT refused here. The people who test a
+ *     hand-off are usually agents in that same Zendesk, and Zendesk's Tickets
+ *     API says "requesters can also be agents in your Zendesk Support
+ *     instance" (developer.zendesk.com/api-reference/ticketing/tickets/tickets/,
+ *     Requesters and submitters). That page does not say the same of the
+ *     `admin` role in so many words; if Zendesk ever refuses one, the ticket
+ *     create answers a 4xx and the hand-off stops as ZENDESK_REFUSED with no
+ *     ticket (`services/handoff/ticketHandoff.ts`). The matched user is only
+ *     read, exactly as for an end user: nothing changes their role, name or
+ *     external id.
+ *   - the lookup is by exact email alone. A member's id is Vocion's own user
+ *     id, a different set of ids from the calling app's end users, so it is
+ *     never looked up or stored as a Zendesk external id, where it could
+ *     collide with one of them.
+ *
+ * When nobody has that email, a new end user is made from the member's name
+ * and email, the same create an end user's first tap makes.
+ * @param credentials - The client.
+ * @param member - The workspace member: their Vocion user id, name and email.
+ * @param deps - Injected for tests.
+ */
+export async function memberRequesterIdFor(credentials: ZendeskCredentials, member: ActionCaller, deps: ZendeskDeps = {}): Promise<number> {
+  const matches = await usersByEmail(credentials, member.email, deps);
+  if (matches.length > 0) {
+    return firstMadeOf(matches).id;
+  }
+  return createEndUser(credentials, { name: member.name, email: member.email, role: REQUESTER_ROLE }, deps);
 }
 
 /**

@@ -7,8 +7,12 @@
  * conversation), and this schema checks them before they are used. Everything
  * else comes from outside the model:
  *   - the requester is the end user who tapped (`ctx.caller`, set by
- *     `run_workspace_card` or `talk_to_a_person`), so the action refuses to run
- *     without one;
+ *     `run_workspace_card` or `talk_to_a_person`);
+ *   - with no end user behind the run, the requester is the signed-in
+ *     workspace member who ran it from the Vocion dashboard, and the ticket is
+ *     marked as a test (`workspaceMemberTesting` below). That is how the people
+ *     who set a workspace up try the hand-off without the calling app. A run
+ *     with neither person is refused;
  *   - the tags and subject prefix come from the zendesk source's `tickets`
  *     settings (`libs/zendesk/ticketSettings.ts`);
  *   - the conversation is the one the tap came from (`ctx.origin`).
@@ -18,16 +22,24 @@
  *
  * The credential is the workspace's source with slug `zendesk` (`sourceSlug`).
  */
-import type { Action } from './types';
+import type { Action, ActionCaller, ActionContext } from './types';
 import { z } from 'zod';
 import { zendeskCredentialsFrom } from '@/libs/zendesk/client';
 import { helpCenterSettingsFrom, resolveHelpCenterTarget } from '@/libs/zendesk/helpCenterSettings';
 import { zendeskTicketSettingsSchema } from '@/libs/zendesk/ticketSettings';
 import { handOffToTicket, isRetryableHandoffFailure, sourceConfigFor } from '@/services/handoff/ticketHandoff';
 import { CardCallerSchema } from './cardRunnable';
+import { personDeciding } from './review-decline';
 
 /** The slug of the source whose credential and settings this action uses. */
 export const ZENDESK_TICKET_SOURCE_SLUG = 'zendesk';
+
+/**
+ * In front of a workspace member's Vocion user id wherever a hand-off names who it is for (`ticket_handoff.caller_id`).
+ * It keeps a member's test apart from an end user's hand-off in that table, and keeps a member's id from ever
+ * equalling an id the calling app gave one of its end users.
+ */
+export const MEMBER_CALLER_PREFIX = 'member:';
 
 export const zendeskCreateTicketInput = z.object({
   /** The ticket's subject, as the agent wrote it. The source's prefix goes in front. */
@@ -56,10 +68,43 @@ export async function zendeskTopicGuide(orgId: string): Promise<string | null> {
   return `topic: exactly one of ${names.map(name => JSON.stringify(name)).join(', ')}, the one closest to what the end user needs. If none of them fits, write a short topic of your own; the ticket then gets the workspace's fallback topic tag.`;
 }
 
+/**
+ * The signed-in workspace member who ran this, as the person a TEST ticket is
+ * filed for, or null when no member did.
+ *
+ * WHY this exists. A ticket is filed for the person who asked, and from the
+ * calling app that is the end user it names on the tap. From the Vocion
+ * dashboard there is no end user: the person pressing the button is someone
+ * who works in the workspace and wants to see the hand-off work. Their own
+ * name and email are the honest requester, and the hand-off marks the ticket
+ * as a test (`TicketHandoffInput.memberTest`) so support can tell it apart.
+ *
+ * WHO counts. The person who approved the run, else the person whose own turn
+ * proposed it (`personDeciding`: never an agent, a token or the system), and
+ * only when they are a member of the Org this workspace belongs to. The
+ * membership lookup is the tenant boundary: an id from anywhere else gets null.
+ * A member with no name on their profile is filed under their email. Their id
+ * comes back as `member:<Vocion user id>` (`MEMBER_CALLER_PREFIX`).
+ * @param ctx - The run's context.
+ */
+export async function workspaceMemberTesting(ctx: ActionContext): Promise<ActionCaller | null> {
+  const personId = personDeciding(ctx);
+  if (!personId) {
+    return null;
+  }
+  const [{ accountOfWorkspace }, { getMemberProfile }] = await Promise.all([import('@/services/branding/OrgBrandService'), import('@/services/adoption/AdoptionService')]);
+  const profile = await getMemberProfile(await accountOfWorkspace(ctx.orgId), personId);
+  const email = profile?.email?.trim();
+  if (!email) {
+    return null;
+  }
+  return { id: `${MEMBER_CALLER_PREFIX}${personId}`, name: profile?.name?.trim() || email, email };
+}
+
 export const zendeskCreateTicketAction: Action<typeof zendeskCreateTicketInput> = {
   id: 'zendesk.create_ticket',
   name: 'Create a Zendesk ticket',
-  description: 'Hand the conversation to a person: open one Zendesk ticket for the end user who tapped, with a subject, a summary for the person who picks it up, and a topic. A conversation gets one open ticket: tapping again while it is unsolved returns the same ticket. Runs only from an end user\'s tap: a card (run_workspace_card) or Talk to a person (talk_to_a_person).',
+  description: 'Hand the conversation to a person: open one Zendesk ticket for the end user who tapped, with a subject, a summary for the person who picks it up, and a topic. A conversation gets one open ticket: tapping again while it is unsolved returns the same ticket. Runs from an end user\'s tap: a card (run_workspace_card) or Talk to a person (talk_to_a_person). A signed-in workspace member can also run it from the Vocion dashboard to test the hand-off: that ticket is filed under the member\'s own name and email and is always marked [TEST] and tagged vocion-test.',
   inputSchema: zendeskCreateTicketInput,
   cardRunnable: { callerSchema: CardCallerSchema, inputGuide: zendeskTopicGuide },
   // Busy or unreachable Zendesk: the ticket may or may not exist, but a repeat
@@ -69,8 +114,10 @@ export const zendeskCreateTicketAction: Action<typeof zendeskCreateTicketInput> 
   external: true,
   sourceSlug: ZENDESK_TICKET_SOURCE_SLUG,
   async execute(ctx, input) {
-    if (!ctx.caller) {
-      throw new Error('zendesk.create_ticket runs only from an end user\'s tap (run_workspace_card or talk_to_a_person), because the ticket is filed for that person.');
+    const memberTesting = ctx.caller ? null : await workspaceMemberTesting(ctx);
+    const requester = ctx.caller ?? memberTesting;
+    if (!requester) {
+      throw new Error('zendesk.create_ticket runs from an end user\'s tap (run_workspace_card or talk_to_a_person), or from a signed-in workspace member\'s own run as a test, because the ticket is filed for that person. This run has neither.');
     }
     const conversationId = ctx.origin?.conversationId;
     if (typeof conversationId !== 'number') {
@@ -100,7 +147,8 @@ export const zendeskCreateTicketAction: Action<typeof zendeskCreateTicketInput> 
       orgId: ctx.orgId,
       conversationId,
       sourceSlug: ZENDESK_TICKET_SOURCE_SLUG,
-      caller: ctx.caller,
+      caller: requester,
+      memberTest: memberTesting !== null,
       ticket: input,
       credentials: credentials.credentials,
       settings: tickets.data,

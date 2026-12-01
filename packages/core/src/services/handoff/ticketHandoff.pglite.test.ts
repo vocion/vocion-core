@@ -314,6 +314,77 @@ describe('handOffToTicket', () => {
   });
 });
 
+describe('handOffToTicket for a workspace member\'s test', () => {
+  const MEMBER = { id: 'member:usr-lili', name: 'Lili Example', email: 'lili@northwind.example' };
+  const PRODUCTION_SETTINGS = zendeskTicketSettingsSchema.parse({ topicTags: { billing: 'billing_queue' }, fallbackTopicTag: 'else', tags: ['vocion'] });
+
+  it('files the ticket for the member even though they are a Zendesk agent, marked [TEST] and tagged vocion-test on a workspace with no test marking of its own', async () => {
+    const conversationId = await newConversation();
+    const fake = zendesk({
+      [SEARCH]: [{ status: 200, body: { users: [{ id: 8, role: 'agent', email: 'lili@northwind.example' }] } }],
+      [TICKETS]: [{ status: 200, body: { tickets: [] } }, { status: 201, body: { ticket: { id: 61, status: 'new' } } }],
+    });
+
+    const done = await handOffToTicket(tap(conversationId, fake, freshClient(), { caller: MEMBER, memberTest: true, settings: PRODUCTION_SETTINGS }));
+
+    expect(done).toMatchObject({ ticketId: 61, created: true });
+    expect(creates(fake)).toHaveLength(1);
+
+    const sent = JSON.parse(String(creates(fake)[0]!.init.body)).ticket;
+
+    expect(sent).toMatchObject({ subject: '[TEST] Card not charging', requester_id: 8, tags: ['billing_queue', 'vocion', 'vocion-test'] });
+    // The agent's Zendesk account is only read: no user is made or changed.
+    expect(fake.sentTo(USERS)).toHaveLength(0);
+    expect(await openHandoffFor(ORG, conversationId)).toMatchObject({ callerId: 'member:usr-lili', ticketId: 61 });
+  });
+
+  it('still refuses an end user\'s tap that matches the same Zendesk agent', async () => {
+    const conversationId = await newConversation();
+    const fake = zendesk({
+      [SEARCH]: [{ status: 200, body: { users: [{ id: 8, role: 'agent', email: 'lili@northwind.example' }] } }],
+      [TICKETS]: [{ status: 200, body: { tickets: [] } }, { status: 201, body: { ticket: { id: 62, status: 'new' } } }],
+    });
+
+    const failed = await handOffToTicket(tap(conversationId, fake, freshClient(), { caller: MEMBER, settings: PRODUCTION_SETTINGS })).catch((error: unknown) => error);
+
+    expect(failed).toMatchObject({ code: 'REQUESTER_NOT_END_USER', retryable: false });
+    expect(creates(fake)).toHaveLength(0);
+  });
+
+  it('refuses a second member\'s test in a conversation whose test ticket is still open, and creates nothing more', async () => {
+    const conversationId = await newConversation();
+    const credentials = freshClient();
+    const fake = zendesk({
+      [SEARCH]: [{ status: 200, body: { users: [{ id: 8, role: 'agent', email: 'lili@northwind.example' }] } }],
+      [TICKETS]: [{ status: 200, body: { tickets: [] } }, { status: 201, body: { ticket: { id: 64, status: 'new' } } }],
+      '/api/v2/tickets/64': [{ status: 200, body: { ticket: { id: 64, status: 'open' } } }],
+    });
+
+    await handOffToTicket(tap(conversationId, fake, credentials, { caller: MEMBER, memberTest: true }));
+    const other = await handOffToTicket(tap(conversationId, fake, credentials, { caller: { id: 'member:usr-sam', name: 'Sam Parry', email: 'sam@northwind.example' }, memberTest: true })).catch((error: unknown) => error);
+
+    expect(other).toMatchObject({ code: 'CALLER_MISMATCH', retryable: false });
+    expect((other as Error).message).toContain('a different person');
+    expect(creates(fake)).toHaveLength(1);
+  });
+
+  it('gives the member the same ticket back on a second run while it is unsolved', async () => {
+    const conversationId = await newConversation();
+    const credentials = freshClient();
+    const fake = zendesk({
+      [SEARCH]: [{ status: 200, body: { users: [{ id: 8, role: 'agent', email: 'lili@northwind.example' }] } }],
+      [TICKETS]: [{ status: 200, body: { tickets: [] } }, { status: 201, body: { ticket: { id: 63, status: 'new' } } }],
+      '/api/v2/tickets/63': [{ status: 200, body: { ticket: { id: 63, status: 'open' } } }],
+    });
+
+    await handOffToTicket(tap(conversationId, fake, credentials, { caller: MEMBER, memberTest: true }));
+    const again = await handOffToTicket(tap(conversationId, fake, credentials, { caller: MEMBER, memberTest: true }));
+
+    expect(again).toMatchObject({ ticketId: 63, created: false });
+    expect(creates(fake)).toHaveLength(1);
+  });
+});
+
 describe('conversationForTicket', () => {
   it('finds the conversation a ticket was opened for', async () => {
     const conversationId = await newConversation();

@@ -19,6 +19,11 @@ import type { z } from 'zod';
  * Supplied by the calling app on `run_workspace_card` or `talk_to_a_person`
  * and by nothing else — never by a model, never read from a card's or a
  * written request's input (`libs/actions/cardRunnable.ts` holds the decision).
+ *
+ * One action also uses this shape for a person who is NOT an end user:
+ * `zendesk.create_ticket` builds one for the workspace member testing it from
+ * the dashboard (`workspaceMemberTesting`), with id `member:<Vocion user id>`.
+ * That one never travels as `ctx.caller`.
  */
 export type ActionCaller = {
   /** The caller app's own id for the person. */
