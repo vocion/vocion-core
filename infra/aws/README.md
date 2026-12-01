@@ -220,7 +220,10 @@ sudo VOCION_APP_IMAGE=<registry>/<repository>:<commit> bash /opt/vocion/infra/aw
 `pull-app-image.sh` logs in to ECR with the instance role, pulls with three
 tries, refuses an image built for a different `NEXT_PUBLIC_APP_URL`, and tags
 it `vocion-app:latest`. A failed pull stops the deploy before migrations, with
-the old containers still serving. `bootstrap.sh` takes the same variable. Pass
+the old containers still serving. Before it pulls, it removes the repository's
+older images, keeping the running one (`vocion-app:latest`, also the rollback)
+and the one being pulled, so a box holds two app images rather than every one
+it has pulled. `KEEP_OLD_APP_IMAGES=1` skips that. `bootstrap.sh` takes the same variable. Pass
 the ref the image was built from, so the migrations match it. The CI job, IAM
 and ECR setup are in
 [docs/deployment/parent-project-pattern.md](../../docs/deployment/parent-project-pattern.md#build-the-app-image-in-ci-the-box-only-pulls-it).

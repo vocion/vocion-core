@@ -21,6 +21,11 @@
 # Next bakes NEXT_PUBLIC_APP_URL into the client bundle, so an image built for
 # another environment would send every sign-in to the wrong host.
 #
+# Before pulling, it removes this repository's older images: everything but
+# the image `vocion-app:latest` names (the one running, and the rollback) and
+# the one being pulled. So a box keeps two app images, not every image it has
+# ever pulled. KEEP_OLD_APP_IMAGES=1 skips that.
+#
 # Safe to run twice: pulling and tagging the same image again changes nothing.
 # A failed pull exits non-zero and leaves the running containers alone.
 
@@ -66,12 +71,35 @@ if [[ "${registry_host}" =~ ${ecr_host_pattern} ]]; then
   fi
 fi
 
+# Every deploy pulls a new image of about 2 GB, and nothing removed the old
+# ones: on 2026-11-30 app.vocion.ai's box held 52 of them (80 GB), its disk
+# was full, and a deploy failed with "no space left on device". `docker rmi`
+# without -f won't remove an image a container still uses, and dangling
+# layers go with `image prune`, which only takes images nothing names.
+if [ "${KEEP_OLD_APP_IMAGES:-}" != "1" ]; then
+  repository="${image%@*}"
+  case "${repository##*/}" in *:*) repository="${repository%:*}" ;; esac
+  keep_id=$(docker image inspect --format '{{.Id}}' vocion-app:latest 2>/dev/null || true)
+  pulling_id=$(docker image inspect --format '{{.Id}}' "${image}" 2>/dev/null || true)
+  removed=0
+  while read -r ref id; do
+    case "${ref}" in "" | *:"<none>") continue ;; esac
+    if [ -n "${id}" ] && { [ "${id}" = "${keep_id}" ] || [ "${id}" = "${pulling_id}" ]; }; then
+      continue
+    fi
+    if docker rmi "${ref}" >/dev/null 2>&1; then removed=$((removed + 1)); fi
+  done < <(docker image ls --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' "${repository}" 2>/dev/null || true)
+  docker image prune -f >/dev/null 2>&1 || true
+  [ "${removed}" -eq 0 ] || log "removed ${removed} older image(s) of ${repository}; kept vocion-app:latest"
+fi
+
 # A pull can fail on a network blip; three tries with a pause between them.
 attempt=1
 until docker pull --quiet "${image}" >/dev/null; do
   if [ "${attempt}" -ge 3 ]; then
     log "ERROR: could not pull ${image} after ${attempt} tries."
-    log "  Check that CI pushed this tag and that the box can reach the registry."
+    log "  Check that CI pushed this tag, that the box can reach the registry,"
+    log "  and that Docker's disk has room for it (df -h /var/lib/docker)."
     exit 1
   fi
   log "pull failed (try ${attempt} of 3); retrying in 10s"
