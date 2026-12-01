@@ -10,12 +10,13 @@ import type { Answer } from './fakeZendesk';
 import { describe, expect, it } from 'vitest';
 import { ZendeskError } from './client';
 import { depsFor, FakeZendesk, tokenAnswer } from './fakeZendesk';
-import { createTicket, EMAIL_SEARCH_MAX_PAGES, requesterIdFor, RequesterNotEndUserError, ticketByExternalId, ticketStatus } from './tickets';
+import { createTicket, EMAIL_SEARCH_MAX_PAGES, memberRequesterIdFor, requesterIdFor, RequesterNotEndUserError, ticketByExternalId, ticketStatus } from './tickets';
 
 const TOKENS = '/oauth/tokens';
 const SEARCH = '/api/v2/users/search';
 const USERS = '/api/v2/users';
 const CALLER = { id: 'doc-123', name: 'Pat Example', email: 'pat@example.com' };
+const MEMBER = { id: 'usr-lili', name: 'Lili Example', email: 'lili@northwind.example' };
 
 let clientCount = 0;
 
@@ -182,6 +183,57 @@ describe('requesterIdFor', () => {
     expect(create!.init.method).toBe('POST');
     expect(sentBody(create!)).toEqual({ user: { name: 'Pat Example', email: 'pat@example.com', external_id: 'doc-123', role: 'end-user' } });
     expect(fake.sentTo('/api/v2/users/create_or_update')).toHaveLength(0);
+  });
+});
+
+describe('memberRequesterIdFor', () => {
+  it('files a workspace member\'s test for the Zendesk agent with their email, and changes nothing', async () => {
+    const fake = new FakeZendesk({ [TOKENS]: [tokenAnswer('tok-1')], [SEARCH]: [found({ id: 8, role: 'agent', email: 'Lili@Northwind.example' })] });
+
+    const id = await memberRequesterIdFor(freshClient(), MEMBER, depsFor(fake));
+
+    expect(id).toBe(8);
+    expect(apiMethods(fake)).toEqual(['GET']);
+  });
+
+  it('files it for an admin too', async () => {
+    const fake = new FakeZendesk({ [TOKENS]: [tokenAnswer('tok-1')], [SEARCH]: [found({ id: 3, role: 'admin', email: 'lili@northwind.example' })] });
+
+    expect(await memberRequesterIdFor(freshClient(), MEMBER, depsFor(fake))).toBe(3);
+  });
+
+  it('looks the member up by email alone, never by their Vocion id as an external id', async () => {
+    const fake = new FakeZendesk({ [TOKENS]: [tokenAnswer('tok-1')], [SEARCH]: [found({ id: 8, role: 'agent', email: 'lili@northwind.example' })] });
+
+    await memberRequesterIdFor(freshClient(), MEMBER, depsFor(fake));
+
+    expect(searches(fake)).toEqual([`query=${encodeURIComponent('email:lili@northwind.example')}&per_page=100&page=1`]);
+  });
+
+  it('ignores a user whose email only starts with the member\'s, and picks the first made of several exact matches', async () => {
+    const fake = new FakeZendesk({
+      [TOKENS]: [tokenAnswer('tok-1')],
+      [SEARCH]: [found({ id: 2, role: 'admin', email: 'lili@northwind.example.au' }, { id: 40, role: 'end-user', email: 'lili@northwind.example' }, { id: 8, role: 'agent', email: 'lili@northwind.example' })],
+    });
+
+    expect(await memberRequesterIdFor(freshClient(), MEMBER, depsFor(fake))).toBe(8);
+  });
+
+  it('makes a new end user from the member\'s name and email, with no external id, when nobody has that email', async () => {
+    const fake = new FakeZendesk({
+      [TOKENS]: [tokenAnswer('tok-1')],
+      [SEARCH]: [found()],
+      [USERS]: [{ status: 201, body: { user: { id: 901, role: 'end-user' } } }],
+    });
+
+    const id = await memberRequesterIdFor(freshClient(), MEMBER, depsFor(fake));
+
+    expect(id).toBe(901);
+
+    const [create] = fake.sentTo(USERS);
+
+    expect(create!.init.method).toBe('POST');
+    expect(sentBody(create!)).toEqual({ user: { name: 'Lili Example', email: 'lili@northwind.example', role: 'end-user' } });
   });
 });
 

@@ -251,6 +251,44 @@ host and locale.
   is returned as data for the agent to report. No tool returns text it did not
   read.
 
+## Trying the ticket hand-off from the dashboard
+
+`zendesk.create_ticket` files a ticket for the person who asked. From your own
+app that is the end user your app names on the tap (`run_workspace_card` or
+`talk_to_a_person`, see [Agent tools](agent-tools.md)). In the Vocion dashboard
+there is no end user, so a signed-in member of the workspace's Org who runs the
+action (approves the agent's ticket card in chat or in Review) is the
+requester, and the ticket is marked as a test:
+
+- **Requester:** the member's own name and email, from their Vocion profile.
+  If a Zendesk user already has that exact email, the ticket is filed for that
+  user as is, without the end-user-only check an end user's tap gets, so an
+  agent in your Zendesk can test it ("requesters can also be agents in your
+  Zendesk Support instance",
+  [Zendesk: Tickets, Requesters and submitters](https://developer.zendesk.com/api-reference/ticketing/tickets/tickets/)).
+  No Zendesk user is ever changed. If nobody has that email, a new Zendesk end
+  user is made from the member's name and email.
+- **Subject:** always starts with `[TEST]`, once, in front of the source's own
+  `subjectPrefix` if it has a different one.
+- **Tags:** the source's usual tags plus `vocion-test`. Route or hide these in
+  Zendesk with a trigger or a view on that tag.
+- **Still one open ticket per conversation:** the same member running it again
+  in the same conversation while the ticket is unsolved gets the same ticket
+  back. A different member's run in that conversation is refused until that
+  ticket is solved, the same way a second end user's tap is.
+- **In Vocion's records:** the hand-off names the member as
+  `member:<their Vocion user id>` (`ticket_handoff.caller_id`), so test
+  hand-offs can be told from end users' ones.
+
+The marking is fixed in code (`libs/zendesk/ticketSettings.ts`), not read from
+the source's settings, so a production workspace cannot file a member's test
+as if a real end user had asked. An end user's tap keeps its rules: its ticket
+carries only the source's own prefix and tags, and an end user whose id or
+email matches a Zendesk agent or admin is refused.
+
+A run with neither an end user nor a workspace member behind it (an agent's
+own schedule, an API token) is refused.
+
 ## Limits
 
 These limits are for the OAuth client: Test connection and the tools that use

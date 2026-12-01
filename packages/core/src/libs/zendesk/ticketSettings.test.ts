@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { zendeskConfigSchema } from '@/libs/sources/zendesk';
-import { ticketSubjectFor, ticketTagsFor, topicTagFor, zendeskTicketSettingsSchema } from './ticketSettings';
+import { MEMBER_TEST_TAG, memberTestSubjectFor, memberTestTagsFor, ticketSubjectFor, ticketTagsFor, topicTagFor, zendeskTicketSettingsSchema } from './ticketSettings';
 
 const settings = zendeskTicketSettingsSchema.parse({
   topicTags: { 'Billing': 'billing_queue', 'Lost card': 'cards_queue' },
@@ -41,6 +41,43 @@ describe('ticketSubjectFor', () => {
     const plain = zendeskTicketSettingsSchema.parse({ fallbackTopicTag: 'else' });
 
     expect(ticketSubjectFor(plain, 'Card not charging')).toBe('Card not charging');
+  });
+});
+
+describe('a workspace member\'s test ticket', () => {
+  it('adds the test tag after the usual tags, so a production workspace\'s test still stands apart', () => {
+    const production = zendeskTicketSettingsSchema.parse({ topicTags: { billing: 'billing_queue' }, fallbackTopicTag: 'else', tags: ['vocion'] });
+
+    expect(memberTestTagsFor(production, 'Billing')).toEqual(['billing_queue', 'vocion', MEMBER_TEST_TAG]);
+    expect(MEMBER_TEST_TAG).toBe('vocion-test');
+  });
+
+  it('carries the test tag once when the source already lists it', () => {
+    const tagged = zendeskTicketSettingsSchema.parse({ fallbackTopicTag: 'else', tags: ['vocion-test', 'vocion'] });
+
+    expect(memberTestTagsFor(tagged, 'anything')).toEqual(['else', 'vocion-test', 'vocion']);
+  });
+
+  it('puts [TEST] in front of the subject on a workspace with no prefix of its own', () => {
+    const production = zendeskTicketSettingsSchema.parse({ fallbackTopicTag: 'else' });
+
+    expect(memberTestSubjectFor(production, ' Card not charging ')).toBe('[TEST] Card not charging');
+  });
+
+  it('keeps a single [TEST] on a workspace whose own prefix is already [TEST]', () => {
+    expect(memberTestSubjectFor(settings, 'Card not charging')).toBe('[TEST] Card not charging');
+  });
+
+  it('keeps a single prefix when the workspace wrote its own in another letter case', () => {
+    const lower = zendeskTicketSettingsSchema.parse({ fallbackTopicTag: 'else', subjectPrefix: '[test]' });
+
+    expect(memberTestSubjectFor(lower, 'Card not charging')).toBe('[test] Card not charging');
+  });
+
+  it('keeps the workspace\'s own prefix behind [TEST] when it is a different one', () => {
+    const staging = zendeskTicketSettingsSchema.parse({ fallbackTopicTag: 'else', subjectPrefix: '[STAGING]' });
+
+    expect(memberTestSubjectFor(staging, 'Card not charging')).toBe('[TEST] [STAGING] Card not charging');
   });
 });
 

@@ -28,6 +28,16 @@
  *   Zendesk agent or admin: a staff match stops the hand-off as
  *   REQUESTER_NOT_END_USER and closes the row, changing no one. Subject prefix and
  *   tags come from the source's `tickets` settings, never the model.
+ *
+ * - A WORKSPACE MEMBER'S TEST IS MARKED AS ONE. When the run has no end user
+ *   behind it and a signed-in workspace member ran it from the Vocion
+ *   dashboard (`memberTest`), the ticket is filed for that member, always with
+ *   the `[TEST]` subject prefix and the `vocion-test` tag on top of the
+ *   source's own, so support never mistakes it for a real end user's request.
+ *   For that tap alone the requester may be a Zendesk agent or admin
+ *   (`memberRequesterIdFor`), still without changing any Zendesk user. The
+ *   row names them as `member:<Vocion user id>`, so test hand-offs can be
+ *   told from end users' ones.
  */
 import type { ActionCaller } from '@/libs/actions/types';
 import type { ZendeskCredentials, ZendeskDeps } from '@/libs/zendesk/client';
@@ -38,8 +48,8 @@ import { and, eq, isNull, sql } from 'drizzle-orm';
 import { withAdvisoryLock } from '@/libs/advisoryLock';
 import { db } from '@/libs/DB';
 import { ZendeskError } from '@/libs/zendesk/client';
-import { createTicket, requesterIdFor, RequesterNotEndUserError, ticketByExternalId, ticketStatus, UNSOLVED_TICKET_STATUSES } from '@/libs/zendesk/tickets';
-import { ticketSubjectFor, ticketTagsFor } from '@/libs/zendesk/ticketSettings';
+import { createTicket, memberRequesterIdFor, requesterIdFor, RequesterNotEndUserError, ticketByExternalId, ticketStatus, UNSOLVED_TICKET_STATUSES } from '@/libs/zendesk/tickets';
+import { memberTestSubjectFor, memberTestTagsFor, ticketSubjectFor, ticketTagsFor } from '@/libs/zendesk/ticketSettings';
 import { knowledgeSourceSchema, ticketHandoffSchema } from '@/models/Schema';
 
 /** How many times a tap waits for another hand-off on the same conversation, and how long each wait is. */
@@ -54,7 +64,15 @@ export type TicketHandoffInput = {
   conversationId: number;
   /** The zendesk source's slug. */
   sourceSlug: string;
+  /** Who the ticket is filed for: the end user who tapped, or the workspace member testing (`memberTest`). */
   caller: ActionCaller;
+  /**
+   * True when `caller` is a signed-in workspace member trying the hand-off
+   * from the Vocion dashboard, not an end user of the calling app. The ticket
+   * is then marked as a test (`memberTestSubjectFor`, `memberTestTagsFor`) and
+   * the member may be a Zendesk agent or admin (`memberRequesterIdFor`).
+   */
+  memberTest?: boolean;
   ticket: TicketRequest;
   credentials: ZendeskCredentials;
   settings: ZendeskTicketSettings;
@@ -79,7 +97,7 @@ export type TicketHandoffErrorCode
     | 'ZENDESK_UNAVAILABLE'
   /** Zendesk refused a call outright. Not retryable as is. */
     | 'ZENDESK_REFUSED'
-  /** The conversation's open hand-off was started by a different end user. */
+  /** The conversation's open hand-off was started by a different person (another end user, or another workspace member testing). */
     | 'CALLER_MISMATCH'
   /** The caller matched a Zendesk agent or admin, so no ticket is filed for them. Not retryable. */
     | 'REQUESTER_NOT_END_USER';
@@ -179,7 +197,8 @@ async function handOffUnderLock(input: TicketHandoffInput): Promise<TicketHandof
 }
 
 /**
- * Refuse a tap from a different end user than the one whose hand-off is open,
+ * Refuse a tap from a different person than the one whose hand-off is open
+ * (another end user, or another workspace member testing),
  * so nobody is handed someone else's ticket or files under someone else's name.
  * @param row - The open hand-off row.
  * @param input - The tap.
@@ -187,7 +206,7 @@ async function handOffUnderLock(input: TicketHandoffInput): Promise<TicketHandof
  */
 function refuseOtherCaller(row: HandoffRow, input: TicketHandoffInput): void {
   if (row.callerId !== input.caller.id) {
-    throw new TicketHandoffError('CALLER_MISMATCH', `Conversation ${input.conversationId} already has a hand-off for a different end user, so this tap did not open a ticket.`);
+    throw new TicketHandoffError('CALLER_MISMATCH', `Conversation ${input.conversationId} already has a hand-off for a different person, so this tap did not open a ticket.`);
   }
 }
 
@@ -267,14 +286,15 @@ async function startHandoff(input: TicketHandoffInput): Promise<HandoffRow> {
  * @param deps - Injected for tests.
  */
 async function storeRequestBody(row: HandoffRow, input: TicketHandoffInput, deps: ZendeskDeps): Promise<string> {
-  const requesterId = await zendeskCall(row, true, () => requesterIdFor(input.credentials, input.caller, deps));
+  const memberTest = input.memberTest === true;
+  const requesterId = await zendeskCall(row, true, () => (memberTest ? memberRequesterIdFor(input.credentials, input.caller, deps) : requesterIdFor(input.credentials, input.caller, deps)));
   const body = JSON.stringify({
     ticket: {
-      subject: ticketSubjectFor(input.settings, input.ticket.subject),
+      subject: memberTest ? memberTestSubjectFor(input.settings, input.ticket.subject) : ticketSubjectFor(input.settings, input.ticket.subject),
       comment: { body: input.ticket.summary.trim() },
       requester_id: requesterId,
       status: 'new',
-      tags: ticketTagsFor(input.settings, input.ticket.topic),
+      tags: memberTest ? memberTestTagsFor(input.settings, input.ticket.topic) : ticketTagsFor(input.settings, input.ticket.topic),
       external_id: handoffExternalId(row),
     },
   });
