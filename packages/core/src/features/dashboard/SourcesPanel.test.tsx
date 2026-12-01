@@ -1743,6 +1743,17 @@ describe('testing a connection', () => {
     expect(page.getByRole('button', { name: /Sync now/ }).elements()).toHaveLength(0);
   });
 
+  it('offers Test connection beside Sync now on a source that syncs and can check itself', async () => {
+    stubSourcesApi([{ ...APOLLO_CONNECTORS[0]!, syncless: false }], [], { sources: [apolloRow({ syncless: false })] });
+    renderPanel();
+
+    await page.getByRole('button', { name: /^Apollo/ }).click();
+    const panel = page.getByTestId('manage-panel');
+
+    await expect.element(panel.getByRole('button', { name: 'Sync now' })).toBeVisible();
+    await expect.element(panel.getByRole('button', { name: 'Test connection' })).toBeVisible();
+  });
+
   it('re-tests a connected source on the vaulted credential, with nothing re-pasted', async () => {
     const posts = stubSourcesApi(APOLLO_CONNECTORS, [APOLLO_PROBE], { sources: [apolloRow()] });
     renderPanel();

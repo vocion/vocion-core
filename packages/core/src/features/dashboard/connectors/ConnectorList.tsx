@@ -290,19 +290,19 @@ function ManagePanel(props: ConnectorListProps & { row: ConnectionRow; id: strin
         : source.projectTitle ? <p className="text-[13px] text-muted-foreground">{t('scope_only_project', { name: source.projectTitle })}</p> : null}
       {props.isAdmin && (
         <div className="flex flex-wrap gap-2">
-          {source.syncless
-            ? (
-                <button type="button" onClick={() => props.onTest(source)} disabled={!source.inspectable || needsCredential} className={PILL}>
-                  <Plug className="size-3" aria-hidden />
-                  {t('manage_test')}
-                </button>
-              )
-            : (
-                <button type="button" onClick={() => props.onSync(source)} disabled={props.busy || paused || needsCredential} className={PILL}>
-                  {props.busy ? <Loader2 className="size-3 animate-spin" aria-hidden /> : <RefreshCw className="size-3" aria-hidden />}
-                  {props.busy ? t('syncing') : t('manage_sync')}
-                </button>
-              )}
+          {!source.syncless && (
+            <button type="button" onClick={() => props.onSync(source)} disabled={props.busy || paused || needsCredential} className={PILL}>
+              {props.busy ? <Loader2 className="size-3 animate-spin" aria-hidden /> : <RefreshCw className="size-3" aria-hidden />}
+              {props.busy ? t('syncing') : t('manage_sync')}
+            </button>
+          )}
+          {/* A connector that can check itself offers it whether or not it syncs: Test reads with the stored key and saves nothing. */}
+          {(source.syncless || source.inspectable) && (
+            <button type="button" onClick={() => props.onTest(source)} disabled={!source.inspectable || needsCredential} className={PILL}>
+              <Plug className="size-3" aria-hidden />
+              {t('manage_test')}
+            </button>
+          )}
           <button type="button" onClick={() => props.onEdit(source)} className={PILL}>
             <Pencil className="size-3" aria-hidden />
             {t('manage_settings')}
