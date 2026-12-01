@@ -218,7 +218,10 @@ visible on `/dashboard/conversations`). Who answers is the **router's** call
 agent `handles`, its description and its suggestions, a tie goes to the higher `initiative`, and
 nothing convincing means the workspace's lead. The result carries the whole `reply` (no stream),
 `agentSlug` and `agentName`, `routing` — the candidates considered, the chosen slug, `defaulted`,
-one sentence of reason — `conversationId` to continue with, `turnId`, `traceId`, `actions` (anything
+one sentence of reason — `conversationId` to continue with, `turnId`, `createdAt` (when the reply
+was saved, which is when the turn finished, or when it was cut off; Vocion's own chat shows a
+reply at the moment its turn began), `userMessageId` and `userMessageCreatedAt` (the same for your message; both times are
+ISO 8601 in UTC, for showing beside each message), `traceId`, `actions` (anything
 the agent filed for a person, with ids, statuses and inbox links), `url`, and, only when you asked
 for them, `cards`. Pass `agent_slug` to skip the router, `conversation_id` to continue a thread (its
 agent answers, no routing), `title` to name a new one, and `end_user_cards: true` if your app has

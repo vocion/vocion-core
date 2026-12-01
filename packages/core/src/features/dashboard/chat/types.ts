@@ -278,6 +278,12 @@ export type ChatAttachment = {
 export type ChatMessage = {
   /** Persisted row id, once known — the feedback control writes against it. */
   id?: number;
+  /**
+   * When the message was sent (epoch ms), drawn beside it (`messageTime.ts`).
+   * The browser's clock for a turn sent in this tab, the row's `created_at`
+   * after a reload; absent on a turn picked up mid-stream until the next load.
+   */
+  createdAt?: number;
   /** Which model answered this turn (assistant rows, live only — not persisted). */
   model?: TurnModel;
   /** The effort level the turn ran at and what it took (`effort_result`; live only). */

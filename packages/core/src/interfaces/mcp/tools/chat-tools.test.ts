@@ -146,6 +146,9 @@ type Reply = {
   routing: { chosen: string; defaulted: boolean; reason: string; candidates: Array<{ slug: string; score: number }> } | null;
   conversationId: number;
   turnId: number;
+  createdAt: string;
+  userMessageId: number;
+  userMessageCreatedAt: string;
   actions: unknown[];
   url: string;
 };
@@ -257,6 +260,14 @@ describe('ask_workspace', () => {
       expect(msgs.map(m => [m.role, m.content])).toEqual([['user', 'What does the wiki say about our house voice?'], ['assistant', 'The house voice is on /wiki/voice.md.']]);
       expect(msgs[0]!.routingJson).toMatchObject({ chosen: 'wiki-researcher', surface: 'mcp' });
       expect(msgs[1]!.id).toBe(out.turnId);
+
+      // A caller's chat screen shows these beside each bubble (AG-3651), so they
+      // are the saved rows' own times, in UTC, and the question comes before its answer.
+      expect(out.userMessageId).toBe(msgs[0]!.id);
+      expect(out.userMessageCreatedAt).toBe(msgs[0]!.createdAt.toISOString());
+      expect(out.createdAt).toBe(msgs[1]!.createdAt.toISOString());
+      expect(out.createdAt).toMatch(/Z$/);
+      expect(Date.parse(out.userMessageCreatedAt)).toBeLessThanOrEqual(Date.parse(out.createdAt));
     } finally {
       vi.unstubAllEnvs();
       await server.close();
@@ -377,6 +388,11 @@ describe('ask_workspace', () => {
       // `truncated`, not failed: the turn is still running, and both halves
       // are replayed to the model because together they are one answer (#114).
       expect(before[1]!.status).toBe('truncated');
+      // A cut reply still carries its saved time: the row written at the cut, not a later one.
+      expect(out.turnId).toBe(before[1]!.id);
+      expect(out.createdAt).toBe(before[1]!.createdAt.toISOString());
+      expect(out.userMessageId).toBe(before[0]!.id);
+      expect(out.userMessageCreatedAt).toBe(before[0]!.createdAt.toISOString());
 
       finish();
       await vi.waitFor(async () => {

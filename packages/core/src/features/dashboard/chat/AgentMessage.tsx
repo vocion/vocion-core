@@ -33,6 +33,7 @@ import { DoneReceipts } from './decisions/DoneReceipts';
 import { foldNarration, liveWorkIndex, segmentTurn } from './interleave';
 import { classifyDashboardLink, isPlainClick, previewRefFor, remarkLinkAppPaths } from './links';
 import { MessageFeedback } from './MessageFeedback';
+import { formatMessageTime } from './messageTime';
 import { ScratchFold } from './ScratchFold';
 import { SelfUpdateChips } from './SelfUpdateChips';
 import { SuggestionPills } from './SuggestionPills';
@@ -112,6 +113,8 @@ const LINK_ICON: Record<DashboardLinkKind, typeof Bot> = {
 export type AgentMessageProps = {
   message: ChatMessage;
   timestamp?: number;
+  /** The app's language (`useLocale()`, e.g. `fr`), so the header's time reads in the language of the page around it. Defaults to the browser's. */
+  locale?: string;
   /** Display name for the speaker label above the message body. Passed through from ChatShell's active agent. */
   agentName: string;
   onDocumentClick?: (doc: IndexedDocument, num: string) => void;
@@ -206,14 +209,6 @@ export function microcardsOf(own: readonly TurnRecord[], thread: readonly TurnRe
   return out.slice(0, MICROCARDS_SHOWN);
 }
 
-function formatTime(ts: number | undefined): string {
-  if (!ts) {
-    return '';
-  }
-  const d = new Date(ts);
-  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
-
 /**
  * Memoized: during streaming only the LAST message's object identity
  * changes per flush (ChatShell's reducer replaces just that element),
@@ -294,7 +289,7 @@ function turnEndingMarker(status: ChatMessage['status']): string | null {
   return null;
 }
 
-export const AgentMessage = memo(({ message, timestamp, agentName, onShowSources, onDigDeeper, onCitationClick, streaming = false, activity, onFeedback, via, viaReason, opener, writer, onOpenArtifact, onBuildCard, conversationId, pageRecord, docked, latest = false, threadRecords, onSuggestion }: AgentMessageProps) => {
+export const AgentMessage = memo(({ message, timestamp, locale, agentName, onShowSources, onDigDeeper, onCitationClick, streaming = false, activity, onFeedback, via, viaReason, opener, writer, onOpenArtifact, onBuildCard, conversationId, pageRecord, docked, latest = false, threadRecords, onSuggestion }: AgentMessageProps) => {
   const elapsed = useElapsed(streaming);
   const settling = useJustEnded(streaming);
   const runs: AgentRun[] = message.runs
@@ -428,7 +423,7 @@ export const AgentMessage = memo(({ message, timestamp, agentName, onShowSources
                   <span className="font-medium text-foreground/85">{writer?.name ?? agentName}</span>
                 </span>
               )}
-          {timestamp && <span className="tracking-normal text-muted-foreground/60 normal-case tabular-nums">{formatTime(timestamp)}</span>}
+          {timestamp !== undefined && <span data-testid="message-time" className="tracking-normal text-muted-foreground normal-case tabular-nums">{formatMessageTime(timestamp, { locale })}</span>}
           {/* The turn's meta sits on the right, one quiet line (polish pass,
               2026-10-23): sources, then the level, model and time. */}
           <span className="flex-1" aria-hidden />

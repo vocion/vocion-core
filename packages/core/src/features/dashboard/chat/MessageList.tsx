@@ -3,7 +3,7 @@
 import type { AgentOption, ChatMessage, ConversationAutonomy } from './types';
 import type { FollowExclude } from '@/libs/chat/turnFollowups';
 import { Quote } from 'lucide-react';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { AgentMessage } from './AgentMessage';
 import { ChatAgentsProvider } from './ChatAgents';
@@ -86,6 +86,8 @@ const NO_AGENTS: readonly AgentOption[] = [];
 export function MessageList({ messages, agentName, ownAgentSlug, streaming = false, activity, onShowSources, onDigDeeper, onCitationClick, blocks = [], onFeedback, autonomy, onOpenArtifact, onBuildCard, onSuggestion, conversationId, pageRecord, docked, agents }: MessageListProps) {
   const speakers = useMemo(() => speakersOf(messages, { slug: ownAgentSlug, name: agentName }, agents), [messages, ownAgentSlug, agentName, agents]);
   const t = useTranslations('Chat');
+  // Message times read in the page's language (`/fr/...` draws "28 nov., 9:04").
+  const locale = useLocale();
   const containerRef = useRef<HTMLDivElement | null>(null);
   // Whether the view should follow the stream. A ref (not state): scroll
   // position changes must never themselves cause a re-render.
@@ -221,13 +223,15 @@ export function MessageList({ messages, agentName, ownAgentSlug, streaming = fal
                           typed words too, when they answered in the composer. */}
                         {msg.decisionAnswer
                           ? <DecisionAnswerLine answer={msg.decisionAnswer} typed={msg.decisionAnswer.via === 'composer' ? msg.content : null} />
-                          : <UserMessage content={msg.content} attachments={msg.attachments} />}
+                          : <UserMessage content={msg.content} attachments={msg.attachments} timestamp={msg.createdAt} locale={locale} />}
                       </>
                     )
                   : (
                       <HandedTo line={msg.routing?.decidedBy === 'handoff' && msg.agentName ? t('handed_to', { name: msg.agentName }) : null} reason={msg.routing?.reason}>
                         <AgentMessage
                           message={msg}
+                          timestamp={msg.createdAt}
+                          locale={locale}
                           agentName={agentName}
                           // A routed turn (`@agent`, `/search`, a delegation) is
                           // attributed, never re-identified: "via <specialist>" (§9.10)
