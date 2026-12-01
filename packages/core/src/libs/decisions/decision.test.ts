@@ -246,3 +246,12 @@ describe('text a synced system escaped', () => {
     expect(plainText('a &notanentity; b')).toBe('a &notanentity; b');
   });
 });
+
+it('tells the agent a failed approved run is that attempt only, so a later ask is put up again (a ticket hand-off, 2026-12-01)', () => {
+  const text = decisionForModel({ id: 12, subject: 'proposal', question: 'Create a ticket', options: [{ id: 'approve', label: 'Allow once', consequence: 'Runs it as you.' }] }, { kind: 'option', optionIds: ['approve'] }, { runId: 12, status: 'failed', error: 'Zendesk could not be reached.' });
+
+  expect(text).toContain('Execution result for ACT-12: failed. Error: Zendesk could not be reached.');
+  expect(text).toContain('never run it again on your own');
+  expect(text).toContain('when the person asks for it again, put it up again for them to approve');
+  expect(text).not.toContain('assume another attempt is authorized');
+});

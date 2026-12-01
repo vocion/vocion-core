@@ -1633,11 +1633,15 @@ async function runAgentDeepInScope(opts: {
       const reply = normalizeAnswerHtml(finalText).trim();
       if (worthCheckingCanDo({ personTurn, refused, handedOff: handOffGuard.stopped, writes: turn.writes, asks: intent.asks, reply, already: canDoRetried })) {
         canDoRetried = true;
-        const { listActions } = await import('@/libs/actions/registry');
+        const { getAction, listActions } = await import('@/libs/actions/registry');
         const { actionInSourceScope } = await import('@/libs/actions/availability');
+        const { cardRunnableOf } = await import('@/libs/actions/cardRunnable');
         const scope = { connectorSources: boundCtx.connectorSources ?? [], sourceKinds: boundCtx.sourceKinds };
         const actions = listActions().filter(a => actionInSourceScope(a, scope)).map(a => ({ id: a.id, line: a.description.split(/(?<=\.)\s/)[0]!.slice(0, 200) }));
-        const claim = await readUnableClaim({ orgId: opts.orgId, message: opts.message, reply, actions });
+        // Counted off the turn's own calls: with none, a failure the reply
+        // speaks of is an earlier turn's, and the read is told so.
+        const triedNothing = toolCallLog.length === 0 && failures.length === 0;
+        const claim = await readUnableClaim({ orgId: opts.orgId, message: opts.message, reply, actions, triedNothing });
         if (claim.claims_unable && claim.action_id) {
           console.warn('agent turn: said it cannot, and has the action; once more', { orgId: opts.orgId, agentSlug: opts.agentSlug, action: claim.action_id, failures: failures.length });
           emit({ type: 'status', label: 'Trying the action it has for this' });
@@ -1645,7 +1649,7 @@ async function runAgentDeepInScope(opts: {
           emit({ type: 'response_delta', delta: '\n\n' });
           await runGraph({
             ...input,
-            messages: continueWith(canDoNudge(claim.action_id, failures), [...input.messages, { role: 'assistant', content: reply }]),
+            messages: continueWith(canDoNudge(claim.action_id, failures, { tool: cardRunnableOf(getAction(claim.action_id)) ? 'recommend_action' : 'propose_action', triedNothing }), [...input.messages, { role: 'assistant', content: reply }]),
           } as typeof input);
         }
       }

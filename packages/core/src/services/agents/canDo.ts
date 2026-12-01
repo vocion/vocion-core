@@ -17,6 +17,11 @@
  *      can't" with a matching action in the turn's catalog
  *      (`turnJudge.readUnableClaim`), runs once more told which action does it
  *      and which steps failed (`canDoNudge`). Never on the reply's words.
+ *
+ * An old failure is not a "can't" either (2026-12-01): a ticket hand-off
+ * failed twice, the cause was fixed, and the same chat kept answering "the
+ * ticket system is failing" without trying. A turn that made no tool call is
+ * read as such (`triedNothing`), and the nudge says to try again now.
  */
 
 /** The harness rule, stated once in every agent's prompt (`services/agents/harness.ts`). */
@@ -60,11 +65,16 @@ export function failedStepsLine(failures: readonly FailedStep[]): string {
  * steps that failed, so the answer is the act or names what broke.
  * @param actionId - The action the catalog has for it.
  * @param failures - The turn's failed tool calls.
+ * @param how - How this turn got here.
+ * @param how.tool - The tool that puts this action up: `recommend_action` for an action that runs from a card the person presses, else `propose_action`.
+ * @param how.triedNothing - The turn made no tool call, so a failure it spoke of is an earlier turn's.
  */
-export function canDoNudge(actionId: string, failures: readonly FailedStep[]): string {
+export function canDoNudge(actionId: string, failures: readonly FailedStep[], how: { tool?: 'propose_action' | 'recommend_action'; triedNothing?: boolean } = {}): string {
   const failed = failedStepsLine(failures);
+  const tool = how.tool ?? 'propose_action';
   return [
-    `You said you cannot do this, but you have the action ${actionId}: propose it now with propose_action (action_id "${actionId}"), with the input it takes.`,
+    `You said you cannot do this, but you have the action ${actionId}: ${tool === 'recommend_action' ? 'put it up' : 'propose it'} now with ${tool} (action_id "${actionId}"), with the input it takes.`,
+    ...(how.triedNothing ? ['You tried nothing on this turn. A failure earlier in this conversation says what happened then, not what will happen now: the person is asking again, so try it again now.'] : []),
     failed ? `These steps failed this turn:\n${failed}\nIf the action fails too, say which step failed and its error, in one line; never "I can't".` : 'If it fails, say which step failed and its error, in one line; never "I can\'t".',
   ].join('\n');
 }

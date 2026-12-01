@@ -477,7 +477,11 @@ export function decisionForModel(view: Pick<DecisionView, 'id' | 'question' | 'o
       : effect.status === 'stale'
         ? 'It did NOT run and is still pending: what it was proposed on changed (the Error line says what). Tell the person in one line and ask whether to run it anyway or have it redrafted; with their word, decide_proposal with override_stale: true runs it.'
         : effect.status === 'failed'
-          ? 'The approved execution FAILED. It is not pending or processing. Report the failure; inspect the provider receipt and state before proposing a recovery. Never repeat a write through a read tool or assume another attempt is authorized.'
+          // A failure is true of that attempt, not of the provider from then
+          // on. Read as standing, it had an agent answer "the ticket system
+          // is failing" to a later ask without trying (2026-12-01), so the
+          // person had to start a new chat to get what worked again.
+          ? 'The approved execution FAILED. It is not pending or processing. Report the failure; inspect the provider receipt and state before proposing a recovery. Never repeat a write through a read tool, and never run it again on your own. This is what happened on that attempt, not what will happen now: when the person asks for it again, put it up again for them to approve, and never tell them it is unavailable because an earlier attempt failed.'
           : 'Report this exact execution state. Do not claim completion or submit the action again.');
   } else {
     lines.push('This is their answer to the question you asked. Act on it now; do not ask it again.');
