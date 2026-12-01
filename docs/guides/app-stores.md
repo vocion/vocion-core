@@ -20,21 +20,24 @@ three apps has one credential and three sources per store.
 
 1. **Make a team API key.** In App Store Connect
    (<https://appstoreconnect.apple.com/access/integrations/api>, signed in as
-   the Account Holder or an Admin), open Users and Access → Integrations →
-   App Store Connect API → Team Keys, and generate a key
+   the Account Holder or an Admin), pick the team that publishes the app
+   (your name, top right, lists the teams an Apple account is on), open Users
+   and Access → Integrations → App Store Connect API → Team Keys, and
+   generate a key with the blue + next to Active
    ([Apple: Creating API keys](https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api)).
    - **Access:** Admin reads and writes everything the app store tools will
      use. A narrower key works for what its role allows: Customer Support
      for reviews, App Manager for releases and TestFlight, Finance or Sales
-     for reports.
+     and Reports for reports.
    - Copy the **Issuer ID** (above the list of keys) and the **Key ID** (in
      the key's row), and download the `.p8` file. Apple lets you download it
      once.
 2. **Credential** (`app-store-connect` platform): the issuer ID and key ID,
    shown in full, and the whole `.p8` file, including its BEGIN and END
-   lines, stored encrypted and never shown again (pasting it into the one-line
-   box is fine: the line breaks are put back). Optionally the **vendor
-   number** (top left of Payments and Financial Reports), which downloads and
+   lines, stored encrypted and never shown again (the box keeps line breaks,
+   and a key pasted onto one line has them put back). Optionally the **vendor
+   number** (Reports in the top bar opens Payments and Financial Reports; the
+   Vendor # is top left, under the team name), which downloads and
    proceeds are read by; without it, `app_sales` reads ratings only.
 3. **Add an App Store Connect source** with the app's **bundle ID**
    (`com.example.app`), on App Store Connect → the app → App Information.
