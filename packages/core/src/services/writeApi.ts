@@ -25,6 +25,7 @@ import { ActionError } from '@/services/ActionService';
 import { authenticateBearer } from '@/services/ApiTokenService';
 import { AuthzDeniedError, enforce } from '@/services/authz';
 import { emitEvent } from '@/services/EventService';
+import { listDecidedActions } from '@/services/review/decided';
 import { reopenAction } from '@/services/review/reopen';
 import * as ReviewService from '@/services/ReviewService';
 import { REVIEW_INCLUDES } from '@/services/ReviewService';
@@ -253,6 +254,32 @@ export async function apiGetReview(caller: ApiCaller, kind: unknown, id: unknown
  */
 export async function apiListAutoExecuted(caller: ApiCaller, opts: { limit?: number; offset?: number } = {}) {
   return ReviewService.listAutoExecuted(caller.orgId, opts);
+}
+
+/**
+ * The action runs a person has decided, with what the agent had recommended —
+ * `GET /api/v1/reviews/decided`. A `since` that is not a date is refused
+ * rather than read as "all time": the caller asked for a window.
+ * @param caller - The authenticated caller.
+ * @param opts - The window.
+ * @param opts.since - ISO 8601 date or date-time; decisions at or after it.
+ * @param opts.subjectKey - Only this action id or trust-ladder key.
+ * @param opts.limit - Page size.
+ * @param opts.offset - Rows to skip.
+ */
+export async function apiListDecidedReviews(
+  caller: ApiCaller,
+  opts: { since?: string; subjectKey?: string; limit?: number; offset?: number } = {},
+) {
+  let since: Date | undefined;
+  if (opts.since !== undefined) {
+    since = new Date(opts.since);
+    if (opts.since.trim() === '' || Number.isNaN(since.getTime())) {
+      throw new WriteApiError(400, 'VALIDATION_FAILED', 'since must be an ISO 8601 date or date-time');
+    }
+  }
+  const subjectKey = opts.subjectKey?.trim() || undefined;
+  return listDecidedActions(caller.orgId, { since, subjectKey, limit: opts.limit, offset: opts.offset });
 }
 
 export type DecideInput = {
