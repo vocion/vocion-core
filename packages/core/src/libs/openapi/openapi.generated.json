@@ -6457,6 +6457,81 @@
         }
       }
     },
+    "/api/v1/reviews/decided": {
+      "get": {
+        "operationId": "get_reviews_decided",
+        "summary": "The action runs a person has decided, one item per decision, each with what the agent had recommended and how confident it was: the pair `/reviews` stops showi…",
+        "tags": [
+          "reviews"
+        ],
+        "security": [
+          {
+            "bearerToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token or session was missing or invalid. Codes: `UNAUTHORIZED`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "The action runs a person has decided, one item per decision, each with what\nthe agent had recommended and how confident it was: the pair `/reviews`\nstops showing once an item leaves the queue. Read-only; it is the record\nthe agreement score beside a review card is counted from.\n\nEach item carries `runId`, `subjectKey`, `agentSlug`, `recommended`\n(`approve` | `reject` | `snooze`, or null when the agent stated no view),\n`decision` (`approved` | `edited` | `rejected`), `agreed`, `confidence`\n(0-1 or null), `autoExecuted`, `decidedBy`, `decidedAt`, and the run as it\nis now: `runStatus`, and `rejectionReason` while it stands rejected. A run\nthat was rejected, reopened and decided again has an item per decision, and\n`runStatus` says which stands.\n\nOldest decision first, so an offset names the same rows on every read and\na client can page a whole window while people keep deciding.\n\nQuery parameters:\n- `since` — an ISO 8601 date or date-time; only decisions made at or after\n  it. Anything that is not a date is a 400, never a silent read of all time.\n- `subjectKey` — only decisions on this action id or trust-ladder key\n  (`objects.propose_candidate.event_candidate`).\n- `limit`, `offset` — the page window. The response carries the real total.\n\nAuth: tenant API token or dashboard session.\n\nThis endpoint passes service failures — a conflict, a budget stop, a missing record — through the shared error mapper, so it can answer with statuses beyond the ones listed below. The envelope is the same either way.",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "an ISO 8601 date or date-time; only decisions made at or after it. Anything that is not a date is a 400, never a silent read of all time.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subjectKey",
+            "in": "query",
+            "required": false,
+            "description": "only decisions on this action id or trust-ladder key (`objects.propose_candidate.event_candidate`).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "the page window. The response carries the real total.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "the page window. The response carries the real total.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/reviews/propose": {
       "post": {
         "operationId": "post_reviews_propose",
