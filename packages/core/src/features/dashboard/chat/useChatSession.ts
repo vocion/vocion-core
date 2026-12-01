@@ -33,6 +33,7 @@ import { DEFAULT_AUTONOMY } from './autonomyOptions';
 import { opensPreviewOnItsOwn } from './autoOpen';
 import { askedForFromRefs, isIntentTag } from './composerTags';
 import { CONVERSATION_APPENDED_EVENT } from './conversationAppended';
+import { savedAtOf } from './messageTime';
 import { decideResume, readSessionConversation, writeSessionConversation } from './resumeRule';
 import { agentDisplayName, defaultAgentSlug, hasWorkspaceAgents, parseSearchCommand, routeTurn, SEARCH_ONLY_SLUG, workspaceChips } from './routing';
 import { failToolNode, finalizeTrace, liveStepLabel, mergeTraceNode, noteToolProgress, summarizeLiveTrace } from './traceReducer';
@@ -165,6 +166,8 @@ type PersistedMessageRow = {
   agentSlug?: string | null;
   /** On a person's message: who the workspace picked to answer it, and why. */
   routingJson?: RoutingDecision | null;
+  /** When the row was saved: a `Date` from the router, an ISO string if it came through JSON. */
+  createdAt?: Date | string | null;
 };
 
 /**
@@ -216,6 +219,8 @@ function hydrateTranscript(rows: PersistedMessageRow[], nameOf: (slug: string) =
     const suggested = runsRaw.find((r): r is Extract<AgentRun, { type: 'suggestions' }> => r.type === 'suggestions');
     // A brief read aloud rides its message: the player is drawn under it.
     const audio = runsRaw.find((r): r is Extract<AgentRun, { type: 'audio' }> => r.type === 'audio' && r.ref?.type === 'briefing' && typeof r.ref.id === 'number');
+    // The time drawn beside the bubble after a reload is the row's own (AG-3651).
+    const savedAt = savedAtOf(row.createdAt);
     if (row.role === 'decision') {
       return {
         ...(typeof row.id === 'number' ? { id: row.id } : {}),
@@ -226,6 +231,7 @@ function hydrateTranscript(rows: PersistedMessageRow[], nameOf: (slug: string) =
     }
     return {
       ...(typeof row.id === 'number' ? { id: row.id } : {}),
+      ...(savedAt !== undefined ? { createdAt: savedAt } : {}),
       role: row.role,
       content: row.content ?? '',
       ...(decisionAnswer && row.role === 'user' ? { decisionAnswer } : {}),
@@ -1629,10 +1635,14 @@ export function useChatSession({
     const answerRow: ChatMessage | null = decision
       ? { role: 'user', content: '', decisionAnswer: { id: decision.view.id, question: decision.view.question, line: answerLine(decision.view, decision.answer), kind: decision.answer.kind, via: decision.via ?? 'card' } }
       : null;
+    // Both rows are stamped now: the server saves the person's message and
+    // opens the reply's row as the turn starts (`turnLedger.beginTurn`), so
+    // the browser's clock here matches the `created_at` a reload brings back.
+    const sentAt = Date.now();
     setMessages(prev => [
       ...prev,
-      answerRow ?? { role: 'user', content: text, ...(sent.length > 0 ? { attachments: sent } : {}) },
-      { role: 'assistant', content: '', runs: [] },
+      answerRow ?? { role: 'user', content: text, createdAt: sentAt, ...(sent.length > 0 ? { attachments: sent } : {}) },
+      { role: 'assistant', content: '', runs: [], createdAt: sentAt },
     ]);
     if (decision) {
       setAnsweringDecisionId(decision.view.id);

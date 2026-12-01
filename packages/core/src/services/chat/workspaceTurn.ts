@@ -193,6 +193,16 @@ export type AskWorkspaceResult = {
   conversationId: number;
   /** The assistant message row this turn wrote. */
   turnId: number;
+  /**
+   * When that reply row was saved, ISO 8601 in UTC (`2026-12-01T18:04:12.345Z`).
+   * The row is written once the agent has answered (or at the cut), so this is
+   * the time a chat screen shows beside the reply.
+   */
+  createdAt: string;
+  /** The row this turn wrote for the caller's own message. */
+  userMessageId: number;
+  /** When the caller's message was saved, ISO 8601 in UTC: the time a chat screen shows beside it. */
+  userMessageCreatedAt: string;
   /** The observability trace for the turn; null when it was cut off before one was reported. */
   traceId: string | null;
   actions: TurnAction[];
@@ -330,7 +340,7 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
   // log keeps the message as typed, with the routing decision beside it.
   // Each of the agent's replayed turns carries what it ran (services/chat/historyTools.ts).
   const history = toHistoryTurns(await listMessages({ orgId, conversationId }), { timeZone });
-  await appendMessage({ orgId, conversationId, role: 'user', content: message, userId: actorId, ...(routing ? { routing } : {}) });
+  const userMessage = await appendMessage({ orgId, conversationId, role: 'user', content: message, userId: actorId, ...(routing ? { routing } : {}) });
 
   const collector = new RunCollector();
   const filed: FiledRun[] = [];
@@ -466,7 +476,7 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
   const url = workspace
     ? workspaceUrl(workspace.slug, `/dashboard/chat/${conversationId}`, { absolute: true, accountSlug: workspace.accountSlug })
     : `${appBaseUrl()}/dashboard/chat/${conversationId}`;
-  const base = { agentSlug, agentName: agent.name, routing, conversationId, url };
+  const base = { agentSlug, agentName: agent.name, routing, conversationId, url, userMessageId: userMessage.id, userMessageCreatedAt: userMessage.createdAt.toISOString() };
 
   if (outcome === 'timeout') {
     await Promise.allSettled(cardVerdicts);
@@ -500,7 +510,7 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
           console.warn('ask_workspace: could not write the turn-failed-after-the-cut row', { conversationId }, error);
         });
       });
-    return { ...base, reply: partial.text, truncated: true, turnId: turn.id, traceId, actions: await actionsFor(orgId, workspace, filed), ...(endUserCardsOn ? { cards: workspaceCardsOf(partial.runs, cardIds) } : {}) };
+    return { ...base, reply: partial.text, truncated: true, turnId: turn.id, createdAt: turn.createdAt.toISOString(), traceId, actions: await actionsFor(orgId, workspace, filed), ...(endUserCardsOn ? { cards: workspaceCardsOf(partial.runs, cardIds) } : {}) };
   }
 
   await Promise.allSettled([...pending, ...cardVerdicts]);
@@ -530,7 +540,7 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
   if (!stalled && reply.trim()) {
     scheduleConversationTitle({ orgId, conversationId });
   }
-  return { ...base, reply, truncated: false, turnId: turn.id, traceId: outcome.traceId || traceId, actions: await actionsFor(orgId, workspace, filed), ...(endUserCardsOn ? { cards: workspaceCardsOf(runs, cardIds) } : {}) };
+  return { ...base, reply, truncated: false, turnId: turn.id, createdAt: turn.createdAt.toISOString(), traceId: outcome.traceId || traceId, actions: await actionsFor(orgId, workspace, filed), ...(endUserCardsOn ? { cards: workspaceCardsOf(runs, cardIds) } : {}) };
 }
 
 /**

@@ -115,6 +115,60 @@ describe('useChatSession', () => {
     expect(result.current.messages[2]!.status).toBeUndefined();
   });
 
+  it('brings each message\'s saved time back on reload, whether it arrives as a Date or an ISO string (AG-3651)', async () => {
+    vi.mocked(client.chatWidget.getState).mockResolvedValue({ agentSlug: 'orchestrator', conversationId: 8, updatedAt: new Date(), railWidth: null, railOpen: null });
+    sessionStorage.setItem('vocion:chat:session:orchestrator', '8');
+    vi.mocked(client.conversations.get).mockResolvedValue({
+      id: 8,
+      orgId: 'org_1',
+      agentSlug: 'orchestrator',
+      title: 'Times',
+      messageCount: 3,
+      messages: [
+        { id: 1, conversationId: 8, role: 'user', content: 'who owns northwind?', runsJson: null, createdAt: new Date('2026-11-28T17:04:00.000Z') },
+        { id: 2, conversationId: 8, role: 'assistant', content: 'Pat Reyes owns Northwind.', runsJson: null, createdAt: '2026-11-28T17:04:09.000Z' },
+        { id: 3, conversationId: 8, role: 'assistant', content: 'A row with no time.', runsJson: null, createdAt: null },
+      ],
+    } as never);
+
+    const { result } = await renderHook(() => useChatSession({ agents: AGENTS }));
+
+    await vi.waitFor(() => expect(result.current.messages).toHaveLength(3));
+
+    expect(result.current.messages[0]!.createdAt).toBe(Date.parse('2026-11-28T17:04:00.000Z'));
+    expect(result.current.messages[1]!.createdAt).toBe(Date.parse('2026-11-28T17:04:09.000Z'));
+    // No time is drawn rather than a made-up one.
+    expect(result.current.messages[2]!.createdAt).toBeUndefined();
+  });
+
+  it('stamps a turn sent in this tab with the moment it was sent, on the message and the reply it opens (AG-3651)', async () => {
+    vi.mocked(client.chatWidget.getState).mockResolvedValue(null);
+    vi.mocked(client.conversations.create).mockResolvedValue({ id: 13 } as never);
+    const encoder = new TextEncoder();
+    const sseStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"done"}\n\n'));
+        controller.close();
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, body: sseStream }));
+
+    const { result } = await renderHook(() => useChatSession({ agents: AGENTS }));
+    await vi.waitFor(() => expect(result.current.booted).toBe(true));
+
+    const before = Date.now();
+    await result.current.sendMessage('who owns northwind?');
+    const after = Date.now();
+
+    await vi.waitFor(() => expect(result.current.messages.length).toBeGreaterThanOrEqual(2));
+    const [question, reply] = result.current.messages;
+
+    expect(question!.createdAt).toBeGreaterThanOrEqual(before);
+    expect(question!.createdAt).toBeLessThanOrEqual(after);
+    // The server opens the reply's row as the turn starts, so live and reloaded agree.
+    expect(reply!.createdAt).toBe(question!.createdAt);
+  });
+
   it('a reload while the turn\'s row still says running waits for it to land — an answered Decision then the empty turn never sits there', async () => {
     vi.mocked(client.chatWidget.getState).mockResolvedValue({ agentSlug: 'orchestrator', conversationId: 7, updatedAt: new Date(), railWidth: null, railOpen: null });
     sessionStorage.setItem('vocion:chat:session:orchestrator', '7');

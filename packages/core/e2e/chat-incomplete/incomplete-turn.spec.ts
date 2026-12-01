@@ -84,10 +84,21 @@ test('a turn that fails mid-answer keeps its text, says it is unfinished, and su
 
   await expect(page.getByText('Four deals closed last month, worth').last()).toBeVisible({ timeout: 120_000 });
 
+  // AG-3651: after the reload both sides of the turn say when they were sent,
+  // read from the saved rows (today's turn, so a time alone: "3:14 PM").
+  const sentToday = /^\d{1,2}:\d{2}\s?[AP]M$/;
+
+  await expect(page.getByTestId('user-message').first().getByTestId('message-time')).toHaveText(sentToday);
+  await expect(page.getByTestId('assistant-message').filter({ hasText: 'Four deals closed last month, worth' }).getByTestId('message-time')).toHaveText(sentToday);
+
   // The thread carries on: the next turn answers normally, and only the
   // failed turn wears the notice.
   await say(page, 'who owns northwind?');
 
   await expect(page.getByText('Pat Reyes owns Northwind').last()).toBeVisible({ timeout: 120_000 });
   await expect(page.getByTestId('incomplete-turn-notice')).toHaveCount(1);
+
+  // A turn sent in this tab carries its time live, before any reload.
+  await expect(page.getByTestId('user-message').last().getByTestId('message-time')).toHaveText(sentToday);
+  await expect(page.getByTestId('assistant-message').filter({ hasText: 'Pat Reyes owns Northwind' }).getByTestId('message-time')).toHaveText(sentToday);
 });

@@ -4,6 +4,7 @@ import type { ChatAttachment } from './types';
 import { FileText, Image as ImageIcon } from 'lucide-react';
 import { useState } from 'react';
 import { ImageLightbox } from './ImageLightbox';
+import { formatMessageTime } from './messageTime';
 
 /**
  * User message bubble (Phase C).
@@ -22,17 +23,21 @@ export type UserMessageProps = {
   content: string;
   /** Files the person attached — an image thumbnail or a named document, above the text. */
   attachments?: ChatAttachment[];
+  /** When it was sent (epoch ms), shown quietly under the bubble (`messageTime.ts`); nothing when unknown. */
+  timestamp?: number;
+  /** The app's language (`useLocale()`, e.g. `fr`), so the time reads in the language of the page around it. Defaults to the browser's. */
+  locale?: string;
 };
 
 /** Messages longer than this clamp behind a Show more control. */
 const CLAMP_THRESHOLD = 600;
 
-export function UserMessage({ content, attachments = [] }: UserMessageProps) {
+export function UserMessage({ content, attachments = [], timestamp, locale }: UserMessageProps) {
   const [expanded, setExpanded] = useState(false);
   const { quote, body } = splitQuote(content);
   const long = body.length > CLAMP_THRESHOLD;
   return (
-    <div className="flex justify-end" data-testid="user-message">
+    <div className="flex flex-col items-end gap-1" data-testid="user-message">
       {/* `break-words`: a message carries whatever was pasted into it, and a
           200-character URL with no space in it is a single unbreakable word.
           `whitespace-pre-wrap` alone keeps the person's line breaks but will
@@ -71,6 +76,9 @@ export function UserMessage({ content, attachments = [] }: UserMessageProps) {
           </button>
         )}
       </div>
+      {timestamp !== undefined && (
+        <span data-testid="message-time" className="px-1 text-xs text-muted-foreground tabular-nums">{formatMessageTime(timestamp, { locale })}</span>
+      )}
     </div>
   );
 }

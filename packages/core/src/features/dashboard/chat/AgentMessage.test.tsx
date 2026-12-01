@@ -1,5 +1,5 @@
 import type { AgentRun } from './types';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
 import { AgentMessage } from './AgentMessage';
@@ -125,6 +125,58 @@ describe('AgentMessage speaker (founder, 2026-10-09: agent avatars in chat)', ()
     // While it writes, the mark is the writer's own dot, at work: the spark over its colour (2026-10-23), named on hover.
     expect(document.querySelector('[data-testid="streaming-indicator"] [data-slot="agent-dot"][data-working]')).not.toBeNull();
     expect(document.querySelector('[data-testid="streaming-indicator"] [title="Dana"]')).not.toBeNull();
+  });
+});
+
+describe('the time beside a reply (AG-3651)', () => {
+  // The clock reads noon on Dec 1, 2026, on the viewer's own clock, so "a minute
+  // ago" is today whenever the suite runs, even in the first second after midnight.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 11, 1, 12, 0, 0));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('shows when the reply was sent in its header, the time alone for today', async () => {
+    const sent = Date.now() - 60_000;
+    await render(
+      <AgentMessage
+        agentName="Revenue"
+        timestamp={sent}
+        message={{ role: 'assistant', content: 'Pipeline is up 12%.', runs: [{ type: 'text', text: 'Pipeline is up 12%.' }] }}
+      />,
+    );
+
+    // The whole text, so a date drawn in front of today's time fails here.
+    await expect.element(page.getByTestId('message-time')).toHaveTextContent(new RegExp(`^${new Date(sent).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}$`));
+  });
+
+  it('says the date too for a reply from an earlier day', async () => {
+    const sent = Date.now() - 3 * 86_400_000;
+    await render(
+      <AgentMessage
+        agentName="Revenue"
+        timestamp={sent}
+        message={{ role: 'assistant', content: 'Pipeline is up 12%.', runs: [{ type: 'text', text: 'Pipeline is up 12%.' }] }}
+      />,
+    );
+
+    await expect.element(page.getByTestId('message-time')).toHaveTextContent(new Date(sent).toLocaleDateString([], { month: 'short', day: 'numeric' }));
+  });
+
+  it('draws no time when the reply has none, rather than a made-up one', async () => {
+    await render(
+      <AgentMessage
+        agentName="Revenue"
+        message={{ role: 'assistant', content: 'Pipeline is up 12%.', runs: [{ type: 'text', text: 'Pipeline is up 12%.' }] }}
+      />,
+    );
+
+    await expect.element(page.getByText('Pipeline is up 12%.')).toBeInTheDocument();
+    expect(page.getByTestId('message-time').query()).toBeNull();
   });
 });
 
