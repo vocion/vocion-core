@@ -213,6 +213,19 @@ if [ "\$1" = "pull" ]; then
   fi
   exit 0
 fi
+# What pull-app-image.sh's cleanup sees: FAKE_IMAGE_LS is \`docker image ls\`'s
+# output ("<repository>:<tag> <id>" lines), and FAKE_IMAGE_IDS maps names to
+# ids ("<name>=<id>" words) for \`docker image inspect --format '{{.Id}}'\`.
+if [ "\$1" = "image" ] && [ "\$2" = "ls" ]; then
+  [ -z "\${FAKE_IMAGE_LS:-}" ] || printf '%s\n' "\${FAKE_IMAGE_LS}"
+  exit 0
+fi
+if [ "\$1" = "image" ] && [ "\$2" = "inspect" ] && [ "\$4" = "{{.Id}}" ]; then
+  for pair in \${FAKE_IMAGE_IDS:-}; do
+    if [ "\${pair%%=*}" = "\$5" ]; then echo "\${pair#*=}"; exit 0; fi
+  done
+  exit 1
+fi
 # The one label pull-app-image.sh reads: the app URL the image was built for.
 if [ "\$1" = "image" ] && [ "\$2" = "inspect" ]; then
   echo "\${FAKE_IMAGE_APP_URL:-}"
@@ -1448,7 +1461,7 @@ test_update_refuses_an_image_built_for_another_url() {
   check_exit_code "exits non-zero" nonzero "${UPDATE_EXIT}"
   check_contains "names both URLs" "${UPDATE_OUTPUT}" \
     "built for 'https://dev.fixture.example', but this box serves https://fixture.example"
-  check_absent "never retags it as the running image" "${calls}" "vocion-app:latest"
+  check_absent "never retags it as the running image" "${calls}" "docker tag ${ECR_IMAGE} vocion-app:latest"
   check_absent "never applies migrations" "${UPDATE_OUTPUT}" "applying any new migrations"
   check_absent "never rolls the containers" "${calls}" "up -d --no-deps"
 }
@@ -1827,6 +1840,8 @@ test_pull_accepts_a_digest() {
   check_exit_code "exits 0" 0 "${PULL_EXIT}"
   check_contains "tags it as the image compose runs" "$(cat "${CALL_LOG}")" \
     "docker tag ${digest_image} vocion-app:latest"
+  check_contains "cleans up the repository the digest belongs to" "$(cat "${CALL_LOG}")" \
+    "docker image ls --no-trunc --format {{.Repository}}:{{.Tag}} {{.ID}} localhost:5000/vocion-app"
 }
 
 # :latest is whatever was pushed last, and :buildcache is a build cache, not
@@ -1851,9 +1866,66 @@ test_pull_without_an_expected_url_skips_the_check() {
   echo "pull-app-image.sh: no EXPECTED_APP_URL"
   run_pull_script FAKE_IMAGE_APP_URL=https://anything.example "localhost:5000/vocion-app:abc1234"
   check_exit_code "exits 0" 0 "${PULL_EXIT}"
-  check_absent "doesn't read the label" "$(cat "${CALL_LOG}")" "image inspect"
+  check_absent "doesn't read the label" "$(cat "${CALL_LOG}")" "org.vocion.app-url"
   check_contains "tags the image" "$(cat "${CALL_LOG}")" \
     "docker tag localhost:5000/vocion-app:abc1234 vocion-app:latest"
+}
+
+# Every deploy pulls a new image and nothing removed the old ones, until
+# app.vocion.ai's disk filled (2026-11-30: 52 images, 80 GB) and a pull failed.
+# Before pulling, the script removes this repository's other images, keeping
+# the one running (vocion-app:latest, also the rollback) and the one it pulls.
+test_pull_removes_older_images_of_the_repository() {
+  echo "pull-app-image.sh: removes older app images before pulling"
+  local repo="localhost:5000/vocion-app" calls
+  run_pull_script FAKE_IMAGE_APP_URL=https://fixture.example \
+    "FAKE_IMAGE_LS=$(printf '%s\n' "${repo}:old1 sha256:aaa" "${repo}:running sha256:bbb" \
+      "${repo}:<none> sha256:ccc" "${repo}:new sha256:ddd" "${repo}:old2 sha256:eee")" \
+    "FAKE_IMAGE_IDS=vocion-app:latest=sha256:bbb ${repo}:new=sha256:ddd" \
+    "${repo}:new"
+  calls="$(cat "${CALL_LOG}")"
+  check_exit_code "exits 0" 0 "${PULL_EXIT}"
+  check_contains "lists only this repository's images" "${calls}" \
+    "docker image ls --no-trunc --format {{.Repository}}:{{.Tag}} {{.ID}} ${repo}"
+  check_contains "removes the first older image" "${calls}" "docker rmi ${repo}:old1"
+  check_contains "removes the second older image" "${calls}" "docker rmi ${repo}:old2"
+  check_absent "keeps the running image, the rollback" "${calls}" "docker rmi ${repo}:running"
+  check_absent "keeps the image it is pulling" "${calls}" "docker rmi ${repo}:new"
+  check_absent "leaves an untagged image to image prune" "${calls}" "docker rmi ${repo}:<none>"
+  check_absent "never forces a removal" "${calls}" "docker rmi -f"
+  check_contains "removes dangling layers" "${calls}" "docker image prune -f"
+  check_contains "says what it removed" "${PULL_OUTPUT}" "removed 2 older image(s) of ${repo}"
+  local last_rmi first_pull
+  last_rmi=$(grep -n '^docker rmi ' "${CALL_LOG}" | tail -1 | cut -d: -f1)
+  first_pull=$(grep -n '^docker pull ' "${CALL_LOG}" | head -1 | cut -d: -f1)
+  if [ -n "${last_rmi}" ] && [ -n "${first_pull}" ] && [ "${last_rmi}" -lt "${first_pull}" ]; then
+    pass "makes room before it pulls"
+  else
+    fail "makes room before it pulls" "last rmi at line ${last_rmi:-none}, first pull at ${first_pull:-none}"
+  fi
+}
+
+# A box with nothing to remove says nothing about it.
+test_pull_with_no_older_images_says_nothing() {
+  echo "pull-app-image.sh: nothing older to remove"
+  local repo="localhost:5000/vocion-app"
+  run_pull_script FAKE_IMAGE_APP_URL=https://fixture.example \
+    "FAKE_IMAGE_LS=${repo}:running sha256:bbb" "FAKE_IMAGE_IDS=vocion-app:latest=sha256:bbb" \
+    "${repo}:new"
+  check_exit_code "exits 0" 0 "${PULL_EXIT}"
+  check_absent "removes nothing" "$(cat "${CALL_LOG}")" "docker rmi"
+  check_absent "reports nothing removed" "${PULL_OUTPUT}" "older image(s)"
+}
+
+test_pull_keeps_old_images_when_asked() {
+  echo "pull-app-image.sh: KEEP_OLD_APP_IMAGES=1"
+  local repo="localhost:5000/vocion-app"
+  run_pull_script KEEP_OLD_APP_IMAGES=1 FAKE_IMAGE_APP_URL=https://fixture.example \
+    "FAKE_IMAGE_LS=${repo}:old1 sha256:aaa" "${repo}:new"
+  check_exit_code "exits 0" 0 "${PULL_EXIT}"
+  check_absent "lists nothing" "$(cat "${CALL_LOG}")" "docker image ls"
+  check_absent "removes nothing" "$(cat "${CALL_LOG}")" "docker rmi"
+  check_contains "still pulls" "$(cat "${CALL_LOG}")" "docker pull --quiet ${repo}:new"
 }
 
 # ----------------------------------------------------------------------
@@ -2172,6 +2244,9 @@ main() {
   test_pull_accepts_a_digest
   test_pull_refuses_tags_that_do_not_name_one_build
   test_pull_without_an_expected_url_skips_the_check
+  test_pull_removes_older_images_of_the_repository
+  test_pull_with_no_older_images_says_nothing
+  test_pull_keeps_old_images_when_asked
 
   test_push_builds_and_pushes_one_tagged_image
   test_push_builds_for_the_platform_asked_for
