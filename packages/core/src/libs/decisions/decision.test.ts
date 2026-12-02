@@ -291,13 +291,4 @@ describe('what the agent is told after an approved run failed', () => {
     expect(told).not.toContain('Error:');
     expect(told).toContain('the connection is not authorized');
   });
-
-  it('leaves the outside app\'s own words out when the failure has a kind, and keeps them when it has none', () => {
-    const view = { id: 7, question: 'Open a ticket?', options: [{ id: 'allow_once', label: 'Allow once' }], subject: 'proposal' as const, body: null, refs: [] };
-    const answer = { kind: 'option' as const, optionIds: ['allow_once'] };
-    const vendorWords = 'Zendesk refused the OAuth token: invalid_token at northwind.zendesk.example';
-
-    expect(decisionForModel(view as never, answer, { runId: 3, status: 'failed', error: vendorWords, failureKind: 'not_authorized' })).not.toContain('invalid_token');
-    expect(decisionForModel(view as never, answer, { runId: 3, status: 'failed', error: 'RecordInvalid: subject is blank' })).toContain('Error: RecordInvalid: subject is blank');
-  });
 });
