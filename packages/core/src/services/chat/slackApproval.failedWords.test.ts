@@ -66,12 +66,17 @@ describe('what a thread is told about an approved card that failed', () => {
     expect(await failedRunWords(ORG, runId, 'The record was changed by someone else.')).toBe('The record was changed by someone else.');
   });
 
-  it('reads the run in its own workspace only, and says nothing when there is no error', async () => {
+  it('repeats nothing for a run outside this workspace, so a refused connection\'s words never reach the thread', async () => {
     const runId = await seedFailedRun(KIND_ACTION_ID, REFUSED);
 
-    // Another workspace's run id is not this workspace's run, so the action's
-    // own reading is not used; the stored text is all there is to go on.
-    expect(await failedRunWords('org_someone_else', runId, 'The record was changed by someone else.')).toBe('The record was changed by someone else.');
+    // Another workspace's run id is not this workspace's run: nothing can
+    // place the failure, so the thread says no reason rather than the words.
+    expect(await failedRunWords('org_someone_else', runId, REFUSED)).toBeNull();
+  });
+
+  it('says nothing when the run recorded no error', async () => {
+    const runId = await seedFailedRun(KIND_ACTION_ID, REFUSED);
+
     expect(await failedRunWords(ORG, runId, null)).toBeNull();
   });
 });

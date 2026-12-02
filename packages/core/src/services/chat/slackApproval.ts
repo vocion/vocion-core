@@ -113,7 +113,8 @@ export function askedInLastMessage(card: PendingCard, said: readonly ThreadTurn[
 /**
  * What a thread is told about a run that failed: its kind's line when its
  * action names one, else its stored error (`failureWords`). The outside
- * app's own words can carry its account details.
+ * app's own words can carry its account details. Null when the run is not
+ * this workspace's, so the thread says no reason was recorded.
  * @param orgId - The workspace.
  * @param runId - The run.
  * @param error - The run's stored error.
@@ -124,8 +125,13 @@ export async function failedRunWords(orgId: string, runId: number, error: string
   }
   const [{ and, eq }, { db }, { actionRunSchema }, { getAction }, { failureWords }] = await Promise.all([import('drizzle-orm'), import('@/libs/DB'), import('@/models/Schema'), import('@/libs/actions/registry'), import('@/libs/actions/failureRecovery')]);
   const [run] = await db.select({ actionId: actionRunSchema.actionId }).from(actionRunSchema).where(and(eq(actionRunSchema.orgId, orgId), eq(actionRunSchema.id, runId))).limit(1);
-  const actionId = run?.actionId ?? '';
-  return failureWords(getAction(actionId) ?? { id: actionId }, error);
+  // No run in this workspace means nothing can place the failure, and the
+  // error came from outside this workspace's own record: say no reason
+  // rather than repeat words nobody has read.
+  if (!run) {
+    return null;
+  }
+  return failureWords(getAction(run.actionId) ?? { id: run.actionId }, error);
 }
 
 /**
