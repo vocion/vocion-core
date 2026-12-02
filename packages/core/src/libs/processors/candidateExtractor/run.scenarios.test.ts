@@ -12,6 +12,7 @@
  * verdict is the model's job, carrying it intact to a reviewer is the
  * framework's, and only the second half can be asserted here.
  */
+import type { ValidatedRecord } from './validate';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSyncBudget } from '../budget';
 
@@ -611,6 +612,42 @@ describe('a venue the record cannot fill in, and a venue listed under another na
       expect(runOf('Open Mic Night')).toBe(venues[0]!.id);
       expect(runOf('Late Set')).toBe(venues[0]!.id);
       expect(runOf('Trivia')).toBeUndefined();
+    });
+
+    it('files one venue card when two documents of one sync name the same new venue at the same moment', async () => {
+      // A sync reads its documents side by side on one cache. Each used to
+      // look for the venue's card, find none, and propose it: two cards for
+      // one venue, or a second document that failed on the venue's object and
+      // lost its event. The stage is called directly so both documents reach
+      // it together, which the model stub in front of `run` does not allow.
+      const { proposeRelatedObjects } = await import('./resolve');
+      const syncContext = { cache: new Map<string, unknown>() };
+      const listing = (title: string): ValidatedRecord => ({
+        fields: { title, startDate: day(7), venueName: 'The Ember Room', venueCity: 'Riverton', venueAddress: ADDRESS },
+        confidence: 0.9,
+        suggestedDecision: 'approve',
+        suggestedDecisionReason: 'Public listing with its own date line and a venue.',
+        issues: [],
+      });
+      const first = listing('Open Mic Night');
+      const second = listing('Late Set');
+      const stage = (record: ValidatedRecord) => proposeRelatedObjects({
+        orgId: ORG,
+        config: requiring,
+        records: [record],
+        resolved: new Set(),
+        syncContext,
+        dryRun: false,
+      });
+
+      const counts = await Promise.all([stage(first), stage(second)]);
+      const { venues } = await cards();
+
+      expect(venues).toHaveLength(1);
+      expect(first.fields.venueCandidateRun).toBe(venues[0]!.id);
+      expect(second.fields.venueCandidateRun).toBe(venues[0]!.id);
+      // Proposed, and counted, once across the two documents.
+      expect(counts.reduce((sum, count) => sum + (count['venues.proposed'] ?? 0), 0)).toBe(1);
     });
 
     it('refreshes the pending venue card on a second sync rather than filing another', async () => {
