@@ -21,8 +21,6 @@
  * `{role, content}` only; it is the prompt-shaped fallback, used nowhere else.
  */
 
-import type { ActionFailureKind } from '@/libs/actions/types';
-
 export type RunEntry = {
   type?: string;
   name?: string;
@@ -39,8 +37,6 @@ export type RunEntry = {
   outcome?: string;
   /** Why it failed, when it did. */
   error?: string;
-  /** What kind of failure it was, when its action could say (`failureKindOf`); replayed instead of `error`. */
-  failureKind?: ActionFailureKind;
   /** A Decision this turn raised (`type: 'decision'`): its id. */
   id?: number;
   /** …and its question. */
@@ -218,7 +214,7 @@ export async function withLiveCardState(orgId: string, turns: HistoryTurn[] | un
     const { and, eq, inArray } = await import('drizzle-orm');
     const { db } = await import('@/libs/DB');
     const { actionRunSchema } = await import('@/models/Schema');
-    const [{ getAction }, { failureKindOf, failureWords }] = await Promise.all([import('@/libs/actions/registry'), import('@/libs/actions/failureRecovery')]);
+    const [{ getAction }, { failureWords }] = await Promise.all([import('@/libs/actions/registry'), import('@/libs/actions/failureRecovery')]);
     const rows = await db
       .select({ id: actionRunSchema.id, actionId: actionRunSchema.actionId, status: actionRunSchema.status, result: actionRunSchema.result, error: actionRunSchema.error })
       .from(actionRunSchema)
@@ -236,13 +232,11 @@ export async function withLiveCardState(orgId: string, turns: HistoryTurn[] | un
             return r;
           }
           const outcome = outcomeOf(row.result as Record<string, unknown> | null);
-          // A failure its action names a kind for replays as that kind only:
-          // the outside app's own words can carry its account details.
-          const action = getAction(row.actionId) ?? { id: row.actionId };
-          const failureKind = failureKindOf(action, row.error);
-          const words = failureWords(action, row.error);
-          const failure = { ...(failureKind ? { failureKind } : {}), ...(words ? { error: words } : {}) };
-          return { ...r, status: row.status, ...(outcome ? { outcome } : {}), ...failure };
+          // A failure its action itself names a kind for replays as that
+          // kind's line only (`failureWords`): the outside app's own words can
+          // carry its account details.
+          const words = failureWords(getAction(row.actionId) ?? { id: row.actionId }, row.error);
+          return { ...r, status: row.status, ...(outcome ? { outcome } : {}), ...(words ? { error: words } : {}) };
         }),
       };
     });

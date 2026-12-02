@@ -39,6 +39,15 @@ describe('proposal result reported to the model', () => {
     expect(text).toContain('credential has expired');
   });
 
+  it('tells the model why it failed, that a later ask is a new attempt, and the ways forward when it keeps failing', async () => {
+    result.error = REFUSED;
+    const text = await runProposal(ctx, req, { tool: 'propose_action' });
+
+    expect(text).toContain('connection is not authorized');
+    expect(text).toContain('when the person asks for it again, put it up again');
+    expect(text).toContain('try again in a little while, start a new chat, or contact support');
+  });
+
   it('keeps explicit-Review actions as agent proposals even for an owner correction', async () => {
     result.status = 'pending';
     const text = await runProposal(ctx, req, { tool: 'propose_action' });

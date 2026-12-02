@@ -349,8 +349,10 @@ async function runProposalInner(
     if (res.status !== 'done') {
       // A failure its action names a kind for is told as that kind, never the
       // outside app's own words (`failureWords`).
-      const { failureWords } = await import('@/libs/actions/failureRecovery');
-      const words = 'error' in res && typeof res.error === 'string' ? failureWords(getAction(action_id) ?? { id: action_id }, res.error) : null;
+      const { failureKindOf, failureWords } = await import('@/libs/actions/failureRecovery');
+      const failedAction = getAction(action_id) ?? { id: action_id };
+      const runError = 'error' in res && typeof res.error === 'string' ? res.error : null;
+      const words = failureWords(failedAction, runError);
       const error = words ? ` Error: ${words}` : '';
       // A RUN THAT FAILED SAYS SO UNDER THE TURN, typed: "Didn't run. <record>:
       // <why>" (a teammate's walk, 2026-10-30: a failed update was answered
@@ -360,9 +362,14 @@ async function runProposalInner(
         const { actionLabel } = await import('@/libs/actions/undoable');
         const { receiptFor } = await import('@/services/decisions/receiptFor');
         const reason = words ? failureReason(words) : undefined;
+        // The same guidance an approved run's failure gets (`failureGuidance`):
+        // why, when the action could say; a later ask is a new attempt; and
+        // the ways forward when it keeps failing.
+        const { failureGuidance } = await import('@/libs/decisions/decision');
+        const guidance = failureGuidance(failureKindOf(failedAction, runError));
         const described = await receiptFor(ctx.orgId, { runId: res.runId, actionId: action_id, label: actionLabel(action_id), undoable: false }, { actionId: action_id, input: action_input, result: null, invokedBy: ctx.agentSlug ? `agent:${ctx.agentSlug}` : ctx.userId });
         ctx.emit({ type: 'receipt', receipt: { runId: res.runId, actionId: action_id, label: described.label, undoable: false, status: 'failed', ...(described.record ? { record: { label: described.record.label } } : {}), ...(reason ? { error: reason } : {}) } });
-        return `${action_id} FAILED (${nounCode('action', res.runId)}): nothing changed, and nothing is queued or waiting for approval. The line under your reply already says it did not run and why. Tell the person in one line what failed and what you will try next; never say it was queued, approved or done.${error}`;
+        return `${action_id} FAILED (${nounCode('action', res.runId)}): nothing changed, and nothing is queued or waiting for approval. The line under your reply already says it did not run and why. Tell the person in one line what failed and what you will try next; never say it was queued, approved or done.${error} ${guidance}`;
       }
       return `${action_id} is ${res.status.toUpperCase()} (${nounCode('action', res.runId)}). Do not claim success or that the requested change occurred.${error}`;
     }
