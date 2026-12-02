@@ -20,6 +20,8 @@
  * `toolsMarker` remains for the two out-of-process loops, whose payload is
  * `{role, content}` only; it is the prompt-shaped fallback, used nowhere else.
  */
+import type { ActionFailureKind } from '@/libs/actions/types';
+import { failureGuidance } from '@/libs/decisions/decision';
 
 export type RunEntry = {
   type?: string;
@@ -37,12 +39,18 @@ export type RunEntry = {
   outcome?: string;
   /** Why it failed, when it did. */
   error?: string;
+  /** The failure's kind, when the action or the generic reading could name one (`failureKindOf`). */
+  failureKind?: ActionFailureKind;
   /** A Decision this turn raised (`type: 'decision'`): its id. */
   id?: number;
   /** …and its question. */
   question?: string;
-  /** What ran inside the trust bar (`type: 'receipt'`). */
-  receipt?: { runId?: number; label?: string; undoable?: boolean };
+  /**
+   * What ran inside the trust bar, or ran on the person's word and failed
+   * (`type: 'receipt'`). `failureKind` is read from the run when the history
+   * is assembled (`withLiveCardState`), never stored.
+   */
+  receipt?: { runId?: number; label?: string; undoable?: boolean; status?: 'done' | 'undone' | 'failed'; error?: string; failureKind?: ActionFailureKind };
 };
 
 /** One stored turn as the loop replays it — a person's or the agent's words, plus what the agent's turn did. */
@@ -122,13 +130,22 @@ export function historyMessages(turn: HistoryTurn): HistoryMessage[] {
 }
 
 /**
- * What a Decision or a Done receipt on a stored turn says on replay, or null
+ * What a Decision, a Done receipt or a failed one on a stored turn says on replay, or null
  * for any other entry.
  * @param r - The entry.
  */
 function decisionResult(r: RunEntry): string | null {
   if (r.type === 'decision' && typeof r.id === 'number') {
     return `[Raised as decision #${r.id}: "${(r.question ?? '').slice(0, 160)}". It is docked above the person's composer; their answer comes back as its own message naming #${r.id}. Do not ask it again.]`;
+  }
+  if (r.type === 'receipt' && r.receipt && typeof r.receipt.runId === 'number' && r.receipt.status === 'failed') {
+    // A FAILED RUN IS NOT DONE. Its receipt replayed as "It is done — do not
+    // run it again", so the next ask for the same thing was refused in the
+    // same chat (AG-3612). It replays as failed, with the guidance the turn
+    // it failed on had (`failureGuidance`). It rides after its call's result,
+    // past that result's cut, so the guidance survives a long error.
+    const why = r.receipt.error ? `: ${r.receipt.error.slice(0, 300)}` : '';
+    return `[Did not run, as run #${r.receipt.runId}: "${(r.receipt.label ?? '').slice(0, 160)}"${why}. Nothing it would have done happened. ${failureGuidance(r.receipt.failureKind ?? null)}]`;
   }
   if (r.type === 'receipt' && r.receipt && typeof r.receipt.runId === 'number') {
     return `[Ran inside the trust bar as run #${r.receipt.runId}: "${(r.receipt.label ?? '').slice(0, 160)}". It is done${r.receipt.undoable ? '; Undo is on its line' : ''} — do not run it again.]`;
@@ -159,7 +176,11 @@ function cardResult(r: RunEntry): string {
     return `Card "${r.label}" ran (${n} executed)${r.outcome ? `: ${r.outcome}` : ''}. It is done — do not put it up again, start it a second time or withdraw it; say what it did.`;
   }
   if (status === 'failed') {
-    return `Card "${r.label}" was approved and failed (${n})${r.error ? `: ${r.error.slice(0, 300)}` : ''}. Nothing it would have done happened.`;
+    const why = r.error ? `: ${r.error.slice(0, 300)}` : '';
+    // The same guidance a failure gets on the turn it happened
+    // (`failureGuidance`): a later ask is a new attempt, why it failed when
+    // its kind is known, and the ways forward when it keeps failing.
+    return `Card "${r.label}" was approved and failed (${n})${why}. Nothing it would have done happened. ${failureGuidance(r.failureKind ?? null)}`;
   }
   if (status === 'rejected' || status === 'undone' || status === 'expired') {
     return `Card "${r.label}" was ${status === 'rejected' ? 'turned down' : status} (${n}). Nothing it would have done stands.`;
@@ -196,8 +217,23 @@ export function outcomeOf(result: Record<string, unknown> | null | undefined): s
 }
 
 /**
+ * The run an entry is read against when the history is assembled: a card's
+ * proposal, or a failed receipt's run (for its kind). Null for anything else.
+ * @param r - The entry.
+ */
+function liveRunId(r: RunEntry): number | null {
+  if (r.type === 'card' && typeof r.runId === 'number') {
+    return r.runId;
+  }
+  if (r.type === 'receipt' && r.receipt?.status === 'failed' && typeof r.receipt.runId === 'number') {
+    return r.receipt.runId;
+  }
+  return null;
+}
+
+/**
  * The turns with each card's proposal as it stands now: status, what it did,
- * why it failed. Read once per turn, when the history is assembled, so a card
+ * why it failed; and each failed receipt with its failure's kind. Read once per turn, when the history is assembled, so a card
  * decided after its turn was stored (a tap, the trust ladder, a later turn)
  * replays as what it became. Never throws: a history that cannot be hydrated
  * is replayed as stored.
@@ -205,7 +241,7 @@ export function outcomeOf(result: Record<string, unknown> | null | undefined): s
  * @param turns - The stored turns.
  */
 export async function withLiveCardState(orgId: string, turns: HistoryTurn[] | undefined): Promise<HistoryTurn[] | undefined> {
-  const ids = [...new Set((turns ?? []).flatMap(t => entries(t.runs).filter(r => r.type === 'card' && typeof r.runId === 'number').map(r => r.runId!)))];
+  const ids = [...new Set((turns ?? []).flatMap(t => entries(t.runs).map(liveRunId).filter((id): id is number => id !== null)))];
   if (!turns || ids.length === 0) {
     return turns;
   }
@@ -213,8 +249,9 @@ export async function withLiveCardState(orgId: string, turns: HistoryTurn[] | un
     const { and, eq, inArray } = await import('drizzle-orm');
     const { db } = await import('@/libs/DB');
     const { actionRunSchema } = await import('@/models/Schema');
+    const [{ getAction }, { failureKindOf, failureWords }] = await Promise.all([import('@/libs/actions/registry'), import('@/libs/actions/failureRecovery')]);
     const rows = await db
-      .select({ id: actionRunSchema.id, status: actionRunSchema.status, result: actionRunSchema.result, error: actionRunSchema.error })
+      .select({ id: actionRunSchema.id, actionId: actionRunSchema.actionId, status: actionRunSchema.status, result: actionRunSchema.result, error: actionRunSchema.error })
       .from(actionRunSchema)
       .where(and(eq(actionRunSchema.orgId, orgId), inArray(actionRunSchema.id, ids)));
     const byId = new Map(rows.map(r => [r.id, r]));
@@ -225,12 +262,25 @@ export async function withLiveCardState(orgId: string, turns: HistoryTurn[] | un
       return {
         ...t,
         runs: entries(t.runs).map((r) => {
-          const row = r.type === 'card' && typeof r.runId === 'number' ? byId.get(r.runId) : undefined;
+          const runId = liveRunId(r);
+          const row = runId === null ? undefined : byId.get(runId);
           if (!row) {
             return r;
           }
+          if (r.type === 'receipt' && r.receipt) {
+            // The receipt keeps its own words; only the kind is read, from
+            // the run's stored error, so its guidance can say why.
+            const failureKind = failureKindOf(getAction(row.actionId) ?? { id: row.actionId }, row.error);
+            return failureKind ? { ...r, receipt: { ...r.receipt, failureKind } } : r;
+          }
           const outcome = outcomeOf(row.result as Record<string, unknown> | null);
-          return { ...r, status: row.status, ...(outcome ? { outcome } : {}), ...(row.error ? { error: row.error } : {}) };
+          // A failure its action itself names a kind for replays as that
+          // kind's line only (`failureWords`): the outside app's own words can
+          // carry its account details.
+          const action = getAction(row.actionId) ?? { id: row.actionId };
+          const words = failureWords(action, row.error);
+          const failureKind = row.status === 'failed' ? failureKindOf(action, row.error) : null;
+          return { ...r, status: row.status, ...(outcome ? { outcome } : {}), ...(words ? { error: words } : {}), ...(failureKind ? { failureKind } : {}) };
         }),
       };
     });

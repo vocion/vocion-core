@@ -78,6 +78,51 @@ export function failureKindOf(action: { id: string; failureKind?: (error: string
   return recovery.reason === 'transient' ? 'unavailable' : 'not_authorized';
 }
 
+/** How a failure of a named kind is told, in place of the outside app's own words. */
+const FAILURE_KIND_LINES: Record<ActionFailureKind, string> = {
+  not_authorized: 'the app it writes to refused this workspace\'s connection, so the request could not be made; a workspace admin has to reconnect it',
+  unavailable: 'the app it writes to could not be reached or was busy',
+};
+
+/**
+ * The kind a failed run's action itself names for its error, with no
+ * generic fallback. Only this kind hides the outside app's own words: the
+ * generic reading in `failureKindOf` also matches a missing connection
+ * ("No HubSpot source is connected"), and those words are what the agent
+ * needs to offer a connect (`noteConnectionNeeded` reads them) and to say
+ * which scope to grant.
+ * @param action - The run's action.
+ * @param action.failureKind - Its own reading of its errors.
+ * @param error - What the run recorded (`action_run.error`).
+ * @returns The declared kind, or null when the action names none.
+ */
+export function declaredFailureKind(action: { failureKind?: (error: string) => ActionFailureKind | null }, error: string | null | undefined): ActionFailureKind | null {
+  if (!error || !action.failureKind) {
+    return null;
+  }
+  return action.failureKind(error);
+}
+
+/**
+ * The words a failed run is told in, to a person or to an agent: its kind's
+ * line when its action itself names one (`declaredFailureKind`), else its
+ * stored error. The outside app's
+ * own words can carry its account details (a Zendesk refusal names the
+ * subdomain), so a failure with a kind never passes them on.
+ * @param action - The run's action.
+ * @param action.id - Its id, for its connector family.
+ * @param action.failureKind - Its own reading of its errors.
+ * @param error - What the run recorded (`action_run.error`).
+ * @returns The words, or null when nothing was recorded.
+ */
+export function failureWords(action: { id: string; failureKind?: (error: string) => ActionFailureKind | null }, error: string | null | undefined): string | null {
+  if (!error) {
+    return null;
+  }
+  const kind = declaredFailureKind(action, error);
+  return kind ? FAILURE_KIND_LINES[kind] : error;
+}
+
 /**
  * How many times one run may be tried without a person, counting the first
  * try. Try again on a card re-runs a run whose failure the action calls safe

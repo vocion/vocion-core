@@ -219,7 +219,7 @@ export async function answerProposal(opts: { orgId: string; id: number; conversa
     if (verb === 'approve') {
       const execution = (result as { execution?: { status?: string; error?: string | null; result?: Record<string, unknown> | null } } | null)?.execution;
       const status = execution?.status ?? 'approved';
-      const [{ actionIsUndoable, actionLabel }, { getAction }, { failureKindOf }] = await Promise.all([import('@/libs/actions/undoable'), import('@/libs/actions/registry'), import('@/libs/actions/failureRecovery')]);
+      const [{ actionIsUndoable, actionLabel }, { getAction }, { declaredFailureKind, failureKindOf }] = await Promise.all([import('@/libs/actions/undoable'), import('@/libs/actions/registry'), import('@/libs/actions/failureRecovery')]);
       const failedAction = status === 'failed' ? getAction(run.actionId) : undefined;
       const failureKind = failedAction ? failureKindOf(failedAction, execution?.error) : null;
       // What the action says it did, in its own words and numbers: the agent
@@ -238,7 +238,11 @@ export async function answerProposal(opts: { orgId: string; id: number; conversa
         runId: opts.id,
         actionId: run.actionId,
         status,
-        error: execution?.error ?? null,
+        // With a kind, the kind is all the agent hears; see `decisionForModel`.
+        // Only a kind the action itself declares drops the outside app's words
+        // (they can name its account); a missing connection keeps them, so the
+        // agent can say what to connect (`declaredFailureKind`).
+        error: failedAction && declaredFailureKind(failedAction, execution?.error) ? null : execution?.error ?? null,
         ...(failureKind ? { failureKind } : {}),
         undoable: status === 'done' && actionIsUndoable(run.actionId, run.input as Record<string, unknown> | null),
         label: asked.question || actionLabel(run.actionId),

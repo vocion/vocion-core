@@ -140,7 +140,9 @@ it('tells the agent a failed run was a refused connection, so the person hears w
   decide.mockResolvedValueOnce({ execution: { status: 'failed', error: 'No HubSpot source is connected in this workspace.' } } as never);
   const out = await answerProposal({ orgId: ORG, id: run.id, conversationId: 392, answer: { kind: 'option', optionIds: ['approve'] }, by: DANA });
 
-  expect(out.effect).toMatchObject({ status: 'failed', failureKind: 'not_authorized' });
+  // A missing connection is not a kind the action declares, so its words stay:
+  // the agent needs them to offer the connect.
+  expect(out.effect).toMatchObject({ status: 'failed', failureKind: 'not_authorized', error: 'No HubSpot source is connected in this workspace.' });
 });
 
 it('gives a failure nobody can place no kind, so nobody is sent to reconnect', async () => {
@@ -172,6 +174,15 @@ describe('connected action approval context', () => {
 // 2026-10-23: "approve" on a bulk decline was reported as "Done. Cleared 100"
 // from a bare "done". The effect now carries the action's own line and how
 // many records it changed, which Auto reads for the reporting turn.
+it('drops the outside app\'s own words when the action itself names the kind, since they can name its account', async () => {
+  await import('@/libs/actions/zendesk-create-ticket');
+  const run = await pending({ actionId: 'zendesk.create_ticket', input: { subject: 'Card charged twice' } });
+  decide.mockResolvedValueOnce({ execution: { status: 'failed', error: 'Zendesk did not accept this workspace\'s connection (401 invalid_token at northwind.zendesk.example).' } } as never);
+  const out = await answerProposal({ orgId: ORG, id: run.id, conversationId: 392, answer: { kind: 'option', optionIds: ['approve'] }, by: DANA });
+
+  expect(out.effect).toMatchObject({ status: 'failed', failureKind: 'not_authorized', error: null });
+});
+
 it('carries the action\'s own result line and its record count on the effect', async () => {
   const input = { refs: ['ask:7', 'proposal:12', 'learning:5'], selection: 'Open decisions waiting 7 days or more' };
   const run = await pending({ actionId: 'review.decline', input });

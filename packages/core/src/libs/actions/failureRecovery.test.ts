@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { failedAttemptsOf, failureKindOf, failureRecovery, MAX_AUTOMATIC_ATTEMPTS, mayTryAgainAutomatically, withFailedAttempt } from './failureRecovery';
+import { declaredFailureKind, failedAttemptsOf, failureKindOf, failureRecovery, failureWords, MAX_AUTOMATIC_ATTEMPTS, mayTryAgainAutomatically, withFailedAttempt } from './failureRecovery';
 
 const SCOPE_403 = 'Gmail draft failed: 403 { "error": { "code": 403, "message": "Request had insufficient authentication scopes.", "status": "PERMISSION_DENIED", "details": [ { "reason": "ACCESS_TOKEN_SCOPE_INSUFFICIENT" } ] } }';
 
@@ -81,5 +81,39 @@ describe('failureKindOf', () => {
   it('gives no kind to a failure nobody can place, or to a run with no error', () => {
     expect(failureKindOf({ id: 'hubspot.update' }, 'The record was changed by someone else.')).toBeNull();
     expect(failureKindOf({ id: 'hubspot.update' }, null)).toBeNull();
+  });
+});
+
+describe('failureWords', () => {
+  const zendeskLike = { id: 'acme.file', failureKind: (error: string) => (error.startsWith('Acme refused the sign-in') ? 'not_authorized' as const : null) };
+
+  it('says a failure with a kind as that kind\'s line, never the outside app\'s own words', () => {
+    const words = failureWords(zendeskLike, 'Acme refused the sign-in: invalid_token for agent@acme.example');
+
+    expect(words).toContain('refused this workspace\'s connection');
+    expect(words).not.toContain('invalid_token');
+    expect(words).not.toContain('acme.example');
+  });
+
+  it('keeps the words of a failure only the generic reading places, so a missing connection can still be offered', () => {
+    expect(failureWords({ id: 'hubspot.update' }, 'No HubSpot source is connected in this workspace.')).toBe('No HubSpot source is connected in this workspace.');
+    expect(failureWords({ id: 'gmail.send' }, SCOPE_403)).toBe(SCOPE_403);
+  });
+
+  it('keeps the error itself when nobody can place it, and says nothing when there is none', () => {
+    expect(failureWords({ id: 'hubspot.update' }, 'The record was changed by someone else.')).toBe('The record was changed by someone else.');
+    expect(failureWords({ id: 'hubspot.update' }, null)).toBeNull();
+    expect(failureWords({ id: 'hubspot.update' }, '')).toBeNull();
+  });
+});
+
+describe('declaredFailureKind', () => {
+  it('is the action\'s own reading only, never the generic one', () => {
+    const zendeskLike = { failureKind: (error: string) => (error.startsWith('Acme refused the sign-in') ? 'not_authorized' as const : null) };
+
+    expect(declaredFailureKind(zendeskLike, 'Acme refused the sign-in: 401')).toBe('not_authorized');
+    expect(declaredFailureKind(zendeskLike, 'The record was changed by someone else.')).toBeNull();
+    expect(declaredFailureKind({}, 'No HubSpot source is connected in this workspace.')).toBeNull();
+    expect(declaredFailureKind(zendeskLike, null)).toBeNull();
   });
 });

@@ -111,6 +111,30 @@ export function askedInLastMessage(card: PendingCard, said: readonly ThreadTurn[
 }
 
 /**
+ * What a thread is told about a run that failed: its kind's line when its
+ * action names one, else its stored error (`failureWords`). The outside
+ * app's own words can carry its account details. Null when the run is not
+ * this workspace's, so the thread says no reason was recorded.
+ * @param orgId - The workspace.
+ * @param runId - The run.
+ * @param error - The run's stored error.
+ */
+export async function failedRunWords(orgId: string, runId: number, error: string | null | undefined): Promise<string | null> {
+  if (!error) {
+    return null;
+  }
+  const [{ and, eq }, { db }, { actionRunSchema }, { getAction }, { failureWords }] = await Promise.all([import('drizzle-orm'), import('@/libs/DB'), import('@/models/Schema'), import('@/libs/actions/registry'), import('@/libs/actions/failureRecovery')]);
+  const [run] = await db.select({ actionId: actionRunSchema.actionId }).from(actionRunSchema).where(and(eq(actionRunSchema.orgId, orgId), eq(actionRunSchema.id, runId))).limit(1);
+  // No run in this workspace means nothing can place the failure, and the
+  // error came from outside this workspace's own record: say no reason
+  // rather than repeat words nobody has read.
+  if (!run) {
+    return null;
+  }
+  return failureWords(getAction(run.actionId) ?? { id: run.actionId }, error);
+}
+
+/**
  * Read the reply against the cards waiting in this thread. Null when there is
  * nothing to decide or the words do not say to decide it, and nothing stale
  * was withdrawn.
@@ -227,6 +251,9 @@ export const defaultThreadApprovalDeps: ThreadApprovalDeps = {
       if (stale && (status === 'stale' || status === 'pending')) {
         return { ok: false, what: `Not run: ${stale.line}. It is still waiting in Vocion, where you can run it anyway or have it redrafted.` };
       }
+      // A failure its action names a kind for is told as that kind, never the
+      // outside app's own words (`failureWords`).
+      const failedWords = status === 'failed' ? await failedRunWords(orgId, runId, res.execution?.error) : null;
       const what = verb === 'reject'
         ? 'It is held; the work goes back with your words as the note.'
         : status === 'done'
@@ -234,7 +261,7 @@ export const defaultThreadApprovalDeps: ThreadApprovalDeps = {
           : status === 'awaiting_execution'
             ? 'It is approved and handed to whoever runs it.'
             : status === 'failed'
-              ? `It was approved but failed to run: ${res.execution?.error ?? 'no reason recorded'}.`
+              ? `It was approved but failed to run: ${failedWords ?? 'no reason recorded'}.`
               : 'It is approved.';
       const returned = verb === 'approve' && status === 'done' && res.execution?.result ? JSON.stringify(res.execution.result).slice(0, 800) : '';
       return { ok: status !== 'failed', what, ...(returned ? { result: returned } : {}) };

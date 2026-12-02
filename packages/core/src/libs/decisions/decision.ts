@@ -431,8 +431,11 @@ export function answerLine(view: Pick<DecisionView, 'options'>, answer: Decision
   return answer.optionIds.map(id => view.options.find(o => o.id === id)?.label ?? id).join(', ');
 }
 
-/** What the agent is told about every failed run, whatever its kind. */
-const FAILED_RUN_NOTE = 'The approved execution FAILED. It is not pending or processing. Report the failure; inspect the provider receipt and state before proposing a recovery. Never repeat a write through a read tool, and never run it again on your own. This is what happened on that attempt, not what will happen now: when the person asks for it again, put it up again for them to approve, and never tell them it is unavailable because an earlier attempt failed.';
+/** What the agent is told about every failed approved run, whatever its kind. */
+const FAILED_RUN_NOTE = 'The approved execution FAILED. It is not pending or processing. Report the failure; inspect the provider receipt and state before proposing a recovery. Never repeat a write through a read tool, and never run it again on your own.';
+
+/** Added to every failed run: a later ask is a new attempt. */
+const ASK_AGAIN_NOTE = 'This is what happened on that attempt, not what will happen now: when the person asks for it again, put it up again for them to approve, and never tell them it is unavailable because an earlier attempt failed.';
 
 /** Added when the outside app refused the workspace's sign-in to it. */
 const NOT_AUTHORIZED_NOTE = 'Why it failed: the app it writes to refused this workspace\'s connection, so the request could not be made. Tell the person exactly that, in plain words: the connection is not authorized, and a workspace admin has to reconnect it before this can work. Trying again before then fails the same way, so say so, and still try when they ask. Never show a key, token or any other secret value.';
@@ -452,8 +455,19 @@ const KEEPS_FAILING_NOTE = 'If this has now failed more than once in this conver
  * @param kind - The failure's kind, or null when the action could not say.
  */
 export function failedRunNote(kind: ActionFailureKind | null): string {
+  return [FAILED_RUN_NOTE, failureGuidance(kind)].join(' ');
+}
+
+/**
+ * The part of the failed-run note that holds wherever a run failed, whether
+ * a person approved it or it ran on their word (`propose_action`): a later
+ * ask is a new attempt, why it failed when the action could say, and the
+ * ways forward when it keeps failing.
+ * @param kind - The failure's kind, or null when the action could not say.
+ */
+export function failureGuidance(kind: ActionFailureKind | null): string {
   const why = kind === 'not_authorized' ? [NOT_AUTHORIZED_NOTE] : kind === 'unavailable' ? [UNAVAILABLE_NOTE] : [];
-  return [FAILED_RUN_NOTE, ...why, KEEPS_FAILING_NOTE].join(' ');
+  return [ASK_AGAIN_NOTE, ...why, KEEPS_FAILING_NOTE].join(' ');
 }
 
 /**
