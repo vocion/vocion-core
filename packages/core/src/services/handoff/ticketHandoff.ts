@@ -95,6 +95,8 @@ export type TicketHandoffErrorCode
   = | 'HANDOFF_BUSY'
   /** Zendesk timed out, failed (5xx) or rate limited (429). Retryable: the next tap replays the stored body. */
     | 'ZENDESK_UNAVAILABLE'
+  /** Zendesk refused the workspace's sign-in to it (401 or 403). Not retryable until the connection is fixed. */
+    | 'ZENDESK_NOT_AUTHORIZED'
   /** Zendesk refused a call outright. Not retryable as is. */
     | 'ZENDESK_REFUSED'
   /** The conversation's open hand-off was started by a different person (another end user, or another workspace member testing). */
@@ -123,6 +125,28 @@ const RETRYABLE_MESSAGE_STARTS = {
  */
 export function isRetryableHandoffFailure(error: string): boolean {
   return Object.values(RETRYABLE_MESSAGE_STARTS).some(start => error.startsWith(start));
+}
+
+/**
+ * How a hand-off failure's message starts when Zendesk refused the workspace's
+ * sign-in to it, so the stored error can be read back as that kind
+ * ({@link handoffFailureKind}).
+ */
+const NOT_AUTHORIZED_MESSAGE_START = 'Zendesk did not accept this workspace\'s connection';
+
+/**
+ * What kind of failure a failed hand-off's stored error is, for telling the
+ * person what to do: `not_authorized` when Zendesk refused the workspace's
+ * sign-in (trying again fails the same way until an admin reconnects it),
+ * `unavailable` when Zendesk timed out, failed or rate limited. Null for
+ * every other failure, another tap holding the lock included.
+ * @param error - The run's stored error (`action_run.error`).
+ */
+export function handoffFailureKind(error: string): 'not_authorized' | 'unavailable' | null {
+  if (error.startsWith(NOT_AUTHORIZED_MESSAGE_START)) {
+    return 'not_authorized';
+  }
+  return error.startsWith(RETRYABLE_MESSAGE_STARTS.ZENDESK_UNAVAILABLE) ? 'unavailable' : null;
 }
 
 export class TicketHandoffError extends Error {
@@ -355,6 +379,9 @@ async function zendeskCall<T>(row: HandoffRow, closeOnRefusal: boolean, call: ()
     await updateHandoff(row.id, closeOnRefusal ? { status: 'closed', lastError: error.message, closedAt: new Date() } : { lastError: error.message });
     if (error instanceof RequesterNotEndUserError) {
       throw new TicketHandoffError('REQUESTER_NOT_END_USER', error.message);
+    }
+    if (error instanceof ZendeskError && (error.status === 401 || error.status === 403)) {
+      throw new TicketHandoffError('ZENDESK_NOT_AUTHORIZED', `${NOT_AUTHORIZED_MESSAGE_START}: ${error.message}`);
     }
     throw new TicketHandoffError('ZENDESK_REFUSED', `Zendesk refused the hand-off: ${error.message}`);
   }

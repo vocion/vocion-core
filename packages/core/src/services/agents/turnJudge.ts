@@ -256,20 +256,32 @@ export const UnableClaimSchema = z.object({
 export type UnableClaim = z.infer<typeof UnableClaimSchema>;
 
 /**
+ * Added to the read when the turn tried no action. Without it the read
+ * cannot tell "the step I just ran failed" from "it failed an hour ago, so I
+ * did not try", and it let the second through as a real failure (2026-12-01,
+ * a ticket hand-off that had failed twice before the fix was deployed).
+ */
+const TRIED_NOTHING_NOTE = 'The agent tried no action on this turn before answering; at most it looked things up. So any failure its reply describes happened earlier in the conversation, not now. A reply that points at an earlier failure, or sends the person to do it themselves, without trying again now, IS a claim that it cannot.';
+
+/**
  * CAN BEFORE CAN'T (2026-10-28, a HubSpot deal update: "I can't execute the
  * CRM update directly in this session", then done at once when the person said
  * "yes you can"). Did the reply say it cannot do what was asked, and which of
  * the turn's actions does it? A model reads the reply against the catalog;
  * code routes on the typed fields (`services/agents/canDo.ts`). Never claims
- * on a failure.
+ * on a failure of a step the turn ran. A failure the reply only remembers
+ * from earlier in the conversation is different: the turn tried nothing, so
+ * the read is told so (`triedNothing`), counted off the turn's own tool
+ * calls and never off the reply's words.
  * @param input - The turn.
+ * @param input.triedNothing - The turn tried no action before answering (`triedNoAct` in `canDo.ts`).
  * @param input.orgId - The workspace.
  * @param input.message - What the person asked.
  * @param input.reply - What the agent answered.
  * @param input.actions - The turn's action catalog, one line each (`id — what it does`).
  * @param model - Injected in tests.
  */
-export async function readUnableClaim(input: { orgId: string; message: string; reply: string; actions: ReadonlyArray<{ id: string; line: string }> }, model?: Model): Promise<UnableClaim> {
+export async function readUnableClaim(input: { orgId: string; message: string; reply: string; actions: ReadonlyArray<{ id: string; line: string }>; triedNothing?: boolean }, model?: Model): Promise<UnableClaim> {
   const none: UnableClaim = { claims_unable: false, action_id: null };
   if (!input.reply.trim() || input.actions.length === 0) {
     return none;
@@ -279,6 +291,7 @@ export async function readUnableClaim(input: { orgId: string; message: string; r
       `Actions the agent has:\n${input.actions.map(a => `${a.id} — ${a.line}`).join('\n').slice(0, 8_000)}`,
       `The person asked: ${input.message.slice(0, 2_000)}`,
       `The agent answered: ${input.reply.slice(-3_000)}`,
+      ...(input.triedNothing ? [TRIED_NOTHING_NOTE] : []),
     ].join('\n\n'));
     if (!out) {
       return none;

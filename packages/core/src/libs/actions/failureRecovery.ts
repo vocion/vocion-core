@@ -19,6 +19,7 @@
  * Pure, so the service that enforces it and the tests read the same answer.
  */
 
+import type { ActionFailureKind } from './types';
 import { saysConnectionMissing } from '@/libs/connect/connectionNeeded';
 import { explainPermissionError } from '@/libs/connect/permissionError';
 
@@ -49,6 +50,32 @@ export function failureRecovery(actionId: string, error: string | null | undefin
     retryable: false,
     why: 'it failed in a way Vocion cannot tell is safe to repeat, so it may have changed something already. Decline it and ask for a fresh one',
   };
+}
+
+/**
+ * The kind of a failed run's failure, for telling the person what to do about
+ * it. The action's own reading wins (`Action.failureKind`); without one, the
+ * connector readings above are used, so an action that declares nothing still
+ * gets "not authorized" for a refused or missing connection.
+ * @param action - The run's action.
+ * @param action.id - Its id, for its connector family.
+ * @param action.failureKind - Its own reading of its errors.
+ * @param error - What the run recorded (`action_run.error`).
+ * @returns The kind, or null when the failure is neither kind or nothing was recorded.
+ */
+export function failureKindOf(action: { id: string; failureKind?: (error: string) => ActionFailureKind | null }, error: string | null | undefined): ActionFailureKind | null {
+  if (!error) {
+    return null;
+  }
+  const declared = action.failureKind?.(error);
+  if (declared) {
+    return declared;
+  }
+  const recovery = failureRecovery(action.id, error);
+  if (!recovery.retryable) {
+    return null;
+  }
+  return recovery.reason === 'transient' ? 'unavailable' : 'not_authorized';
 }
 
 /**

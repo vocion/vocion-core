@@ -5,7 +5,7 @@
 import type { AskLike } from './decision';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_DECIDER } from '@/libs/needsYou/deadlines';
-import { answerLine, answerProblem, decisionAnswerWire, decisionForModel, decisionKindOf, decisionOptionsOf, decisionStateOf, decisionTitle, decisionViewOf, plainText, previewText, readDecisionAnswerWire } from './decision';
+import { answerLine, answerProblem, decisionAnswerWire, decisionForModel, decisionKindOf, decisionOptionsOf, decisionStateOf, decisionTitle, decisionViewOf, failedRunNote, plainText, previewText, readDecisionAnswerWire } from './decision';
 
 const repo: AskLike = {
   id: 41,
@@ -244,5 +244,51 @@ describe('text a synced system escaped', () => {
   it('leaves text with no entity, and an unknown one, as it is', () => {
     expect(plainText('Q3 & Q4 <draft>')).toBe('Q3 & Q4 <draft>');
     expect(plainText('a &notanentity; b')).toBe('a &notanentity; b');
+  });
+});
+
+it('tells the agent a failed approved run is that attempt only, so a later ask is put up again (a ticket hand-off, 2026-12-01)', () => {
+  const text = decisionForModel({ id: 12, subject: 'proposal', question: 'Create a ticket', options: [{ id: 'approve', label: 'Allow once', consequence: 'Runs it as you.' }] }, { kind: 'option', optionIds: ['approve'] }, { runId: 12, status: 'failed', error: 'Zendesk could not be reached.' });
+
+  expect(text).toContain('Execution result for ACT-12: failed. Error: Zendesk could not be reached.');
+  expect(text).toContain('never run it again on your own');
+  expect(text).toContain('when the person asks for it again, put it up again for them to approve');
+  expect(text).not.toContain('assume another attempt is authorized');
+});
+
+describe('what the agent is told after an approved run failed', () => {
+  it('says the connection is not authorized and who fixes it, and never to show a secret', () => {
+    const note = failedRunNote('not_authorized');
+
+    expect(note).toContain('the connection is not authorized');
+    expect(note).toContain('a workspace admin has to reconnect it');
+    expect(note).toContain('Never show a key, token or any other secret value.');
+    expect(note).toContain('still try when they ask');
+  });
+
+  it('says an app that was down usually comes back, and offers to try again', () => {
+    expect(failedRunNote('unavailable')).toContain('could not be reached or was busy, which usually passes');
+    expect(failedRunNote('unavailable')).not.toContain('not authorized');
+  });
+
+  it('sends nobody to reconnect when the action could not say why it failed', () => {
+    expect(failedRunNote(null)).not.toContain('reconnect');
+    expect(failedRunNote(null)).not.toContain('could not be reached');
+  });
+
+  it('always keeps "that attempt only" and the ways forward when it keeps failing', () => {
+    for (const kind of ['not_authorized', 'unavailable', null] as const) {
+      expect(failedRunNote(kind)).toContain('never tell them it is unavailable because an earlier attempt failed');
+      expect(failedRunNote(kind)).toContain('try again in a little while, start a new chat, or contact support');
+    }
+  });
+
+  it('passes the kind to the agent as a category, with none of the error on a card\'s path', () => {
+    const view = { id: 7, question: 'Open a ticket?', options: [{ id: 'allow_once', label: 'Allow once' }], subject: 'proposal' as const, body: null, refs: [] };
+    const told = decisionForModel(view as never, { kind: 'option', optionIds: ['allow_once'] }, { runId: 3, status: 'failed', failureKind: 'not_authorized' });
+
+    expect(told).toContain('Execution result for ACT-3: failed.');
+    expect(told).not.toContain('Error:');
+    expect(told).toContain('the connection is not authorized');
   });
 });

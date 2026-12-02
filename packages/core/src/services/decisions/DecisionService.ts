@@ -22,6 +22,7 @@
  * another workspace, or in another conversation of this one, is not found.
  */
 
+import type { ActionFailureKind } from '@/libs/actions/types';
 import type { DecisionAnswer, DecisionChannel, DecisionSubject, DecisionView } from '@/libs/decisions/decision';
 import type { AskKind, AskObjectRef, AskOption, AskRisk } from '@/models/Schema';
 import type { Ask } from '@/services/AskService';
@@ -331,6 +332,8 @@ export type AnsweredDecision = {
     undoable: boolean;
     label: string;
     error?: string | null;
+    /** What kind of failure it was, when the action could say (`failureKindOf`): a category, never the error's text. */
+    failureKind?: ActionFailureKind | null;
     executedInput?: Record<string, unknown>;
     /** The action's own one-line account of what it did (`result.line`), which the asking agent reports. */
     resultLine?: string;
@@ -430,14 +433,14 @@ async function effectOf(row: Ask): Promise<AnsweredDecision['effect']> {
   }
   const { actionRunSchema } = await import('@/models/Schema');
   const [run] = await db
-    .select({ id: actionRunSchema.id, actionId: actionRunSchema.actionId, status: actionRunSchema.status, input: actionRunSchema.input, result: actionRunSchema.result })
+    .select({ id: actionRunSchema.id, actionId: actionRunSchema.actionId, status: actionRunSchema.status, input: actionRunSchema.input, result: actionRunSchema.result, error: actionRunSchema.error })
     .from(actionRunSchema)
     .where(and(eq(actionRunSchema.orgId, row.orgId), eq(actionRunSchema.id, row.effectRunId)))
     .limit(1);
   if (!run) {
     return null;
   }
-  const { actionLabel, runIsUndoable } = await import('@/libs/actions/undoable');
+  const [{ actionLabel, runIsUndoable }, { getAction }, { failureKindOf }] = await Promise.all([import('@/libs/actions/undoable'), import('@/libs/actions/registry'), import('@/libs/actions/failureRecovery')]);
   const chosen = row.options.find(o => o.id === row.decision);
   // The receipt names what was done: an approval or a setup step is its
   // question ("Add GTM"), never the bare verb on its button; a
@@ -445,7 +448,11 @@ async function effectOf(row: Ask): Promise<AnsweredDecision['effect']> {
   const label = row.kind === 'approval' || row.kind === 'gate' || row.kind === 'setup'
     ? row.title
     : chosen ? `${row.title} — ${chosen.label}` : actionLabel(run.actionId);
-  return { runId: run.id, actionId: run.actionId, status: run.status, undoable: run.status === 'done' && runIsUndoable(run.actionId, run.result as Record<string, unknown> | null), label: label.slice(0, 200) };
+  // The run's error text stays here: an outside app's failure answers fixed
+  // text, so the agent is told the kind of failure and nothing it said.
+  const failed = run.status === 'failed' ? getAction(run.actionId) : undefined;
+  const failureKind = failed ? failureKindOf(failed, run.error) : null;
+  return { runId: run.id, actionId: run.actionId, status: run.status, ...(failureKind ? { failureKind } : {}), undoable: run.status === 'done' && runIsUndoable(run.actionId, run.result as Record<string, unknown> | null), label: label.slice(0, 200) };
 }
 
 /**

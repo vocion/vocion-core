@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { failedAttemptsOf, failureRecovery, MAX_AUTOMATIC_ATTEMPTS, mayTryAgainAutomatically, withFailedAttempt } from './failureRecovery';
+import { failedAttemptsOf, failureKindOf, failureRecovery, MAX_AUTOMATIC_ATTEMPTS, mayTryAgainAutomatically, withFailedAttempt } from './failureRecovery';
 
 const SCOPE_403 = 'Gmail draft failed: 403 { "error": { "code": 403, "message": "Request had insufficient authentication scopes.", "status": "PERMISSION_DENIED", "details": [ { "reason": "ACCESS_TOKEN_SCOPE_INSUFFICIENT" } ] } }';
 
@@ -59,5 +59,27 @@ describe('mayTryAgainAutomatically', () => {
     expect(mayTryAgainAutomatically(busyIsSafe, 'refused: 422', 1)).toBe(false);
     expect(mayTryAgainAutomatically({}, 'busy: 503', 1)).toBe(false);
     expect(mayTryAgainAutomatically(busyIsSafe, null, 1)).toBe(false);
+  });
+});
+
+describe('failureKindOf', () => {
+  it('takes the action\'s own reading of its error first', () => {
+    const action = { id: 'acme.file', failureKind: (error: string) => (error.startsWith('Acme refused the sign-in') ? 'not_authorized' as const : null) };
+
+    expect(failureKindOf(action, 'Acme refused the sign-in: 401')).toBe('not_authorized');
+  });
+
+  it('reads a refused or missing connection as not authorized when the action declares nothing', () => {
+    expect(failureKindOf({ id: 'gmail.send' }, SCOPE_403)).toBe('not_authorized');
+    expect(failureKindOf({ id: 'hubspot.update' }, 'No HubSpot source is connected in this workspace.')).toBe('not_authorized');
+  });
+
+  it('reads a vendor that was briefly down as unavailable', () => {
+    expect(failureKindOf({ id: 'hubspot.update' }, 'HubSpot update failed: 503')).toBe('unavailable');
+  });
+
+  it('gives no kind to a failure nobody can place, or to a run with no error', () => {
+    expect(failureKindOf({ id: 'hubspot.update' }, 'The record was changed by someone else.')).toBeNull();
+    expect(failureKindOf({ id: 'hubspot.update' }, null)).toBeNull();
   });
 });

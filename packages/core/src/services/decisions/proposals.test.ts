@@ -135,6 +135,22 @@ it('passes the execution error back with the approval effect', async () => {
   expect(out.effect).toMatchObject({ status: 'failed', error: 'MCP tool reported failure', undoable: false });
 });
 
+it('tells the agent a failed run was a refused connection, so the person hears who fixes it', async () => {
+  const run = await pending();
+  decide.mockResolvedValueOnce({ execution: { status: 'failed', error: 'No HubSpot source is connected in this workspace.' } } as never);
+  const out = await answerProposal({ orgId: ORG, id: run.id, conversationId: 392, answer: { kind: 'option', optionIds: ['approve'] }, by: DANA });
+
+  expect(out.effect).toMatchObject({ status: 'failed', failureKind: 'not_authorized' });
+});
+
+it('gives a failure nobody can place no kind, so nobody is sent to reconnect', async () => {
+  const run = await pending();
+  decide.mockResolvedValueOnce({ execution: { status: 'failed', error: 'MCP tool reported failure' } } as never);
+  const out = await answerProposal({ orgId: ORG, id: run.id, conversationId: 392, answer: { kind: 'option', optionIds: ['approve'] }, by: DANA });
+
+  expect(out.effect).not.toHaveProperty('failureKind');
+});
+
 describe('connected action approval context', () => {
   it('names the change and preserves the exact successful arguments for a later reversal', async () => {
     const input = { sourceSlug: 'ledger', tool: 'recategorize', input: { expense_id: '42', expected_account_id: '64', to_account_id: '41', expected_sync_token: '2' }, summary: 'Move Northwind $80 on Oct 2 from Payroll to Benefits' };

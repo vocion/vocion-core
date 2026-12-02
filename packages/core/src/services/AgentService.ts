@@ -32,7 +32,7 @@ import { noteConnectionNeeded } from '@/services/connect/triedAndFailed';
 import { composeAnswerWithModel, evidenceBlock, runAnswerBackstop } from './agents/answerBackstop';
 import { messageBreak } from './agents/answerJoin';
 import { AnswerStreamer } from './agents/answerStream';
-import { canDoNudge, failedStepsLine, worthCheckingCanDo } from './agents/canDo';
+import { canDoNudge, failedStepsLine, OLD_FAILURE_LINE, toolThatPutsUp, triedNoAct, worthCheckingCanDo } from './agents/canDo';
 import { composeArtifactWithModel, runDeliverableBackstop } from './agents/deliverableBackstop';
 import { HandOffGateCallback, HandOffGuard, handsOff } from './agents/handOff';
 import { normalizeHarnessTarget } from './agents/harnessTarget';
@@ -1624,7 +1624,7 @@ async function runAgentDeepInScope(opts: {
           ...input,
           messages: continueWith(empty
             ? 'You returned nothing — no words and no tool call. Answer the person now: run the lookups you need and reply.'
-            : `You were asked to ${intent.summary || 'do what the person said'}. Do it now with your tools — look in ACTIONS and search your tools before deciding you cannot.${failures.length > 0 ? ` Steps that failed this turn:\n${failedStepsLine(failures)}\nIf it still cannot be done, say which step failed and its error, in one line.` : ' If it cannot be done, say which step failed and why, in one line.'} Never write a tool call as text.`, [...input.messages, ...(empty ? [] : [{ role: 'assistant', content: soFar }])]),
+            : `You were asked to ${intent.summary || 'do what the person said'}. Do it now with your tools — look in ACTIONS and search your tools before deciding you cannot.${failures.length > 0 ? ` Steps that failed this turn:\n${failedStepsLine(failures)}\nIf it still cannot be done, say which step failed and its error, in one line.` : ` If it cannot be done, say which step failed and why, in one line.${triedNoAct(toolCallLog, failures) ? ` ${OLD_FAILURE_LINE}` : ''}`} Never write a tool call as text.`, [...input.messages, ...(empty ? [] : [{ role: 'assistant', content: soFar }])]),
         } as typeof input);
       }
       // CAN BEFORE CAN'T (`services/agents/canDo.ts`): a reply that says it
@@ -1633,11 +1633,15 @@ async function runAgentDeepInScope(opts: {
       const reply = normalizeAnswerHtml(finalText).trim();
       if (worthCheckingCanDo({ personTurn, refused, handedOff: handOffGuard.stopped, writes: turn.writes, asks: intent.asks, reply, already: canDoRetried })) {
         canDoRetried = true;
-        const { listActions } = await import('@/libs/actions/registry');
+        const { getAction, listActions } = await import('@/libs/actions/registry');
         const { actionInSourceScope } = await import('@/libs/actions/availability');
+        const { cardRunnableOf } = await import('@/libs/actions/cardRunnable');
         const scope = { connectorSources: boundCtx.connectorSources ?? [], sourceKinds: boundCtx.sourceKinds };
         const actions = listActions().filter(a => actionInSourceScope(a, scope)).map(a => ({ id: a.id, line: a.description.split(/(?<=\.)\s/)[0]!.slice(0, 200) }));
-        const claim = await readUnableClaim({ orgId: opts.orgId, message: opts.message, reply, actions });
+        // Counted off the turn's own calls: with no action tried, a failure
+        // the reply speaks of is an earlier turn's, and the read is told so.
+        const triedNothing = triedNoAct(toolCallLog, failures);
+        const claim = await readUnableClaim({ orgId: opts.orgId, message: opts.message, reply, actions, triedNothing });
         if (claim.claims_unable && claim.action_id) {
           console.warn('agent turn: said it cannot, and has the action; once more', { orgId: opts.orgId, agentSlug: opts.agentSlug, action: claim.action_id, failures: failures.length });
           emit({ type: 'status', label: 'Trying the action it has for this' });
@@ -1645,7 +1649,7 @@ async function runAgentDeepInScope(opts: {
           emit({ type: 'response_delta', delta: '\n\n' });
           await runGraph({
             ...input,
-            messages: continueWith(canDoNudge(claim.action_id, failures), [...input.messages, { role: 'assistant', content: reply }]),
+            messages: continueWith(canDoNudge(claim.action_id, failures, { tool: toolThatPutsUp(Boolean(cardRunnableOf(getAction(claim.action_id)))), triedNothing }), [...input.messages, { role: 'assistant', content: reply }]),
           } as typeof input);
         }
       }
