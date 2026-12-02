@@ -1,0 +1,77 @@
+/**
+ * What a Slack (or any medium's) thread is told when the card a person
+ * approved there ran and failed. The run row keeps the outside app's own
+ * words for the workspace's people; the thread gets the failure's kind line
+ * whenever the run's action names a kind, because those words can carry the
+ * app's account details (a token message, a subdomain, an agent's email).
+ */
+import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+
+vi.mock('@/libs/DB');
+
+const { db } = await import('@/libs/DB');
+const { actionRunSchema } = await import('@/models/Schema');
+const { registerAction } = await import('@/libs/actions/registry');
+const { failedRunWords } = await import('./slackApproval');
+
+const ORG = 'org_slack_failed_words';
+const KIND_ACTION_ID = 'test.slack_failed_words_kind';
+const PLAIN_ACTION_ID = 'test.slack_failed_words_plain';
+const REFUSED = 'Northwind refused this connection (invalid_token for agent@northwind.zendesk.example)';
+
+registerAction({
+  id: KIND_ACTION_ID,
+  name: 'Test ticket with a failure kind',
+  description: 'A test-only action that names the kind of its refused connection.',
+  inputSchema: z.object({ topic: z.string() }),
+  grant: 'test_slack_failed_words',
+  external: true,
+  failureKind: error => (error.startsWith('Northwind refused this connection') ? 'not_authorized' : null),
+  execute: async () => ({ ok: true }),
+});
+
+registerAction({
+  id: PLAIN_ACTION_ID,
+  name: 'Test note with no failure kind',
+  description: 'A test-only action whose failures nobody has placed.',
+  inputSchema: z.object({ topic: z.string() }),
+  grant: 'test_slack_failed_words',
+  external: false,
+  execute: async () => ({ ok: true }),
+});
+
+async function seedFailedRun(actionId: string, error: string): Promise<number> {
+  const [row] = await db
+    .insert(actionRunSchema)
+    .values({ orgId: ORG, actionId, status: 'failed', error, decidedBy: 'usr-1', invokedBy: 'agent:support-lead', input: { topic: 'refund' } })
+    .returning({ id: actionRunSchema.id });
+  return row!.id;
+}
+
+describe('what a thread is told about an approved card that failed', () => {
+  it('tells a refused connection as its kind, never the outside app\'s own words', async () => {
+    const runId = await seedFailedRun(KIND_ACTION_ID, REFUSED);
+
+    const words = await failedRunWords(ORG, runId, REFUSED);
+
+    expect(words).toContain('refused this workspace\'s connection');
+    expect(words).not.toContain('invalid_token');
+    expect(words).not.toContain('northwind.zendesk.example');
+  });
+
+  it('keeps the stored error when nobody can place the failure, so the reason is still said', async () => {
+    const runId = await seedFailedRun(PLAIN_ACTION_ID, 'The record was changed by someone else.');
+
+    expect(await failedRunWords(ORG, runId, 'The record was changed by someone else.')).toBe('The record was changed by someone else.');
+  });
+
+  it('reads the run in its own workspace only, and says nothing when there is no error', async () => {
+    const runId = await seedFailedRun(KIND_ACTION_ID, REFUSED);
+
+    // Another workspace's run id is not this workspace's run, so the action's
+    // own reading is not used; the stored text is all there is to go on.
+    expect(await failedRunWords('org_someone_else', runId, 'The record was changed by someone else.')).toBe('The record was changed by someone else.');
+    expect(await failedRunWords(ORG, runId, null)).toBeNull();
+  });
+});

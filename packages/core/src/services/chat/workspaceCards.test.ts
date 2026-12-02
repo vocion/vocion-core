@@ -51,6 +51,9 @@ const executed: Array<{ input: unknown; caller: unknown }> = [];
 /** The `ctx.origin` each run saw: where the proposal was made, never who tapped. */
 const originsSeen: unknown[] = [];
 let failNextRun = false;
+/** Fails the next run the way an app that refused this workspace's connection does. */
+let refuseNextRun = false;
+const REFUSED_ERROR = 'Northwind refused this connection (invalid_token for agent@northwind.zendesk.example)';
 /** The next run fails the way the action says is safe to repeat (`retryableFailure`). */
 let busyNextRun = false;
 const BUSY_ERROR = 'the downstream system was busy, so nothing was written';
@@ -66,6 +69,7 @@ registerAction({
   external: false,
   cardRunnable: { callerSchema: CardCallerSchema },
   retryableFailure: error => error === BUSY_ERROR,
+  failureKind: error => (error === REFUSED_ERROR ? 'not_authorized' : null),
   underway: async () => {
     const said = underwayNext;
     underwayNext = null;
@@ -79,6 +83,10 @@ registerAction({
     if (busyNextRun) {
       busyNextRun = false;
       throw new Error(BUSY_ERROR);
+    }
+    if (refuseNextRun) {
+      refuseNextRun = false;
+      throw new Error(REFUSED_ERROR);
     }
     executed.push({ input, caller: ctx.caller });
     originsSeen.push(ctx.origin);
@@ -163,6 +171,7 @@ beforeEach(async () => {
   executed.length = 0;
   originsSeen.length = 0;
   failNextRun = false;
+  refuseNextRun = false;
   busyNextRun = false;
   await db.insert(tenantAccountSchema).values({ id: 'acct_cards', name: 'Northwind', slug: 'northwind-cards' }).onConflictDoNothing();
   await db.insert(projectSchema).values([
@@ -273,6 +282,22 @@ describe('runWorkspaceCard', () => {
     expect(out.runId).toBeGreaterThan(0);
     // The workspace's people still see why it failed.
     expect(row).toMatchObject({ status: 'failed', error: 'the downstream system said no' });
+  });
+
+  it('keeps the outside app\'s own words off the card a refused connection leaves behind, and says its kind instead', async () => {
+    const conversationId = await seedCard({ id: 'card_1' });
+    refuseNextRun = true;
+    const out = await runWorkspaceCard({ orgId: ORG, actorId: 'token:t1', principal: member, conversationId, cardId: 'card_1', caller });
+    const [message] = await db.select().from(conversationMessageSchema).where(eq(conversationMessageSchema.conversationId, conversationId));
+    const stored = message!.runsJson!.find(run => run.type === 'card');
+    const [row] = await db.select().from(actionRunSchema).where(eq(actionRunSchema.id, out.runId));
+
+    // The card rides in the end user's payload, so it carries the kind line.
+    expect(JSON.stringify(stored)).not.toContain('invalid_token');
+    expect(JSON.stringify(stored)).not.toContain('northwind.zendesk.example');
+    expect(stored).toMatchObject({ lastAttempt: { reason: 'failed', summary: expect.stringContaining('refused this workspace\'s connection') } });
+    // The run row still keeps the app's words for the workspace's people.
+    expect(row).toMatchObject({ status: 'failed', error: REFUSED_ERROR });
   });
 
   it('answers a request the workspace\'s own check sent back with fixed text, never the check\'s message to the agent', async () => {

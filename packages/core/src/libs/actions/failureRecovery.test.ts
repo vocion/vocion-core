@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { failedAttemptsOf, failureKindOf, failureRecovery, MAX_AUTOMATIC_ATTEMPTS, mayTryAgainAutomatically, withFailedAttempt } from './failureRecovery';
+import { failedAttemptsOf, failureKindOf, failureRecovery, failureWords, MAX_AUTOMATIC_ATTEMPTS, mayTryAgainAutomatically, withFailedAttempt } from './failureRecovery';
 
 const SCOPE_403 = 'Gmail draft failed: 403 { "error": { "code": 403, "message": "Request had insufficient authentication scopes.", "status": "PERMISSION_DENIED", "details": [ { "reason": "ACCESS_TOKEN_SCOPE_INSUFFICIENT" } ] } }';
 
@@ -81,5 +81,27 @@ describe('failureKindOf', () => {
   it('gives no kind to a failure nobody can place, or to a run with no error', () => {
     expect(failureKindOf({ id: 'hubspot.update' }, 'The record was changed by someone else.')).toBeNull();
     expect(failureKindOf({ id: 'hubspot.update' }, null)).toBeNull();
+  });
+});
+
+describe('failureWords', () => {
+  const zendeskLike = { id: 'acme.file', failureKind: (error: string) => (error.startsWith('Acme refused the sign-in') ? 'not_authorized' as const : null) };
+
+  it('says a failure with a kind as that kind\'s line, never the outside app\'s own words', () => {
+    const words = failureWords(zendeskLike, 'Acme refused the sign-in: invalid_token for agent@acme.example');
+
+    expect(words).toContain('refused this workspace\'s connection');
+    expect(words).not.toContain('invalid_token');
+    expect(words).not.toContain('acme.example');
+  });
+
+  it('says a vendor that was briefly down as unavailable', () => {
+    expect(failureWords({ id: 'hubspot.update' }, 'HubSpot update failed: 503')).toContain('could not be reached or was busy');
+  });
+
+  it('keeps the error itself when nobody can place it, and says nothing when there is none', () => {
+    expect(failureWords({ id: 'hubspot.update' }, 'The record was changed by someone else.')).toBe('The record was changed by someone else.');
+    expect(failureWords({ id: 'hubspot.update' }, null)).toBeNull();
+    expect(failureWords({ id: 'hubspot.update' }, '')).toBeNull();
   });
 });

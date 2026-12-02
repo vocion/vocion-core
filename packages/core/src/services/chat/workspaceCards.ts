@@ -62,6 +62,7 @@ import type { ProposeResult } from '@/services/ActionService';
 import type { Principal } from '@/services/authz';
 import type { ConversationRun } from '@/services/ConversationService';
 import { cardRunnableOf, checkCardInput } from '@/libs/actions/cardRunnable';
+import { failureWords } from '@/libs/actions/failureRecovery';
 import { policyKeyForRun } from '@/libs/actions/policyKey';
 import { getAction } from '@/libs/actions/registry';
 import { withAdvisoryLock } from '@/libs/advisoryLock';
@@ -390,7 +391,7 @@ export function cardTapPrincipal(tokenPrincipal: Principal, agentSlug: string): 
  */
 async function proposeCardTap(tap: CardTap): Promise<ProposeResult> {
   const ran = await proposeEndUserRun(tap);
-  await recordCardTap({ orgId: tap.orgId, conversationId: tap.conversationId, cardId: tap.cardId, caller: tap.caller, ran });
+  await recordCardTap({ orgId: tap.orgId, conversationId: tap.conversationId, cardId: tap.cardId, actionId: tap.actionId, caller: tap.caller, ran });
   return ran;
 }
 
@@ -623,17 +624,21 @@ function runIdOf(runId: number): { runId?: number } {
  * @param input.orgId - The workspace.
  * @param input.conversationId - The conversation.
  * @param input.cardId - The card.
+ * @param input.actionId - The card's action, which names the kind of its failure.
  * @param input.caller - Who tapped.
  * @param input.ran - What `proposeAction` answered.
  */
-async function recordCardTap(input: { orgId: string; conversationId: number; cardId: string; caller: ActionCaller; ran: ProposeResult }): Promise<void> {
+async function recordCardTap(input: { orgId: string; conversationId: number; cardId: string; actionId: string; caller: ActionCaller; ran: ProposeResult }): Promise<void> {
   const { ran } = input;
+  // The stored card keeps the failure's kind line, never the outside app's
+  // own words (`failureWords`): it rides in the end user's card payload.
+  const failed = failureWords(getAction(input.actionId) ?? { id: input.actionId }, ran.error);
   const at = new Date().toISOString();
   // A card that is not done stays `proposed` EXPLICITLY: with a run id and no
   // state, a stored card reads as `filed`, which would shut out the next tap.
   const patch = ran.status === 'done'
     ? { state: 'decided' as const, ...runIdOf(ran.runId), decision: { action: 'run', at, by: `caller:${input.caller.id}` } }
-    : { state: 'proposed' as const, ...runIdOf(ran.runId), lastAttempt: { at, reason: ran.status, summary: (ran.error ?? `the run is ${ran.status}`).slice(0, 300) } };
+    : { state: 'proposed' as const, ...runIdOf(ran.runId), lastAttempt: { at, reason: ran.status, summary: (failed ?? `the run is ${ran.status}`).slice(0, 300) } };
   try {
     // `expectState`: the card is written only while it is still waiting for its
     // tap, so a later tap's answer never overwrites the run an earlier one recorded.

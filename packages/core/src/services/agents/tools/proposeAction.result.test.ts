@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/libs/DB');
 const result = vi.hoisted(() => ({ status: 'failed', error: 'MCP writes require an explicit Review decision.' }));
+const EXPLICIT_REVIEW = 'MCP writes require an explicit Review decision.';
+/** A refused connection, in the outside app's own words, which name its account. */
+const REFUSED = 'Ledger write refused: the credential has expired (session for agent@northwind.zendesk.example).';
 const propose = vi.hoisted(() => vi.fn(async () => ({ runId: 8603, outcome: 'created', result: null, ...result })));
 vi.mock('@/services/ActionService', async importOriginal => ({ ...await importOriginal<typeof import('@/services/ActionService')>(), proposeAction: propose }));
 vi.mock('../wikiDecision', () => ({ wikiPassagesUnread: async () => null }));
@@ -15,6 +18,7 @@ describe('proposal result reported to the model', () => {
   beforeEach(() => {
     propose.mockClear();
     result.status = 'failed';
+    result.error = EXPLICIT_REVIEW;
   });
 
   it('never labels a failed action DONE', async () => {
@@ -23,6 +27,16 @@ describe('proposal result reported to the model', () => {
     expect(text).toContain('FAILED');
     expect(text).toContain('explicit Review');
     expect(text).not.toContain('is DONE');
+  });
+
+  it('tells the model a refused connection as its kind, never the outside app\'s own words', async () => {
+    result.error = REFUSED;
+    const text = await runProposal(ctx, req, { tool: 'propose_action' });
+
+    expect(text).toContain('FAILED');
+    expect(text).toContain('refused this workspace\'s connection');
+    expect(text).not.toContain('credential has expired');
+    expect(text).not.toContain('northwind.zendesk.example');
   });
 
   it('keeps explicit-Review actions as agent proposals even for an owner correction', async () => {

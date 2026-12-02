@@ -144,12 +144,6 @@ function refusedCall(output: unknown): boolean {
   return typeof output === 'string' && /^\s*\{\s*"ok"\s*:\s*false/.test(output);
 }
 
-/** How a failure of a named kind is replayed, in place of the outside app's own words. */
-const FAILURE_KIND_LINES: Record<ActionFailureKind, string> = {
-  not_authorized: 'the app it writes to refused this workspace\'s connection, so the request could not be made',
-  unavailable: 'the app it writes to could not be reached or was busy',
-};
-
 /**
  * What a replayed card says it came to — the proposal as it stands NOW when
  * the history was hydrated (`withLiveCardState`), else as the turn stored it.
@@ -169,7 +163,7 @@ function cardResult(r: RunEntry): string {
     return `Card "${r.label}" ran (${n} executed)${r.outcome ? `: ${r.outcome}` : ''}. It is done — do not put it up again, start it a second time or withdraw it; say what it did.`;
   }
   if (status === 'failed') {
-    const why = r.failureKind ? `: ${FAILURE_KIND_LINES[r.failureKind]}` : r.error ? `: ${r.error.slice(0, 300)}` : '';
+    const why = r.error ? `: ${r.error.slice(0, 300)}` : '';
     return `Card "${r.label}" was approved and failed (${n})${why}. Nothing it would have done happened.`;
   }
   if (status === 'rejected' || status === 'undone' || status === 'expired') {
@@ -224,7 +218,7 @@ export async function withLiveCardState(orgId: string, turns: HistoryTurn[] | un
     const { and, eq, inArray } = await import('drizzle-orm');
     const { db } = await import('@/libs/DB');
     const { actionRunSchema } = await import('@/models/Schema');
-    const [{ getAction }, { failureKindOf }] = await Promise.all([import('@/libs/actions/registry'), import('@/libs/actions/failureRecovery')]);
+    const [{ getAction }, { failureKindOf, failureWords }] = await Promise.all([import('@/libs/actions/registry'), import('@/libs/actions/failureRecovery')]);
     const rows = await db
       .select({ id: actionRunSchema.id, actionId: actionRunSchema.actionId, status: actionRunSchema.status, result: actionRunSchema.result, error: actionRunSchema.error })
       .from(actionRunSchema)
@@ -244,8 +238,10 @@ export async function withLiveCardState(orgId: string, turns: HistoryTurn[] | un
           const outcome = outcomeOf(row.result as Record<string, unknown> | null);
           // A failure its action names a kind for replays as that kind only:
           // the outside app's own words can carry its account details.
-          const failureKind = row.error ? failureKindOf(getAction(row.actionId) ?? { id: row.actionId }, row.error) : null;
-          const failure = failureKind ? { failureKind } : row.error ? { error: row.error } : {};
+          const action = getAction(row.actionId) ?? { id: row.actionId };
+          const failureKind = failureKindOf(action, row.error);
+          const words = failureWords(action, row.error);
+          const failure = { ...(failureKind ? { failureKind } : {}), ...(words ? { error: words } : {}) };
           return { ...r, status: row.status, ...(outcome ? { outcome } : {}), ...failure };
         }),
       };
