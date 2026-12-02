@@ -144,3 +144,94 @@ describe('withLiveCardState — the proposal as it stands when the history is as
     expect((live![0]!.runs as Array<{ status?: string }>)[0]!.status).toBeUndefined();
   });
 });
+
+/**
+ * A FAILED RUN IS NOT DONE (AG-3612). A ticket that ran on the person's word
+ * and failed left a failed receipt on its turn, and the next turn read that
+ * receipt as "It is done — do not run it again", so asking again in the same
+ * chat was refused.
+ */
+describe('a failed receipt replays as failed, never as done', () => {
+  const FAILED_OUTPUT = 'zendesk.create_ticket FAILED (action #7001): nothing changed, and nothing is queued or waiting for approval.';
+  const GO_AGAIN = 'when the person asks for it again, put it up again';
+  const WAYS_FORWARD = 'try again in a little while, start a new chat, or contact support';
+
+  function ticketTurn(receipt: Record<string, unknown>, output = FAILED_OUTPUT) {
+    return {
+      role: 'assistant' as const,
+      id: 2001,
+      content: 'The ticket did not go through.',
+      runs: [
+        { type: 'tool', name: 'propose_action', input: { action_id: 'zendesk.create_ticket' }, output, state: 'done' },
+        { type: 'receipt', receipt: { actionId: 'zendesk.create_ticket', label: 'Create ticket', undoable: false, ...receipt } },
+      ],
+    };
+  }
+
+  function replayed(turn: Parameters<typeof historyMessages>[0]): string {
+    const results = historyMessages(turn).filter(m => m.role === 'tool').map(m => (m as { content: string }).content);
+    return results.join('\n');
+  }
+
+  it('tells the next turn the run failed and can go up again, never that it is done', () => {
+    const text = replayed(ticketTurn({ runId: 7001, status: 'failed', error: 'the app it writes to refused this workspace\'s connection' }));
+
+    expect(text).toContain('Did not run, as run #7001');
+    expect(text).toContain(GO_AGAIN);
+    expect(text).toContain(WAYS_FORWARD);
+    expect(text).not.toContain('It is done');
+    expect(text).not.toContain('do not run it again');
+  });
+
+  it('still tells the next turn a run that went through is done and not to run it again', () => {
+    const text = replayed(ticketTurn({ runId: 7002, status: 'done' }));
+
+    expect(text).toContain('It is done');
+    expect(text).toContain('do not run it again');
+    expect(text).not.toContain(GO_AGAIN);
+  });
+
+  it('keeps the guidance when the call\'s own result is cut for length', () => {
+    const longOutput = `${FAILED_OUTPUT} Error: ${'the ledger said no. '.repeat(120)}`;
+    const text = replayed(ticketTurn({ runId: 7003, status: 'failed', error: 'the ledger said no.' }, longOutput));
+
+    expect(text).toContain('[cut on replay');
+    expect(text).toContain(GO_AGAIN);
+    expect(text).toContain(WAYS_FORWARD);
+  });
+
+  it('reads a refused connection\'s kind from the run, so the next turn says an admin must reconnect, with none of Zendesk\'s words', async () => {
+    const [run] = await db.insert(actionRunSchema).values({ orgId: ORG, actionId: 'zendesk.create_ticket', input: {}, status: 'failed', error: 'Zendesk did not accept this workspace\'s connection (401 invalid_token at northwind.zendesk.example)' }).returning({ id: actionRunSchema.id });
+    const stored = [ticketTurn({ runId: run!.id, status: 'failed', error: 'the app it writes to refused this workspace\'s connection' })];
+
+    const text = replayed((await withLiveCardState(ORG, stored))![0]!);
+
+    expect(text).toContain('the connection is not authorized');
+    expect(text).toContain(GO_AGAIN);
+    expect(text).not.toContain('invalid_token');
+    expect(text).not.toContain('northwind.zendesk.example');
+  });
+
+  it('reads a busy app\'s kind from the run, so the next turn offers to try again', async () => {
+    const [run] = await db.insert(actionRunSchema).values({ orgId: ORG, actionId: 'zendesk.create_ticket', input: {}, status: 'failed', error: 'Zendesk could not be reached or was busy, so the ticket may not be open yet: 503 at northwind.zendesk.example' }).returning({ id: actionRunSchema.id });
+    const stored = [ticketTurn({ runId: run!.id, status: 'failed', error: 'the app it writes to could not be reached or was busy' })];
+
+    const text = replayed((await withLiveCardState(ORG, stored))![0]!);
+
+    expect(text).toContain('offer to try again');
+    expect(text).not.toContain('the connection is not authorized');
+    expect(text).toContain(GO_AGAIN);
+  });
+
+  it('gives the general guidance, and no kind, for a failed receipt whose run is in another workspace', async () => {
+    const [run] = await db.insert(actionRunSchema).values({ orgId: 'org_else', actionId: 'zendesk.create_ticket', input: {}, status: 'failed', error: 'Zendesk did not accept this workspace\'s connection (401 invalid_token at northwind.zendesk.example)' }).returning({ id: actionRunSchema.id });
+    const stored = [ticketTurn({ runId: run!.id, status: 'failed' })];
+
+    const live = await withLiveCardState(ORG, stored);
+    const text = replayed(live![0]!);
+
+    expect((live![0]!.runs as Array<{ receipt?: { failureKind?: string } }>)[1]!.receipt!.failureKind).toBeUndefined();
+    expect(text).toContain(GO_AGAIN);
+    expect(text).not.toContain('the connection is not authorized');
+  });
+});
