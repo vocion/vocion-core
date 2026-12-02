@@ -34,6 +34,7 @@ import type { ValidatedRecord } from './validate';
 import type { SuggestedDecision } from '@/libs/actions/suggestedDecision';
 import { CANDIDATE_STATUS, normaliseForKey } from '@/libs/actions/objects-propose-candidate';
 import { normaliseForMatch } from './normalise';
+import { oncePerSync } from './oncePerSync';
 import { isBlank } from './validate';
 
 /** One approved object, as the resolver compares it. */
@@ -250,12 +251,10 @@ export async function proposeRelatedObjects(opts: {
 
       const identity = rule.dedupOn.map(field => normaliseForKey(fields[field])).join('|');
       const cacheKey = `related:${rule.objectType}:${identity}`;
-      let runId = rule.oncePerRun ? (opts.syncContext.cache.get(cacheKey) as number | undefined) : undefined;
-
-      if (runId === undefined) {
-        if (opts.dryRun) {
-          continue;
-        }
+      if (opts.dryRun && !(rule.oncePerRun && opts.syncContext.cache.has(cacheKey))) {
+        continue;
+      }
+      const propose = async (): Promise<number> => {
         const proposed = await proposeAction({
           orgId: opts.orgId,
           actionId: 'objects.propose_candidate',
@@ -288,14 +287,18 @@ export async function proposeRelatedObjects(opts: {
             ...verdictFor(record, rule.objectType),
           },
         });
-        runId = proposed.runId;
         if (proposed.outcome === 'created') {
           counts['venues.proposed'] = (counts['venues.proposed'] ?? 0) + 1;
         }
-        if (rule.oncePerRun) {
-          opts.syncContext.cache.set(cacheKey, runId);
-        }
-      }
+        return proposed.runId;
+      };
+      // The PROMISE is what the sync shares (`oncePerSync`), not the run id
+      // once it is back: documents are read side by side, and two listings at
+      // one new venue would otherwise both propose it before either had
+      // answered, which filed the object twice and failed the second document.
+      const runId = rule.oncePerRun
+        ? await oncePerSync(opts.syncContext.cache, cacheKey, propose)
+        : await propose();
 
       record.fields[rule.writeRunIdTo] = runId;
     }
