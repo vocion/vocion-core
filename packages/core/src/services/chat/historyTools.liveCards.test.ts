@@ -108,6 +108,30 @@ describe('withLiveCardState — the proposal as it stands when the history is as
     expect(results[0]).not.toContain('northwind.zendesk.example');
   });
 
+  it('tells the next turn a failed card can go up again, why it failed, and the ways forward when it keeps failing', async () => {
+    const [refused] = await db.insert(actionRunSchema).values({ orgId: ORG, actionId: 'zendesk.create_ticket', input: {}, status: 'failed', error: 'Zendesk did not accept this workspace\'s connection (401 invalid_token at northwind.zendesk.example)' }).returning({ id: actionRunSchema.id });
+    const [busy] = await db.insert(actionRunSchema).values({ orgId: ORG, actionId: 'zendesk.create_ticket', input: {}, status: 'failed', error: 'Zendesk could not be reached or was busy, so the ticket may not be open yet: 503 at northwind.zendesk.example' }).returning({ id: actionRunSchema.id });
+    const stored = [
+      { role: 'user' as const, content: 'Open a ticket about my card.' },
+      { ...turn, runs: [
+        { type: 'card', label: 'Create a ticket', actionId: 'zendesk.create_ticket', runId: refused!.id, state: 'filed' },
+        { type: 'card', label: 'Create a ticket', actionId: 'zendesk.create_ticket', runId: busy!.id, state: 'filed' },
+      ] },
+    ];
+
+    const [refusedResult, busyResult] = cardResults(historyMessages((await withLiveCardState(ORG, stored))![1]!));
+
+    for (const result of [refusedResult, busyResult]) {
+      expect(result).toContain('when the person asks for it again, put it up again');
+      expect(result).toContain('try again in a little while, start a new chat, or contact support');
+      expect(result).not.toContain('northwind.zendesk.example');
+    }
+
+    expect(refusedResult).toContain('the connection is not authorized');
+    expect(busyResult).toContain('offer to try again');
+    expect(busyResult).not.toContain('the connection is not authorized');
+  });
+
   it('leaves a history with no cards, or another workspace\'s runs, as it was', async () => {
     const plain = [{ role: 'assistant' as const, content: 'Hello.' }];
 

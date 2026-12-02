@@ -9,11 +9,17 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 vi.mock('@/libs/DB');
+/** What the review said when the thread approved: the run failed with the outside app's words. */
+const review = vi.hoisted(() => ({ error: '' }));
+vi.mock('@/services/ReviewService', async importOriginal => ({
+  ...await importOriginal<typeof import('@/services/ReviewService')>(),
+  decide: async () => ({ execution: { status: 'failed', error: review.error } }),
+}));
 
 const { db } = await import('@/libs/DB');
 const { actionRunSchema } = await import('@/models/Schema');
 const { registerAction } = await import('@/libs/actions/registry');
-const { failedRunWords } = await import('./slackApproval');
+const { defaultThreadApprovalDeps, failedRunWords } = await import('./slackApproval');
 
 const ORG = 'org_slack_failed_words';
 const KIND_ACTION_ID = 'test.slack_failed_words_kind';
@@ -72,6 +78,19 @@ describe('what a thread is told about an approved card that failed', () => {
     // Another workspace's run id is not this workspace's run: nothing can
     // place the failure, so the thread says no reason rather than the words.
     expect(await failedRunWords('org_someone_else', runId, REFUSED)).toBeNull();
+  });
+
+  it('answers a thread\'s approve of a refused ticket with the kind\'s line, never the outside app\'s own words', async () => {
+    const runId = await seedFailedRun(KIND_ACTION_ID, REFUSED);
+    review.error = REFUSED;
+
+    const answer = await defaultThreadApprovalDeps.decide(ORG, runId, 'approve', 'usr-1', null);
+
+    expect(answer.ok).toBe(false);
+    expect(answer.what).toContain('failed to run');
+    expect(answer.what).toContain('refused this workspace\'s connection');
+    expect(answer.what).not.toContain('invalid_token');
+    expect(answer.what).not.toContain('northwind.zendesk.example');
   });
 
   it('says nothing when the run recorded no error', async () => {

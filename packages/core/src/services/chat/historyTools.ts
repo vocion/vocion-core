@@ -20,6 +20,8 @@
  * `toolsMarker` remains for the two out-of-process loops, whose payload is
  * `{role, content}` only; it is the prompt-shaped fallback, used nowhere else.
  */
+import type { ActionFailureKind } from '@/libs/actions/types';
+import { failureGuidance } from '@/libs/decisions/decision';
 
 export type RunEntry = {
   type?: string;
@@ -37,6 +39,8 @@ export type RunEntry = {
   outcome?: string;
   /** Why it failed, when it did. */
   error?: string;
+  /** The failure's kind, when the action or the generic reading could name one (`failureKindOf`). */
+  failureKind?: ActionFailureKind;
   /** A Decision this turn raised (`type: 'decision'`): its id. */
   id?: number;
   /** …and its question. */
@@ -160,7 +164,10 @@ function cardResult(r: RunEntry): string {
   }
   if (status === 'failed') {
     const why = r.error ? `: ${r.error.slice(0, 300)}` : '';
-    return `Card "${r.label}" was approved and failed (${n})${why}. Nothing it would have done happened.`;
+    // The same guidance a failure gets on the turn it happened
+    // (`failureGuidance`): a later ask is a new attempt, why it failed when
+    // its kind is known, and the ways forward when it keeps failing.
+    return `Card "${r.label}" was approved and failed (${n})${why}. Nothing it would have done happened. ${failureGuidance(r.failureKind ?? null)}`;
   }
   if (status === 'rejected' || status === 'undone' || status === 'expired') {
     return `Card "${r.label}" was ${status === 'rejected' ? 'turned down' : status} (${n}). Nothing it would have done stands.`;
@@ -214,7 +221,7 @@ export async function withLiveCardState(orgId: string, turns: HistoryTurn[] | un
     const { and, eq, inArray } = await import('drizzle-orm');
     const { db } = await import('@/libs/DB');
     const { actionRunSchema } = await import('@/models/Schema');
-    const [{ getAction }, { failureWords }] = await Promise.all([import('@/libs/actions/registry'), import('@/libs/actions/failureRecovery')]);
+    const [{ getAction }, { failureKindOf, failureWords }] = await Promise.all([import('@/libs/actions/registry'), import('@/libs/actions/failureRecovery')]);
     const rows = await db
       .select({ id: actionRunSchema.id, actionId: actionRunSchema.actionId, status: actionRunSchema.status, result: actionRunSchema.result, error: actionRunSchema.error })
       .from(actionRunSchema)
@@ -235,8 +242,10 @@ export async function withLiveCardState(orgId: string, turns: HistoryTurn[] | un
           // A failure its action itself names a kind for replays as that
           // kind's line only (`failureWords`): the outside app's own words can
           // carry its account details.
-          const words = failureWords(getAction(row.actionId) ?? { id: row.actionId }, row.error);
-          return { ...r, status: row.status, ...(outcome ? { outcome } : {}), ...(words ? { error: words } : {}) };
+          const action = getAction(row.actionId) ?? { id: row.actionId };
+          const words = failureWords(action, row.error);
+          const failureKind = row.status === 'failed' ? failureKindOf(action, row.error) : null;
+          return { ...r, status: row.status, ...(outcome ? { outcome } : {}), ...(words ? { error: words } : {}), ...(failureKind ? { failureKind } : {}) };
         }),
       };
     });
