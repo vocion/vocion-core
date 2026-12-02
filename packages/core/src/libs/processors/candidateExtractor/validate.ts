@@ -189,7 +189,7 @@ function shownImages(images: unknown): Set<string> {
  * Whether a value reads as filled in.
  * @param value - The field value.
  */
-function isBlank(value: unknown): boolean {
+export function isBlank(value: unknown): boolean {
   return value === undefined || value === null || (typeof value === 'string' && value.trim() === '')
     || (Array.isArray(value) && value.length === 0);
 }

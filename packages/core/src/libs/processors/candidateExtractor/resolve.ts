@@ -13,6 +13,11 @@
  *     before the records that reference it, and thread its run id onto each of
  *     them so a reviewer approving the venue can see what is waiting on it.
  *
+ * Each has one optional filter, off unless a source sets it:
+ * `resolveAgainst[].alsoMatch` lets a record match through a list of other
+ * spellings the approved object carries, and `relatedProposals[].requireFields`
+ * refuses a proposal the record cannot fill in.
+ *
  * The normalisation is **per field**, keyed exactly like `matchFields`,
  * because the tenant system it mirrors is per field: drop words and `&` apply
  * to a NAME, `s.` and `n.` apply to a TOWN. One shared normaliser would
@@ -24,10 +29,12 @@
 
 import type { ProcessorSyncContext } from '../types';
 import type { CandidateExtractorConfig } from './config';
+import type { NormaliseRule } from './normalise';
 import type { ValidatedRecord } from './validate';
 import type { SuggestedDecision } from '@/libs/actions/suggestedDecision';
 import { CANDIDATE_STATUS, normaliseForKey } from '@/libs/actions/objects-propose-candidate';
 import { normaliseForMatch } from './normalise';
+import { isBlank } from './validate';
 
 /** One approved object, as the resolver compares it. */
 type ApprovedObject = {
@@ -75,6 +82,19 @@ async function approvedObjects(opts: {
   return objects;
 }
 
+/**
+ * Whether a list field on an approved object holds the wanted value, each
+ * item normalised the way the object's own value is. Anything that is not a
+ * list of strings holds nothing.
+ * @param list - The object's list field, as stored.
+ * @param wanted - The record's value, already normalised.
+ * @param normalise - The per-field normalise block, if the config declared one.
+ */
+function listHolds(list: unknown, wanted: string, normalise: NormaliseRule | undefined): boolean {
+  return Array.isArray(list)
+    && list.some(item => typeof item === 'string' && normaliseForMatch(item, normalise) === wanted);
+}
+
 export type ResolveOutput = {
   counts: Record<string, number>;
   /** Record indexes that matched an approved object, for `skipIfResolved`. */
@@ -112,14 +132,25 @@ export async function resolveRecords(opts: {
       continue;
     }
     const pairs = Object.entries(rule.matchFields);
+    const alsoMatch = rule.alsoMatch && Object.keys(rule.alsoMatch).length > 0 ? rule.alsoMatch : undefined;
 
     for (const [index, record] of opts.records.entries()) {
       const wanted = pairs.map(([recordField]) => normaliseForMatch(record.fields[recordField], rule.normalise?.[recordField]));
       if (wanted.some(value => value === '' || value === 'none')) {
         continue;
       }
-      const hit = objects.find(object => pairs.every(([recordField, objectField], slot) =>
-        normaliseForMatch(object.fields[objectField], rule.normalise?.[recordField]) === wanted[slot]));
+      const sameValue = (object: ApprovedObject, slot: number): boolean => {
+        const [recordField, objectField] = pairs[slot] as [string, string];
+        return normaliseForMatch(object.fields[objectField], rule.normalise?.[recordField]) === wanted[slot];
+      };
+      const inList = (object: ApprovedObject, slot: number): boolean => {
+        const [recordField] = pairs[slot] as [string, string];
+        const listField = alsoMatch?.[recordField];
+        return listField !== undefined && listHolds(object.fields[listField], wanted[slot] as string, rule.normalise?.[recordField]);
+      };
+      // An object's own value first, so a list can only add matches.
+      const hit = objects.find(object => pairs.every((_, slot) => sameValue(object, slot)))
+        ?? (alsoMatch && objects.find(object => pairs.every((_, slot) => sameValue(object, slot) || inList(object, slot))));
       if (!hit) {
         continue;
       }
@@ -210,6 +241,10 @@ export async function proposeRelatedObjects(opts: {
       }
       if (rule.dedupOn.some(field => fields[field] === undefined)) {
         // Nothing to identify it by; the record keeps its printed values.
+        continue;
+      }
+      if (rule.requireFields?.some(field => isBlank(fields[field]))) {
+        // The operator will not review one of these without that value.
         continue;
       }
 

@@ -142,6 +142,48 @@ describe('candidate-extractor config', () => {
     expect(() => candidateExtractorConfigSchema.parse({ ...minimal, occurrenceFields: { day: 'startDate', starts: 'start' } })).toThrow(/starts/);
   });
 
+  it('accepts requireFields naming fromFields keys, and rejects a name that is not one', () => {
+    // A required field that is never filled in would refuse every proposal
+    // while reading as a rule about a real field.
+    const related = {
+      objectType: 'venue-candidate',
+      fromFields: { name: 'venueName', city: 'venueCity', addressLine1: 'venueAddress' },
+      dedupOn: ['name', 'city'],
+      writeRunIdTo: 'venueCandidateRun',
+    };
+    const parsed = candidateExtractorConfigSchema.parse({ ...minimal, relatedProposals: [{ ...related, requireFields: ['addressLine1'] }] });
+
+    expect(parsed.relatedProposals?.[0]?.requireFields).toEqual(['addressLine1']);
+    expect(candidateExtractorConfigSchema.parse({ ...minimal, relatedProposals: [related] }).relatedProposals?.[0]).not.toHaveProperty('requireFields');
+
+    // The record-side name is not the proposed object's field name.
+    const refused = candidateExtractorConfigSchema.safeParse({ ...minimal, relatedProposals: [{ ...related, requireFields: ['venueAddress'] }] });
+
+    expect(refused.error?.issues.map(issue => issue.message)).toEqual([
+      'relatedProposals.requireFields names "venueAddress", which is not one of its fromFields (name, city, addressLine1)',
+    ]);
+    expect(() => candidateExtractorConfigSchema.parse({ ...minimal, relatedProposals: [{ ...related, requiredFields: ['addressLine1'] }] }))
+      .toThrow(/requiredFields/);
+  });
+
+  it('accepts alsoMatch keyed by a matchFields record field, and rejects a key that is not one', () => {
+    // A key outside `matchFields` names no comparison, so its list would
+    // never be read.
+    const resolve = { objectType: 'venue-candidate', matchFields: { venueName: 'name', venueCity: 'city' } };
+    const parsed = candidateExtractorConfigSchema.parse({ ...minimal, resolveAgainst: [{ ...resolve, alsoMatch: { venueName: 'aliases' } }] });
+
+    expect(parsed.resolveAgainst?.[0]?.alsoMatch).toEqual({ venueName: 'aliases' });
+    expect(candidateExtractorConfigSchema.parse({ ...minimal, resolveAgainst: [resolve] }).resolveAgainst?.[0]).not.toHaveProperty('alsoMatch');
+
+    // The object-side name is not the record field.
+    const refused = candidateExtractorConfigSchema.safeParse({ ...minimal, resolveAgainst: [{ ...resolve, alsoMatch: { name: 'aliases' } }] });
+
+    expect(refused.error?.issues.map(issue => issue.message)).toEqual([
+      'resolveAgainst.alsoMatch names "name", which is not one of its matchFields record fields (venueName, venueCity)',
+    ]);
+    expect(() => candidateExtractorConfigSchema.parse({ ...minimal, resolveAgainst: [{ ...resolve, alsoMatch: { venueName: '../aliases' } }] })).toThrow();
+  });
+
   it('caps followLinks at twenty pages a document', () => {
     expect(() => candidateExtractorConfigSchema.parse({
       ...minimal,
