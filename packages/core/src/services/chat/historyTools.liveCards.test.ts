@@ -93,6 +93,21 @@ describe('withLiveCardState — the proposal as it stands when the history is as
     expect(toolsMarker(live![1]!.runs)).toMatch(/ran: it started request #224/);
   });
 
+  it('replays a refused connection as its kind, never the outside app\'s own words', async () => {
+    const vendorWords = 'Zendesk did not accept this workspace\'s connection: Zendesk refused the OAuth token: invalid_token at northwind.zendesk.example';
+    const [refused] = await db.insert(actionRunSchema).values({ orgId: ORG, actionId: 'zendesk.create_ticket', input: {}, status: 'failed', error: vendorWords }).returning({ id: actionRunSchema.id });
+    const stored = [
+      { role: 'user' as const, content: 'Open a ticket about my card.' },
+      { ...turn, runs: [{ type: 'card', label: 'Create a ticket', actionId: 'zendesk.create_ticket', runId: refused!.id, state: 'filed' }] },
+    ];
+
+    const results = cardResults(historyMessages((await withLiveCardState(ORG, stored))![1]!));
+
+    expect(results[0]).toContain('refused this workspace\'s connection');
+    expect(results[0]).not.toContain('invalid_token');
+    expect(results[0]).not.toContain('northwind.zendesk.example');
+  });
+
   it('leaves a history with no cards, or another workspace\'s runs, as it was', async () => {
     const plain = [{ role: 'assistant' as const, content: 'Hello.' }];
 

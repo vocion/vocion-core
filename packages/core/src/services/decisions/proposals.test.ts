@@ -140,7 +140,7 @@ it('tells the agent a failed run was a refused connection, so the person hears w
   decide.mockResolvedValueOnce({ execution: { status: 'failed', error: 'No HubSpot source is connected in this workspace.' } } as never);
   const out = await answerProposal({ orgId: ORG, id: run.id, conversationId: 392, answer: { kind: 'option', optionIds: ['approve'] }, by: DANA });
 
-  expect(out.effect).toMatchObject({ status: 'failed', failureKind: 'not_authorized' });
+  expect(out.effect).toMatchObject({ status: 'failed', failureKind: 'not_authorized', error: null });
 });
 
 it('gives a failure nobody can place no kind, so nobody is sent to reconnect', async () => {

@@ -484,7 +484,11 @@ export function decisionForModel(view: Pick<DecisionView, 'id' | 'question' | 'o
     }
   }
   if (effect) {
-    lines.push(`Execution result for ACT-${effect.runId}: ${effect.status}.${effect.error ? ` Error: ${effect.error}` : ''}`);
+    // A failure the action named a kind for is told as that kind only: the
+    // outside app's own words can carry its account details, and the person
+    // needs "the connection is not authorized", not the vendor's message.
+    const errorText = effect.error && !effect.failureKind ? ` Error: ${effect.error}` : '';
+    lines.push(`Execution result for ACT-${effect.runId}: ${effect.status}.${errorText}`);
     if (effect.resultLine) {
       // The action's own account, with its numbers (2026-10-23: a bulk
       // decline read only "done" and was reported as "Cleared 100" beside a

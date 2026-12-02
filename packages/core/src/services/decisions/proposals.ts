@@ -238,7 +238,8 @@ export async function answerProposal(opts: { orgId: string; id: number; conversa
         runId: opts.id,
         actionId: run.actionId,
         status,
-        error: execution?.error ?? null,
+        // With a kind, the kind is all the agent hears; see `decisionForModel`.
+        error: failureKind ? null : execution?.error ?? null,
         ...(failureKind ? { failureKind } : {}),
         undoable: status === 'done' && actionIsUndoable(run.actionId, run.input as Record<string, unknown> | null),
         label: asked.question || actionLabel(run.actionId),

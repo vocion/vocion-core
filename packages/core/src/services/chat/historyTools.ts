@@ -21,6 +21,8 @@
  * `{role, content}` only; it is the prompt-shaped fallback, used nowhere else.
  */
 
+import type { ActionFailureKind } from '@/libs/actions/types';
+
 export type RunEntry = {
   type?: string;
   name?: string;
@@ -37,6 +39,8 @@ export type RunEntry = {
   outcome?: string;
   /** Why it failed, when it did. */
   error?: string;
+  /** What kind of failure it was, when its action could say (`failureKindOf`); replayed instead of `error`. */
+  failureKind?: ActionFailureKind;
   /** A Decision this turn raised (`type: 'decision'`): its id. */
   id?: number;
   /** …and its question. */
@@ -140,6 +144,12 @@ function refusedCall(output: unknown): boolean {
   return typeof output === 'string' && /^\s*\{\s*"ok"\s*:\s*false/.test(output);
 }
 
+/** How a failure of a named kind is replayed, in place of the outside app's own words. */
+const FAILURE_KIND_LINES: Record<ActionFailureKind, string> = {
+  not_authorized: 'the app it writes to refused this workspace\'s connection, so the request could not be made',
+  unavailable: 'the app it writes to could not be reached or was busy',
+};
+
 /**
  * What a replayed card says it came to — the proposal as it stands NOW when
  * the history was hydrated (`withLiveCardState`), else as the turn stored it.
@@ -159,7 +169,8 @@ function cardResult(r: RunEntry): string {
     return `Card "${r.label}" ran (${n} executed)${r.outcome ? `: ${r.outcome}` : ''}. It is done — do not put it up again, start it a second time or withdraw it; say what it did.`;
   }
   if (status === 'failed') {
-    return `Card "${r.label}" was approved and failed (${n})${r.error ? `: ${r.error.slice(0, 300)}` : ''}. Nothing it would have done happened.`;
+    const why = r.failureKind ? `: ${FAILURE_KIND_LINES[r.failureKind]}` : r.error ? `: ${r.error.slice(0, 300)}` : '';
+    return `Card "${r.label}" was approved and failed (${n})${why}. Nothing it would have done happened.`;
   }
   if (status === 'rejected' || status === 'undone' || status === 'expired') {
     return `Card "${r.label}" was ${status === 'rejected' ? 'turned down' : status} (${n}). Nothing it would have done stands.`;
@@ -213,8 +224,9 @@ export async function withLiveCardState(orgId: string, turns: HistoryTurn[] | un
     const { and, eq, inArray } = await import('drizzle-orm');
     const { db } = await import('@/libs/DB');
     const { actionRunSchema } = await import('@/models/Schema');
+    const [{ getAction }, { failureKindOf }] = await Promise.all([import('@/libs/actions/registry'), import('@/libs/actions/failureRecovery')]);
     const rows = await db
-      .select({ id: actionRunSchema.id, status: actionRunSchema.status, result: actionRunSchema.result, error: actionRunSchema.error })
+      .select({ id: actionRunSchema.id, actionId: actionRunSchema.actionId, status: actionRunSchema.status, result: actionRunSchema.result, error: actionRunSchema.error })
       .from(actionRunSchema)
       .where(and(eq(actionRunSchema.orgId, orgId), inArray(actionRunSchema.id, ids)));
     const byId = new Map(rows.map(r => [r.id, r]));
@@ -230,7 +242,11 @@ export async function withLiveCardState(orgId: string, turns: HistoryTurn[] | un
             return r;
           }
           const outcome = outcomeOf(row.result as Record<string, unknown> | null);
-          return { ...r, status: row.status, ...(outcome ? { outcome } : {}), ...(row.error ? { error: row.error } : {}) };
+          // A failure its action names a kind for replays as that kind only:
+          // the outside app's own words can carry its account details.
+          const failureKind = row.error ? failureKindOf(getAction(row.actionId) ?? { id: row.actionId }, row.error) : null;
+          const failure = failureKind ? { failureKind } : row.error ? { error: row.error } : {};
+          return { ...r, status: row.status, ...(outcome ? { outcome } : {}), ...failure };
         }),
       };
     });
