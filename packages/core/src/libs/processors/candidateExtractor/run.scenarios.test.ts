@@ -456,3 +456,247 @@ describe('an event page and a listing that both name the event', () => {
     expect(input.rawExtractRef).toBe('knowledge_document:910');
   });
 });
+
+describe('a venue the record cannot fill in, and a venue listed under another name', () => {
+  const base = {
+    objectType: 'event-candidate',
+    agentSlug: 'event-ingestion-lead',
+    dedupOn: ['title', 'startDate', 'venueName'],
+    titleFrom: 'title',
+    promptFragment: 'Only events open to the public.',
+    timezone: 'America/New_York',
+  };
+  const matchFields = { venueName: 'name', venueCity: 'city' };
+  const related = {
+    objectType: 'venue-candidate',
+    fromFields: { name: 'venueName', city: 'venueCity', addressLine1: 'venueAddress' },
+    dedupOn: ['name', 'city'],
+    writeRunIdTo: 'venueCandidateRun',
+  };
+  /** Neither new setting: the shape every source applied before them is in. */
+  const plain = candidateExtractorConfigSchema.parse({
+    ...base,
+    resolveAgainst: [{ objectType: 'venue-candidate', matchFields }],
+    relatedProposals: [related],
+  });
+  const requiring = candidateExtractorConfigSchema.parse({
+    ...base,
+    resolveAgainst: [{ objectType: 'venue-candidate', matchFields }],
+    relatedProposals: [{ ...related, requireFields: ['addressLine1'] }],
+  });
+  const aliased = candidateExtractorConfigSchema.parse({
+    ...base,
+    resolveAgainst: [{ objectType: 'venue-candidate', matchFields, alsoMatch: { venueName: 'aliases' } }],
+    relatedProposals: [related],
+  });
+  const ADDRESS = '12 Example Street';
+
+  /**
+   * One extracted event, at whatever venue the listing printed.
+   * @param venue - The venue fields as printed; a missing key is a field the page did not carry.
+   * @param title - The event's title.
+   */
+  const at = (venue: Record<string, unknown>, title = 'Open Mic Night') => eventRecord({
+    fields: { title, startDate: day(7), venueName: 'The Ember Room', venueCity: 'Riverton', ...venue },
+  });
+
+  /**
+   * An approved venue, with whatever else its record carries.
+   * @param name - The venue's canonical name.
+   * @param extra - Further stored fields, the list of other names among them.
+   */
+  async function approveVenueWith(name: string, extra: Record<string, unknown> = {}) {
+    const [type] = await db.select().from(businessObjectTypeSchema).where(eq(businessObjectTypeSchema.slug, 'venue-candidate'));
+    await db.insert(businessObjectSchema).values({
+      orgId: ORG,
+      typeId: type!.id,
+      title: name,
+      status: CANDIDATE_STATUS.approved,
+      metadata: { name, city: 'Riverton', ...extra },
+    });
+  }
+
+  const fieldsOf = (row: { input: unknown }) => (row.input as { fields: Record<string, unknown> }).fields;
+
+  beforeEach(resetOrg);
+
+  describe('a source that sets neither', () => {
+    it('parses to a config carrying neither key', () => {
+      expect(plain.relatedProposals?.[0]).toEqual({ ...related, oncePerRun: true, skipIfResolved: true });
+      expect(plain.resolveAgainst?.[0]).toEqual({ objectType: 'venue-candidate', matchFields, copyOnMatch: true });
+    });
+
+    it('still proposes a venue the page gave no street address for', async () => {
+      invoke.mockResolvedValue(answer([at({})]));
+
+      const result = await run({ ...context(), config: plain });
+      const { events, venues } = await cards();
+
+      expect(result.counts).toMatchObject({ 'found': 1, 'proposed': 1, 'venues.proposed': 1 });
+      expect(venues).toHaveLength(1);
+      expect(venues[0]!.dedupKey).toBe('objects.propose_candidate:venue-candidate|the-ember-room|riverton');
+      expect(venues[0]!.input).toMatchObject({
+        objectType: 'venue-candidate',
+        title: 'The Ember Room',
+        fields: { name: 'The Ember Room', city: 'Riverton' },
+        dedupOn: ['name', 'city'],
+      });
+      expect(fieldsOf(events[0]!).venueCandidateRun).toBe(venues[0]!.id);
+    });
+
+    it('still proposes a venue an approved one lists as another name, and leaves the record as printed', async () => {
+      await approveVenueWith('Bellwater Hall', { aliases: ['The Ember Room'] });
+      invoke.mockResolvedValue(answer([at({})]));
+
+      const result = await run({ ...context(), config: plain });
+      const { events, venues } = await cards();
+
+      expect(result.counts).not.toHaveProperty('venues.matched');
+      expect(venues).toHaveLength(1);
+      expect(fieldsOf(events[0]!)).toMatchObject({ venueName: 'The Ember Room', venueCandidateRun: venues[0]!.id });
+    });
+  });
+
+  describe('requireFields', () => {
+    it('proposes no venue, and writes no run id, when the required field is missing', async () => {
+      invoke.mockResolvedValue(answer([at({})]));
+
+      const result = await run({ ...context(), config: requiring });
+      const { events, venues } = await cards();
+
+      expect(venues).toHaveLength(0);
+      expect(result.counts).not.toHaveProperty('venues.proposed');
+      // The event is still a card of its own, with the venue as the page printed it.
+      expect(events).toHaveLength(1);
+      expect(fieldsOf(events[0]!)).toMatchObject({ venueName: 'The Ember Room', venueCity: 'Riverton' });
+      expect(fieldsOf(events[0]!)).not.toHaveProperty('venueCandidateRun');
+    });
+
+    it('reads a value of nothing but spaces as missing', async () => {
+      invoke.mockResolvedValue(answer([at({ venueAddress: '   ' })]));
+
+      await run({ ...context(), config: requiring });
+      const { events, venues } = await cards();
+
+      expect(venues).toHaveLength(0);
+      expect(fieldsOf(events[0]!)).not.toHaveProperty('venueCandidateRun');
+    });
+
+    it('proposes the venue as before when the required field is filled in', async () => {
+      invoke.mockResolvedValue(answer([at({ venueAddress: ADDRESS })]));
+
+      const result = await run({ ...context(), config: requiring });
+      const { events, venues } = await cards();
+
+      expect(result.counts).toMatchObject({ 'venues.proposed': 1 });
+      expect(venues).toHaveLength(1);
+      expect(venues[0]!.dedupKey).toBe('objects.propose_candidate:venue-candidate|the-ember-room|riverton');
+      expect(fieldsOf(venues[0]!)).toEqual({ name: 'The Ember Room', city: 'Riverton', addressLine1: ADDRESS });
+      expect(fieldsOf(events[0]!).venueCandidateRun).toBe(venues[0]!.id);
+    });
+
+    it('decides record by record: one card for the venue, threaded only onto the event that carried the address', async () => {
+      invoke.mockResolvedValue(answer([
+        at({ venueAddress: ADDRESS }),
+        at({}, 'Trivia'),
+        at({ venueAddress: ADDRESS }, 'Late Set'),
+      ]));
+
+      await run({ ...context(), config: requiring });
+      const { events, venues } = await cards();
+      const runOf = (title: string) => fieldsOf(events.find(row => fieldsOf(row).title === title)!).venueCandidateRun;
+
+      expect(events).toHaveLength(3);
+      expect(venues).toHaveLength(1);
+      expect(runOf('Open Mic Night')).toBe(venues[0]!.id);
+      expect(runOf('Late Set')).toBe(venues[0]!.id);
+      expect(runOf('Trivia')).toBeUndefined();
+    });
+
+    it('refreshes the pending venue card on a second sync rather than filing another', async () => {
+      invoke.mockResolvedValue(answer([at({ venueAddress: ADDRESS })]));
+      await run({ ...context(), config: requiring });
+      const second = await run({ ...context(), config: requiring });
+
+      expect(second.counts).not.toHaveProperty('venues.proposed');
+      expect((await cards()).venues).toHaveLength(1);
+    });
+
+    it('still skips a record that resolved to an approved venue, address or not', async () => {
+      await approveVenueWith('The Ember Room');
+      invoke.mockResolvedValue(answer([at({ venueAddress: ADDRESS }), at({}, 'Trivia')]));
+
+      const result = await run({ ...context(), config: requiring });
+      const { events, venues } = await cards();
+
+      expect(result.counts).toMatchObject({ 'venues.matched': 2 });
+      expect(venues).toHaveLength(0);
+      expect(events.every(row => fieldsOf(row).venueCandidateRun === undefined)).toBe(true);
+    });
+  });
+
+  describe('alsoMatch', () => {
+    it('resolves a listing that uses another name of an approved venue, however it is cased, spaced or punctuated', async () => {
+      await approveVenueWith('Bellwater Hall', { aliases: ['Hall Annexe', 'The Ember Room'] });
+      invoke.mockResolvedValue(answer([at({ venueName: 'THE  EMBER-ROOM!', venueCity: 'riverton' })]));
+
+      const result = await run({ ...context(), config: aliased });
+      const { events, venues } = await cards();
+
+      expect(result.counts).toMatchObject({ 'venues.matched': 1 });
+      expect(result.counts).not.toHaveProperty('venues.proposed');
+      expect(venues).toHaveLength(0);
+      // The approved spelling is copied over the printed one, as for any match.
+      expect(fieldsOf(events[0]!)).toMatchObject({ venueName: 'Bellwater Hall', venueCity: 'Riverton' });
+      expect(fieldsOf(events[0]!)).not.toHaveProperty('venueCandidateRun');
+    });
+
+    it('does not resolve the other name in a different town', async () => {
+      await approveVenueWith('Bellwater Hall', { aliases: ['The Ember Room'] });
+      invoke.mockResolvedValue(answer([at({ venueCity: 'Lakemont' })]));
+
+      const result = await run({ ...context(), config: aliased });
+      const { events, venues } = await cards();
+
+      expect(result.counts).not.toHaveProperty('venues.matched');
+      expect(venues).toHaveLength(1);
+      expect(fieldsOf(events[0]!)).toMatchObject({ venueName: 'The Ember Room', venueCity: 'Lakemont' });
+    });
+
+    it('does not resolve against a venue with no list, or with something that is not a list, and does not throw', async () => {
+      await approveVenueWith('Bellwater Hall');
+      await approveVenueWith('The Corvina', { aliases: 'The Ember Room' });
+      await approveVenueWith('The Marlow', { aliases: [null, 7, { name: 'The Ember Room' }] });
+      invoke.mockResolvedValue(answer([at({})]));
+
+      const result = await run({ ...context(), config: aliased });
+
+      expect(result.counts).not.toHaveProperty('venues.matched');
+      expect((await cards()).venues).toHaveLength(1);
+    });
+
+    it('still resolves a listing that prints the venue\'s own name', async () => {
+      await approveVenueWith('Bellwater Hall', { aliases: ['The Ember Room'] });
+      invoke.mockResolvedValue(answer([at({ venueName: 'bellwater hall' })]));
+
+      const result = await run({ ...context(), config: aliased });
+      const { events, venues } = await cards();
+
+      expect(result.counts).toMatchObject({ 'venues.matched': 1 });
+      expect(venues).toHaveLength(0);
+      expect(fieldsOf(events[0]!).venueName).toBe('Bellwater Hall');
+    });
+
+    it('prefers the venue whose own name matches over one that only lists it', async () => {
+      await approveVenueWith('Bellwater Hall', { aliases: ['The Ember Room'] });
+      await approveVenueWith('The Ember Room');
+      invoke.mockResolvedValue(answer([at({ venueName: 'the ember room' })]));
+
+      await run({ ...context(), config: aliased });
+      const { events, venues } = await cards();
+
+      expect(venues).toHaveLength(0);
+      expect(fieldsOf(events[0]!).venueName).toBe('The Ember Room');
+    });
+  });
+});

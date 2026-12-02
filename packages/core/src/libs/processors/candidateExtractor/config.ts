@@ -183,7 +183,34 @@ export const candidateExtractorConfigSchema = z.object({
     normalise: z.record(FieldName, NormaliseRule).optional(),
     /** Copy the matched object's values over the printed ones. */
     copyOnMatch: z.boolean().default(true),
-  }).strict()).max(5).optional(),
+    /**
+     * Other spellings an approved object answers to. Optional, and off unless
+     * set. Maps a record field, one of the `matchFields` keys, to a field on
+     * the object holding a LIST of strings. A record whose value is none of
+     * the object's own `matchFields` value still matches when it equals any
+     * item of that list, both sides normalised by the same `normalise` rule;
+     * every other `matchFields` pair has to match as before. An object whose
+     * own value matches is always preferred over one matched through its
+     * list, and an object where the list is missing or is not a list matches
+     * only on its own value.
+     *
+     *     matchFields: { venueName: name, venueCity: city }
+     *     alsoMatch: { venueName: aliases }
+     */
+    alsoMatch: z.record(FieldName, FieldName).optional(),
+  }).strict().superRefine((rule, ctx) => {
+    // A key that is not a `matchFields` key names no comparison, so the list
+    // would never be read and the operator would believe it was.
+    for (const recordField of Object.keys(rule.alsoMatch ?? {})) {
+      if (!Object.hasOwn(rule.matchFields, recordField)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['alsoMatch', recordField],
+          message: `resolveAgainst.alsoMatch names "${recordField}", which is not one of its matchFields record fields (${Object.keys(rule.matchFields).join(', ')})`,
+        });
+      }
+    }
+  })).max(5).optional(),
   /** Other candidates to propose alongside each record, a venue before its events. */
   relatedProposals: z.array(z.object({
     objectType: Slug,
@@ -195,7 +222,29 @@ export const candidateExtractorConfigSchema = z.object({
     oncePerRun: z.boolean().default(true),
     /** Skip when the record already resolved against an approved object. */
     skipIfResolved: z.boolean().default(true),
-  }).strict()).max(5).optional(),
+    /**
+     * Fields of the PROPOSED object, keys of `fromFields`, that must be filled
+     * in for the proposal to be made. Optional, and off unless set. A record
+     * that leaves any of them blank gets no related proposal and nothing in
+     * `writeRunIdTo`, exactly as when a `dedupOn` field is blank.
+     *
+     *     fromFields: { name: venueName, addressLine1: venueAddress }
+     *     requireFields: [addressLine1]
+     */
+    requireFields: z.array(FieldName).max(20).optional(),
+  }).strict().superRefine((rule, ctx) => {
+    // A name that is not a `fromFields` key is never filled in, so the rule
+    // would refuse every proposal while reading as a typo'd field.
+    for (const [index, field] of (rule.requireFields ?? []).entries()) {
+      if (!Object.hasOwn(rule.fromFields, field)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['requireFields', index],
+          message: `relatedProposals.requireFields names "${field}", which is not one of its fromFields (${Object.keys(rule.fromFields).join(', ')})`,
+        });
+      }
+    }
+  })).max(5).optional(),
   /**
    * The deterministic sibling check behind the model's own answer: same
    * identity on `sameOn`, a different value on `differsOn`.
