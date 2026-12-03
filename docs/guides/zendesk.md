@@ -5,9 +5,10 @@ calls the account live. Nothing is synced or copied into Vocion.
 
 Today the connector holds the credential and runs Test connection. It is the
 base that Zendesk tools call through (`libs/zendesk/client.ts`): each tool asks
-for only the OAuth scopes its own calls use. The anonymous Help Center tools
-([below](#help-center-articles)) are the exception: they do not use that client
-and send no credential.
+for only the OAuth scopes its own calls use. The Help Center tools
+([below](#help-center-articles)) read anonymously by default and send no
+credential; a source can opt in to signed-in reads with `helpCenter.access: all`
+([below](#public-only-or-all-articles-helpcenteraccess)).
 
 ## Why an OAuth client, not an API token
 
@@ -25,7 +26,7 @@ to sign in.
      credentials grant.
    - **Identifier:** this is the client ID Vocion asks for.
    - **Scopes:** empty allows every scope ("Leave this field empty to allow
-     all scopes"). If you limit it, allow at least `users:read`, which Test
+     all scopes"; not verified against a live account). If you limit it, allow at least `users:read`, which Test
      connection uses.
    - Save. The **Secret** field appears once the page refreshes after Save,
      and Zendesk shows it in full only once, so copy it then.
@@ -92,7 +93,7 @@ Token facts: [Zendesk: Create token for grant type](https://developer.zendesk.co
 
 ## Help Center articles
 
-Two tools read the account's public Help Center for an agent, live, so an
+Two tools read the account's Help Center for an agent, live, so an
 answer comes from the article as it is today and there is nothing to sync. An
 agent has them only when its `connectorSources` include a Zendesk source. On the
 Tools page they appear in their own Zendesk family, held by the agents that
@@ -100,12 +101,12 @@ have the source.
 
 | Tool | The model passes | It returns |
 |---|---|---|
-| `zendesk_list_help_center_articles` | nothing | Every public article's `id`, `title` and `snippet` (the first 120 characters of the text, HTML removed). Walks the pages of 100 itself, up to 10 pages, and says `truncated: true` if it stopped there or if the 40,000-character cap cut the list, with a `truncation` note that tells the model to say the list is incomplete. |
-| `zendesk_get_help_center_articles` | 1 to 3 article ids | Per article: `id`, `title` (cut at 200 characters), `html_url` (cut at 2,000), `updated_at` (cut at 64; `null` unless Zendesk sent a string) and the text with HTML removed, cut at 8,000 characters (`truncated: true`, `total_characters`, and a `truncation` note telling the model to say the article is longer and to link its `html_url`, when it was). An id with no public article is `not_found` and the others still return; an id that could not be read is a row with `status: 'error'`, an error code and a message. A failure of the whole call comes back as `ok: false` with `error` and `message`. |
+| `zendesk_list_help_center_articles` | nothing | Every readable article's `id`, `title` and `snippet` (the first 120 characters of the text, HTML removed). Walks the pages of 100 itself, up to 10 pages, and says `truncated: true` if it stopped there or if the 40,000-character cap cut the list, with a `truncation` note that tells the model to say the list is incomplete. |
+| `zendesk_get_help_center_articles` | 1 to 3 article ids | Per article: `id`, `title` (cut at 200 characters), `html_url` (cut at 2,000), `updated_at` (cut at 64; `null` unless Zendesk sent a string) and the text with HTML removed, cut at 8,000 characters (`truncated: true`, `total_characters`, and a `truncation` note telling the model to say the article is longer and to link its `html_url`, when it was). An id with no readable article is `not_found` and the others still return; an id that could not be read is a row with `status: 'error'`, an error code and a message. A failure of the whole call comes back as `ok: false` with `error` and `message`. |
 
 The intended flow is title lookup: list once, pick up to 3 articles by meaning
 from the titles, read them, answer only from what they say, and link each
-`html_url`.
+`html_url` that is there (a restricted article has none, see below).
 
 ### Settings
 
@@ -120,6 +121,7 @@ config:
   helpCenter:
     host: https://help.example.com # optional
     locale: en-us # optional
+    access: public # optional: public (the default) or all
 ```
 
 - **`host`**: an `https` origin on a DNS name, such as
@@ -138,23 +140,159 @@ config:
 - **`locale`**: the Help Center language, in Zendesk's lowercase form (`en-us`,
   `pt-br`, `es-419`). Defaults to `en-us`.
 
+- **`access`**: `public` (the default) or `all`. See the next section.
+
 A source saved with no settings (`{}`) is still valid and reads the default
-host and locale.
+host and locale, in `public` access: nothing about an existing workspace changes
+until someone sets `access: all`.
+
+### Public only or all articles (`helpCenter.access`)
+
+| | `public` (default) | `all` |
+|---|---|---|
+| How it reads | Anonymous GETs, no credential sent | Signed in with the Zendesk OAuth client, scope `hc:read` |
+| Public articles | Yes | Yes |
+| Articles restricted to a user segment (for example signed-in users or agents only) | No | Yes, marked restricted |
+| Drafts | No | **No, never** |
+| Where requests go | `helpCenter.host`, else `{subdomain}.zendesk.com` | Only `{subdomain}.zendesk.com` from the credential. `helpCenter.host` is ignored for the request, so a custom domain never receives a token |
+| Needs a connected credential | Only when no `host` is set | Always |
+
+Turn it on in the workspace's source file:
+
+```yaml
+config:
+  helpCenter:
+    locale: en-us
+    access: all # reads restricted articles too; drafts stay out
+```
+
+**Before turning it on**, the OAuth client must be allowed to ask for `hc:read`
+(Admin Center → Apps and integrations → APIs → OAuth clients). A client whose
+Scopes field is empty allows every scope (not verified against a live account) and needs no change; a client whose
+Scopes are limited needs `hc:read` added
+([Zendesk: Using OAuth authentication](https://support.zendesk.com/hc/en-us/articles/4408845965210)).
+Without it Zendesk refuses the token with `invalid_scope` and every read answers
+`help_center_not_authorized`, telling an admin what to fix. It never falls back
+to a public read, so a wrong setting is visible instead of quietly returning
+fewer articles. Check a dev workspace before production: the token acts as the
+admin who made the OAuth client, so it sees what that admin can see.
+
+**Restricted articles are decided by code, never by the model.** In `all` access
+the client reads Zendesk's own fields on each article and fails closed
+([Zendesk: Articles API](https://developer.zendesk.com/api-reference/help_center/help-center-api/articles/)):
+
+- An article is **published** only when `draft` is exactly `false`. `true`, a
+  missing field or any other value reads as a draft and is dropped before
+  anything is listed, counted or read. Asking to read a draft by id answers
+  `not_found`, with none of its text.
+- An article is **public** only when `user_segment_id` is `null` ("accessible to
+  everyone") and `user_segment_ids` is absent or empty. A user segment, several
+  segments, or a missing field all read as **restricted**.
+- A restricted article's `html_url` is removed when the article is parsed, and
+  web addresses are removed from its title and text (`http://` and `https://`,
+  other schemes, `www.`, Zendesk hosts, `//host/path`, Help Center paths such as
+  `/hc/en-us/articles/2` with or without a host in front, also when written
+  with spaces, zero-width characters, full-width letters or character
+  references like `&#58;`), typed or left as
+  the text of a link, so neither its own address nor any other reaches the
+  model. An address deliberately split apart by markup or spelling is not
+  caught; the structural guarantee is the removed `html_url` and dropped link
+  targets, and the text removal is a second line behind it. Its row says
+  `linkable: false` (a read row also says `visibility: restricted`). A read row
+  carries the instruction: never link it or give its address, use it
+  only to inform the answer in the agent's own words, and do not quote it. A list
+  says that once for the whole list (`restricted_note`) instead of on every row,
+  so a mostly restricted Help Center is not cut short by the 40,000-character
+  cap. The rest of the text comes back as ordinary text, so the agent can answer
+  from it. When a restricted article's text is cut, the note does not tell the
+  model to link the rest.
+- **Quoting is an assumption, not a decision.** The ticket asked whether support
+  may quote private content or only paraphrase it, and it is not answered yet.
+  The code says paraphrase only. Confirm it with the client before relying on it.
+- A **public** article keeps its own text as written, links included. If a
+  public article's text points at a restricted article's address, that address
+  is not removed, because code cannot tell which addresses lead to restricted
+  articles.
+- In `all` access every list row also says `linkable` (a read also says
+  `visibility`), and `total_articles` is `null` for a list that was cut at the
+  page cap, because the rows read are not a total. Zendesk's own count may
+  include drafts, which is not verified. A list that leaves articles out because Zendesk did not say whether
+  they are published says how many (`withheld_unconfirmed`). In `public` access
+  rows keep the exact shape they always had, and `total_articles` is as before.
+
+#### Before turning it on, check these in dev
+
+Four things could not be checked without a live account. The first three fail
+closed, so a surprise shows up as missing articles or an error, not as a leak.
+The fourth does not: it can make the agent link an article a golfer cannot open.
+**Do the fourth check in dev before `access: all` is turned on anywhere, and
+leave `access` at `public` for a Help Center that requires sign-in until it is
+done.**
+
+1. **The OAuth client allows `hc:read`** (above). **Pass:** Scopes on the client is empty or lists `hc:read`, and a list in `all` access returns articles. **Fail:** Scopes is limited and lacks it, and reads answer `help_center_not_authorized`.
+2. **A single-article answer carries `draft`.** Have an agent in `all` access
+   read one published article with `zendesk_get_help_center_articles` (under
+   the hood a signed-in `GET /api/v2/help_center/{locale}/articles/{id}`).
+   **Pass:** the row comes back `status: ok`. **Fail:** it comes back as
+   `help_center_publication_unconfirmed`. Zendesk's documented example for
+   reading one article omits `draft`
+   ([Zendesk: Articles API](https://developer.zendesk.com/api-reference/help_center/help-center-api/articles/);
+   not verified against a live account). If the live answer does too, a read answers
+   `help_center_publication_unconfirmed` (with an admin note) for every article,
+   and a list leaves those articles out and says how many
+   (`withheld_unconfirmed`). If that happens, the fix is to take publication
+   state from the list answer instead, not to loosen the check.
+3. **Where a signed-in answer's `html_url` points** when the Help Center has a
+   custom domain. Have an agent read a public article in `all` access with
+   `zendesk_get_help_center_articles` and look at `html_url` in the row. **Pass:** the same host golfers use. **Fail:** a
+   `{subdomain}.zendesk.com` host while golfers use a custom domain, so a link
+   would send them to the wrong address.
+4. **Restriction beyond the article's own user segment.** Only the article's
+   `user_segment_id` and `user_segment_ids` are read. If a section, a category or
+   a Help Center that requires sign-in can restrict an article whose own
+   segment is empty, that article would count as public here and be linked to a
+   golfer who cannot open it. In a dev Help Center, restrict a section or
+   category (or require sign-in) with the article's own segment left at
+   "everyone", then have an agent read it in `all` access with `zendesk_get_help_center_articles`. **Pass:** the row says
+   `linkable: false` and `html_url` is null (or the article is not returned).
+   **Fail:** `linkable: true`. On a fail, keep `access` at `public` and tell
+   engineering.
+
+The ticket hand-off still links a golfer's ticket on the Help Center's own
+domain (`helpCenter.host`), whatever `access` is.
 
 ### How it reads
 
-- **Anonymous.** Both tools send plain GETs to
+- **Anonymous, in `public` access (the default).** Both tools send plain GETs to
   `/api/v2/help_center/{locale}/articles` and `.../articles/{id}` with no
   `Authorization` header. Public articles allow this
   ([Zendesk: Articles API](https://developer.zendesk.com/api-reference/help_center/help-center-api/articles/)).
-  Zendesk does document an `hc:read` OAuth scope
-  ([Zendesk: Create token for grant type](https://developer.zendesk.com/api-reference/ticketing/oauth/grant_type_tokens/)),
-  so a missing scope is not the reason. The reasons are that the Help Center
-  tools are built as anonymous reads, and that a token sent here would go to a host the workspace
-  configures (`helpCenter.host` may be a custom domain) and would make drafts
-  and sign-in-only articles visible to the agent. The consequence: drafts and
-  articles restricted to signed-in users are invisible, and a Help Center that
+  This path never carries a token, because it goes to whatever host
+  `helpCenter.host` names, which may be a custom domain. The consequence: drafts
+  and articles restricted to a user segment are invisible, and a Help Center that
   requires sign-in answers `help_center_not_public`.
+- **Signed in, in `all` access.** The same two paths, through the Zendesk client
+  (`libs/zendesk/client.ts`) with the `hc:read` scope
+  ([Zendesk: Create token for grant type](https://developer.zendesk.com/api-reference/ticketing/oauth/grant_type_tokens/)),
+  sent only to `{subdomain}.zendesk.com`. The Help Center filters its answers by
+  who is asking, so a token sees restricted articles an anonymous call does not.
+  A 401 or 403 from the call, and a 400 or 404 from the token request (scope not
+  allowed, bad client, endpoint missing), answer `help_center_not_authorized`; a
+  404 from the article call is `not_found`; a 400 from the call itself is a
+  plain `help_center_http_error`; a timeout, a body cut off partway or a 5xx is
+  tried once more.
+  **The limits in the next bullets are for the anonymous path.** A signed-in call
+  differs: each HTTP request gets 15 seconds (not 10), the 4 MB cap still applies
+  (`help_center_too_large`), a 429 is waited out once and only when `Retry-After`
+  is 10 seconds or less (with none, it is reported at once as
+  `help_center_rate_limited` with no wait), and one attempt can take up to four
+  requests (the token, the call, and after a 401 a fresh token and a resend)
+  before the one retry of a timeout or 5xx. By the constants in `client.ts` that
+  is about 2 minutes a page when Zendesk is only slow (2 attempts x 4 requests x
+  15 seconds, plus 0.5 seconds), and about 5 minutes if every request also meets
+  a 429 with a 10-second `Retry-After`. A 10-page walk has no overall deadline.
+  A signed-in timeout comes back as `help_center_unreachable`, not
+  `help_center_timeout`.
 - **Limits.** Each request times out after 10 seconds, covering the headers
   and the body. A timeout or a 5xx is tried once more after 0.5 seconds, and
   then comes back as a typed error (`help_center_timeout`,
@@ -204,20 +342,23 @@ host and locale.
 - **Next steps.** Every failure message ends with what to do. The failures
   that can clear up on their own (`help_center_timeout`,
   `help_center_unreachable`, `help_center_server_error`, `help_center_rate_limited`)
-  end with "Try again later", and the timeout and unreachable ones add "say it
-  could not be read rather than guessing". The timeout of a request says it was
+  tell the model to say the Help Center could not be read right now and to try
+  again later without answering from memory (the rate limit and server ones), or
+  to "say it could not be read rather than guessing" (the timeout and
+  unreachable ones). The timeout of a request says it was
   already retried; the timeout of the up-front host lookup is not retried and
   says nothing about a retry. `help_center_too_large` does not clear up, and
   its next step depends on the call. For one article read, it names the article
   and says to ask whoever runs the Help Center to shorten it. For the list (a
   page of 100 articles), no single article can be shortened, so it says the
-  list could not be read and to ask the user for the number of the article they
-  want (it is in the article's web address) to read it with
-  `zendesk_get_help_center_articles`. `help_center_blocked_host` says the host
+  list could not be read and has two branches: if the user already has the
+  address of the article they want, ask for the number in it and read it with
+  `zendesk_get_help_center_articles`; otherwise a workspace admin must look at
+  the largest articles and trim or split them. `help_center_blocked_host` says the host
   does not resolve to a public address, in fixed text that never contains the
   resolved address, on both the check before the call and the check made when
   the connection is opened (the latter is not retried),
-  `help_center_redirected`, `help_center_http_error`, `help_center_bad_response`
+  `help_center_redirected`, `help_center_http_error` (public access), `help_center_bad_response`
   (a reply that is not JSON, not an object, has no article or list, or has an
   article without a numeric id and title) and `help_center_bad_settings` all end
   with "Tell the user the Help Center could not be read. A workspace admin must
@@ -228,9 +369,14 @@ host and locale.
   workspace has no zendesk source at all, it says the admin must add the source
   first and then do that. The model
   cannot edit a source, so it is told to report the failure, not to fix it.
+  In `all` access `help_center_http_error` names no setting: it says an admin
+  can check the Zendesk account and the credential on the Connectors page, or
+  set `helpCenter.access` to `public`. In `all` access `help_center_not_configured`
+  says the admin must fix the Zendesk credential, or set `helpCenter.access` to
+  `public`.
   `help_center_bad_article_id` says to take the id from
   `zendesk_list_help_center_articles`; `help_center_not_public` says to report
-  that rather than guess.
+  that rather than guess, and that an admin can set `helpCenter.access` to `all`.
 - **Tools page.** The page is workspace-wide, not per agent, so it judges one
   source: the lowest-id zendesk source in the workspace. Both the page and the
   tools count a source as zendesk by its connector, not its slug, so a
@@ -240,13 +386,15 @@ host and locale.
   hold the lowest-id source reads another one, which the page does not judge.
   The Zendesk family shows as ready when that source would actually be
   served: its `helpCenter` settings pass the same check the tools run, and it
-  either sets a valid `helpCenter.host` (the tools read anonymously, so no
-  credential is needed) or a Zendesk credential is connected to supply the
-  subdomain. Otherwise the tools would refuse every call, and the page says
+  either sets a valid `helpCenter.host` (in `public` access the tools read
+  anonymously, so no credential is needed) or a Zendesk credential is connected
+  to supply the subdomain. In `all` access only a connected credential serves,
+  whatever host is set. Otherwise the tools would refuse every call, and the page says
   which fix is needed: invalid `helpCenter` settings (even with a credential
-  connected) show "Fix settings" and tell a workspace admin to fix the host or
-  locale on the zendesk source; a source with valid settings and no host or
-  credential shows "Needs key" and links to the Connectors page.
+  connected) show "Fix settings" and tell a workspace admin to fix the host, locale
+  or access on the zendesk source; a source with valid settings and no
+  credential (or, in `public` access, no host and no credential) shows "Needs
+  key" and links to the Connectors page.
 - **Never invented.** A failure, a missing article or an unconfigured source
   is returned as data for the agent to report. No tool returns text it did not
   read.
@@ -328,9 +476,10 @@ credential stays in the workspace, and the password stays in your file.
 ## Limits
 
 These limits are for the OAuth client: Test connection and the tools that use
-the token. The Help Center tools do not use it; their limits (anonymous reads,
-10 seconds a request, one retry, 4 MB an answer, public addresses only) are
-under "How it reads" above.
+the token. The Help Center tools use it only in `all` access, and then only
+for `hc:read`. Their own limits are under "How it reads" above: the 10 seconds a
+request, `help_center_timeout` and the public-address check are
+anonymous-only (the 4 MB answer cap applies to both), and the one retry of a timeout or 5xx applies to both.
 
 - OAuth calls go only to `*.zendesk.com` addresses. A custom domain mapped to
   Zendesk (`support.acme.com`) is refused, so a pasted value can never point

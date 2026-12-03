@@ -238,6 +238,22 @@ describe('a workspace member tests zendesk.create_ticket from the dashboard', ()
     expect(handoff).toMatchObject({ orgId: ORG, conversationId, callerId: `member:${MEMBER.id}`, ticketId: 71, status: 'open' });
   });
 
+  it('links the ticket on the Help Center\'s own domain even when the source reads signed in (helpCenter.access: all), because a golfer opens that link', async () => {
+    await db.update(knowledgeSourceSchema).set({
+      configJson: {
+        tickets: { topicTags: { billing: 'billing_queue' }, fallbackTopicTag: 'else', tags: ['vocion'] },
+        helpCenter: { host: 'https://help.example.com', locale: 'en-us', access: 'all' },
+      },
+    }).where(eq(knowledgeSourceSchema.orgId, ORG));
+    const { runId } = await agentProposesInDashboardChat(MEMBER.id);
+    const fake = zendeskKnowing([{ id: 8, role: 'agent', email: MEMBER.email }], 74);
+    routeFetchTo(fake);
+
+    const ran = await executeAction(runId, ORG, { reviewedBy: MEMBER.id });
+
+    expect(ran).toMatchObject({ status: 'done', result: { ticketId: 74, requestUrl: 'https://help.example.com/hc/en-us/requests/74' } });
+  });
+
   it('makes a Zendesk end user from the member\'s own name and email when Zendesk does not know them', async () => {
     const { runId } = await agentProposesInDashboardChat(MEMBER.id);
     const fake = new FakeZendesk({

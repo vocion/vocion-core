@@ -420,3 +420,73 @@ describe('zendeskRequest failures', () => {
     expect(fake.sentTo(ME)).toHaveLength(1);
   });
 });
+
+describe('zendeskRequest with a response byte cap', () => {
+  /**
+   * A Zendesk whose answer at the `/me` path arrives in the given pieces of bytes.
+   * @param pieces - The body, split into chunks.
+   * @param status - The HTTP status.
+   * @param fake - The fake that answers the token request.
+   */
+  function depsWithChunkedAnswer(pieces: Uint8Array[], status: number, fake: FakeZendesk) {
+    const state = { cancelled: false };
+    const deps = {
+      ...depsFor(fake),
+      fetch: async (url: string, init: RequestInit) => {
+        if (new URL(url).pathname !== ME) {
+          return fake.send(url, init);
+        }
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (const piece of pieces) {
+              controller.enqueue(piece);
+            }
+            controller.close();
+          },
+          cancel() {
+            state.cancelled = true;
+          },
+        });
+        return new Response(body, { status });
+      },
+    };
+    return { deps, state };
+  }
+
+  it('reads a body that arrives in pieces, including a character split across two of them', async () => {
+    const bytes = new TextEncoder().encode(JSON.stringify({ user: { name: 'Zoë ✓' } }));
+    const pieces = Array.from(bytes, byte => new Uint8Array([byte]));
+    const { deps } = depsWithChunkedAnswer(pieces, 200, new FakeZendesk({ [TOKENS]: [tokenAnswer('tok-1')] }));
+
+    const body = await zendeskRequest(freshClient(), { ...READ_ME, maxResponseBytes: bytes.length }, deps);
+
+    expect(body).toEqual({ user: { name: 'Zoë ✓' } });
+  });
+
+  it('stops reading and cancels the stream once the body passes the cap, and says too_large', async () => {
+    const piece = new TextEncoder().encode(`{"a":"${'x'.repeat(40)}`);
+    const { deps, state } = depsWithChunkedAnswer([piece, piece, piece], 200, new FakeZendesk({ [TOKENS]: [tokenAnswer('tok-1')] }));
+
+    const failure = await zendeskRequest(freshClient(), { ...READ_ME, maxResponseBytes: 60 }, deps).catch((err: unknown) => err) as ZendeskError;
+
+    expect(failure.problem).toBe('too_large');
+    expect(state.cancelled).toBe(true);
+  });
+
+  it('keeps a failure status as the failure when the failing body is over the cap, so a 404 stays a 404 and a 5xx stays a 5xx', async () => {
+    const big = new TextEncoder().encode('y'.repeat(500));
+    const { deps } = depsWithChunkedAnswer([big], 404, new FakeZendesk({ [TOKENS]: [tokenAnswer('tok-1')] }));
+
+    const failure = await zendeskRequest(freshClient(), { ...READ_ME, maxResponseBytes: 100 }, deps).catch((err: unknown) => err) as ZendeskError;
+
+    expect(failure.status).toBe(404);
+    expect(failure.problem).toBeNull();
+  });
+
+  it('reads a whole body of exactly the cap', async () => {
+    const bytes = new TextEncoder().encode('{"ok":true}');
+    const { deps } = depsWithChunkedAnswer([bytes], 200, new FakeZendesk({ [TOKENS]: [tokenAnswer('tok-1')] }));
+
+    await expect(zendeskRequest(freshClient(), { ...READ_ME, maxResponseBytes: bytes.length }, deps)).resolves.toEqual({ ok: true });
+  });
+});

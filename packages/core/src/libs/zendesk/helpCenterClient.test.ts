@@ -15,7 +15,7 @@ import { PublicFetchError } from '@/libs/net/publicFetch';
 import { sendGet } from '@/libs/net/publicOnlyFetch';
 import { listHelpCenterArticles, MAX_LIST_PAGES, MAX_RESPONSE_BYTES, readHelpCenterArticles } from './helpCenterClient';
 
-const TARGET = { origin: 'https://help.example.com', locale: 'en-us' };
+const TARGET = { origin: 'https://help.example.com', locale: 'en-us', access: 'public' as const };
 
 type Call = { url: string; init: RequestInit };
 
@@ -239,6 +239,7 @@ describe('listHelpCenterArticles', () => {
     const result = await listHelpCenterArticles(TARGET, deps);
 
     expect(result).toMatchObject({ ok: false, error: 'help_center_server_error', status: 503 });
+    expect(!result.ok && result.message).toContain('do not answer from memory');
   });
 
   it('refuses an answer with no articles list', async () => {
@@ -334,7 +335,8 @@ describe('failure messages give a next step', () => {
   it('does not tell the user to shorten "the article" when the oversize answer is the list of 100 articles; it asks for the article number instead', async () => {
     const tooLarge = await listHelpCenterArticles(TARGET, { ...stubDeps(() => jsonResponse(200, { articles: [zendeskArticle(1, 'x'.repeat(5000))] })).deps, maxResponseBytes: 1000 });
 
-    expect(!tooLarge.ok && tooLarge.message).toContain('ask the user for the number of the article they want');
+    expect(!tooLarge.ok && tooLarge.message).toContain('ask for the number in it');
+    expect(!tooLarge.ok && tooLarge.message).toContain('If the user already has the web address');
     expect(!tooLarge.ok && tooLarge.message).toContain('zendesk_get_help_center_articles');
     expect(!tooLarge.ok && tooLarge.message).not.toContain('shorten');
   });
@@ -458,6 +460,7 @@ describe('retries', () => {
     expect(calls).toHaveLength(1);
     expect(sleeps).toEqual([]);
     expect(result).toMatchObject({ ok: false, error: 'help_center_rate_limited', status: 429 });
+    expect(!result.ok && result.message).toContain('do not answer from memory');
     expect(!result.ok && result.message).toContain('asked to wait 30 seconds');
   });
 
@@ -540,7 +543,7 @@ describe('the default transport', () => {
 
     const { deps } = stubDeps(() => jsonResponse(200, {}));
     const { fetch: _stubbedFetch, ...withDefaultTransport } = deps;
-    const result = await listHelpCenterArticles({ origin, locale: 'en-us' }, withDefaultTransport);
+    const result = await listHelpCenterArticles({ origin, locale: 'en-us', access: 'public' }, withDefaultTransport);
 
     await new Promise<void>(resolve => server.close(() => resolve()));
 
@@ -574,7 +577,7 @@ describe('answer size', () => {
     const deps: HelpCenterDeps = { fetch: fetchOverLocalHttp, checkHost: async () => ({ ok: true }), timeoutMs: 5000 };
     const refusedAt = Date.now();
 
-    const result = await listHelpCenterArticles({ origin, locale: 'en-us' }, deps);
+    const result = await listHelpCenterArticles({ origin, locale: 'en-us', access: 'public' }, deps);
 
     expect(result).toMatchObject({ ok: false, error: 'help_center_too_large' });
 

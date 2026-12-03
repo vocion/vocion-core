@@ -260,9 +260,11 @@ function familyReadiness(sources: CatalogSource[], connections: Map<number, bool
  * settings pass the tools' own check (`helpCenterSettingsFrom`, so a bad host
  * or locale is refused here exactly as `help_center_bad_settings` refuses it
  * on every call), and the tools have an origin to read, either the source's
- * own host or the credential's subdomain. The tools read public articles
- * anonymously, so a valid host needs no credential. Reusing the tools' check
- * keeps the page from showing Ready for a source every call would refuse.
+ * own host or the credential's subdomain. In `public` access the tools read
+ * anonymously, so a valid host needs no credential. In `all` access they sign
+ * in, so only a connected credential serves, whatever host is set. Reusing the
+ * tools' check keeps the page from showing Ready for a source every call would
+ * refuse.
  * @param source - A source row.
  * @param source.configJson - Its config.
  * @param credentialConnected - Whether the source's Zendesk credential is connected, or undefined when unknown.
@@ -271,6 +273,9 @@ function helpCenterSourceServed(source: { configJson: Record<string, unknown> | 
   const settings = helpCenterSettingsFrom(source.configJson);
   if (!settings.ok) {
     return false;
+  }
+  if (settings.settings.access === 'all') {
+    return credentialConnected === true;
   }
   return settings.settings.host !== undefined || credentialConnected === true;
 }

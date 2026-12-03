@@ -136,7 +136,7 @@ function FamilyNotice({ family }: { family: ToolFamily }) {
           {' '}
           <code className="font-mono">helpCenter</code>
           {' '}
-          settings (host or locale) on the zendesk source; connecting a credential will not help.
+          settings (host, locale or access) on the zendesk source; connecting a credential will not help.
         </Notice>
       )}
       {noCredential && family.readiness?.notReadyCause !== 'settings' && (

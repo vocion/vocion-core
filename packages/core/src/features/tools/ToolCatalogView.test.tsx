@@ -188,6 +188,8 @@ describe('ToolCatalogView', () => {
     const family = document.querySelector('[data-testid="tool-family-zendesk"]')!;
 
     expect(family.querySelector('[data-testid="family-bad-settings"]')?.textContent).toContain('workspace admin must fix');
+    // `access` is a setting that can be wrong too, so the notice names it with host and locale.
+    expect(family.querySelector('[data-testid="family-bad-settings"]')?.textContent).toContain('host, locale or access');
     expect(family.querySelector('[data-testid="family-needs-credential"]')).toBeNull();
     expect(family.textContent).toContain('Fix settings');
   });

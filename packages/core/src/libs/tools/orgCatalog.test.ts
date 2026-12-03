@@ -208,6 +208,21 @@ describe('toolCatalogForOrg', () => {
     expect(catalog.families.find(f => f.id === 'zendesk')!.readiness).toEqual({ ready: true, keyStateUnknown: false });
   });
 
+  it('needs a connected credential in all access even with a helpCenter.host, because a signed-in read cannot go without one', async () => {
+    await setZendeskConfig({ _connector: 'zendesk', helpCenter: { host: 'https://help.example.com', access: 'all' } });
+    const catalog = await toolCatalogForOrg(ORG);
+
+    expect(catalog.families.find(f => f.id === 'zendesk')!.readiness).toEqual({ ready: false, keyStateUnknown: false });
+  });
+
+  it('treats the Zendesk family as ready in all access when a credential is connected', async () => {
+    await setZendeskConfig({ _connector: 'zendesk', helpCenter: { access: 'all' } });
+    credentialStatusForOrg.mockResolvedValue({ byConnectorSlug: { zendesk: { connected: true, updatedAt: null, broken: null } }, bySourceId: {} });
+    const catalog = await toolCatalogForOrg(ORG);
+
+    expect(catalog.families.find(f => f.id === 'zendesk')!.readiness).toEqual({ ready: true, keyStateUnknown: false });
+  });
+
   it('treats the Zendesk family as ready when a credential is connected, with no helpCenter.host', async () => {
     credentialStatusForOrg.mockResolvedValue({ byConnectorSlug: { zendesk: { connected: true, updatedAt: null, broken: null } }, bySourceId: {} });
     const catalog = await toolCatalogForOrg(ORG);

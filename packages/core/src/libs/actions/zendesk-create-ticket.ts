@@ -165,7 +165,9 @@ export const zendeskCreateTicketAction: Action<typeof zendeskCreateTicketInput> 
     if (!helpCenter.ok) {
       throw new Error(helpCenter.message);
     }
-    const target = resolveHelpCenterTarget(helpCenter.settings, credentials.credentials.subdomain);
+    // The ticket link is the Help Center's public address, so it reads as `public` whatever the access
+    // setting is: `all` would swap a custom `helpCenter.host` for the zendesk.com account address.
+    const target = resolveHelpCenterTarget({ ...helpCenter.settings, access: 'public' }, credentials.credentials.subdomain);
     if (!target.ok) {
       throw new Error(target.message);
     }

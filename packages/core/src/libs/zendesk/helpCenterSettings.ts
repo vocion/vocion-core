@@ -1,7 +1,17 @@
 /**
- * Where a workspace's Zendesk Help Center lives: the optional `helpCenter`
- * settings on the `zendesk` source, and the rule that turns them (plus the
- * credential's subdomain) into one origin and one locale.
+ * Where a workspace's Zendesk Help Center lives and how it is read: the
+ * optional `helpCenter` settings on the `zendesk` source, and the rule that
+ * turns them (plus the credential's subdomain) into one origin, one locale and
+ * one access mode.
+ *
+ * Access mode, `helpCenter.access`:
+ *   - `public` (the default, and what a source saved before this setting reads
+ *     as): anonymous reads, no credential sent, only public articles.
+ *   - `all`: reads with the Zendesk OAuth credential (scope `hc:read`), so
+ *     restricted articles come back too. Drafts never do. The credential goes
+ *     only to `{subdomain}.zendesk.com` from the credential itself, so in this
+ *     mode `helpCenter.host` is ignored for the request: a custom domain must
+ *     never receive a token.
  *
  * Why the host is a setting at all: a Help Center is often served from a
  * custom domain (`help.example.com`), not `{subdomain}.zendesk.com`, and the
@@ -92,6 +102,12 @@ function isHelpCenterLocale(raw: string): boolean {
   return LOCALE_PATTERN.test(raw);
 }
 
+/** How the Help Center is read: `public` is anonymous, `all` is signed in with the OAuth credential. */
+export const HELP_CENTER_ACCESS_MODES = ['public', 'all'] as const;
+export type HelpCenterAccessMode = (typeof HELP_CENTER_ACCESS_MODES)[number];
+/** What a source with no `access` setting reads as: exactly the behavior from before the setting existed. */
+export const DEFAULT_HELP_CENTER_ACCESS: HelpCenterAccessMode = 'public';
+
 /**
  * The `helpCenter` block of a zendesk source's config. Plain refinements, no
  * transforms, so the schema still describes itself as JSON Schema; the
@@ -104,6 +120,9 @@ export const zendeskHelpCenterSettingsSchema = z.object({
   locale: z.string().refine(isHelpCenterLocale, {
     message: 'Help Center locale must look like en-us, pt-br or es-419.',
   }).optional(),
+  access: z.enum(HELP_CENTER_ACCESS_MODES, {
+    message: 'Help Center access must be public (anonymous, public articles only) or all (signed in, restricted articles too, never drafts).',
+  }).optional(),
 });
 
 export type ZendeskHelpCenterSettings = z.infer<typeof zendeskHelpCenterSettingsSchema>;
@@ -114,6 +133,8 @@ export type HelpCenterTarget = {
   origin: string;
   /** Lowercase locale, like `en-us`. */
   locale: string;
+  /** `public` reads anonymously; `all` reads with the credential, and then `origin` is always the credential's own `{subdomain}.zendesk.com`. */
+  access: HelpCenterAccessMode;
 };
 
 export type HelpCenterTargetResult
@@ -140,23 +161,38 @@ export function helpCenterSettingsFrom(configJson: unknown): { ok: true; setting
 
 /**
  * The origin and locale to read, from the source's settings and the
- * credential's subdomain. A host in the settings wins; without one the
- * account's own `{subdomain}.zendesk.com` is used; without either there is
- * nothing to read and the answer says so, never a guess.
+ * credential's subdomain. In `public` mode a host in the settings wins;
+ * without one the account's own `{subdomain}.zendesk.com` is used; without
+ * either there is nothing to read and the answer says so, never a guess. In
+ * `all` mode the credential's own origin is always used, and no credential
+ * means no read.
  * @param settings - The validated `helpCenter` block.
  * @param credentialSubdomain - The zendesk credential's subdomain, already normalized, or null when there is no credential.
  */
 export function resolveHelpCenterTarget(settings: ZendeskHelpCenterSettings, credentialSubdomain: string | null): HelpCenterTargetResult {
   const locale = (settings.locale ?? DEFAULT_HELP_CENTER_LOCALE).toLowerCase();
+  const access = settings.access ?? DEFAULT_HELP_CENTER_ACCESS;
+  if (access === 'all') {
+    // The token is sent to this origin, so it comes from the credential and
+    // never from `helpCenter.host`, which may be a custom domain.
+    if (credentialSubdomain === null) {
+      return {
+        ok: false,
+        error: 'help_center_not_configured',
+        message: 'The Help Center is set to read all articles, which needs the Zendesk credential, and it is missing or incomplete. Tell the user the Help Center could not be read. A workspace admin must connect the Zendesk credential, or set helpCenter.access to public on the zendesk source.',
+      };
+    }
+    return { ok: true, target: { origin: zendeskOrigin(credentialSubdomain), locale, access } };
+  }
   if (settings.host !== undefined) {
     const origin = helpCenterOriginFrom(settings.host);
     if (origin === null) {
       return { ok: false, error: 'help_center_bad_settings', message: `The zendesk source's helpCenter.host is not an https origin. ${adminFixNote(['helpCenter.host'])}` };
     }
-    return { ok: true, target: { origin, locale } };
+    return { ok: true, target: { origin, locale, access } };
   }
   if (credentialSubdomain !== null) {
-    return { ok: true, target: { origin: zendeskOrigin(credentialSubdomain), locale } };
+    return { ok: true, target: { origin: zendeskOrigin(credentialSubdomain), locale, access } };
   }
   return {
     ok: false,

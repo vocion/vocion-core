@@ -4,10 +4,11 @@
  * Syncless: nothing is copied into Vocion. It carries the credential and
  * Test connection; the tools that read and write the account build on its
  * client (`libs/zendesk/client.ts`), each asking for only the OAuth scopes it
- * uses. The Help Center tools are different: they read public articles
- * anonymously and use only this source's `helpCenter` settings (and the
- * credential's subdomain as the default host). Auth: the `zendesk` platform's
- * subdomain, client ID and client secret.
+ * uses. The Help Center tools read public articles anonymously by default and
+ * use this source's `helpCenter` settings (and the credential's subdomain as the
+ * default host); with `helpCenter.access: all` they sign in with the
+ * credential (scope `hc:read`) to read restricted articles too, never drafts.
+ * Auth: the `zendesk` platform's subdomain, client ID and client secret.
  */
 
 import type { ConnectorCheck, ConnectorInspection } from './inspect';

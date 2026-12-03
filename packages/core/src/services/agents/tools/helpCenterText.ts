@@ -268,6 +268,72 @@ export function htmlToPlainText(html: string | null | undefined): string {
     .trim();
 }
 
+/** What replaces a web address taken out of a restricted article's text. */
+export const REMOVED_ADDRESS_MARKER = '[address removed]';
+
+/**
+ * Every shape of web address the removal looks for, in one pass. Each branch
+ * starts only where the character before it could not belong to the same word
+ * (`(?<![...])`), so a long run of letters is not re-scanned from each of its
+ * letters: the pass stays linear in the text, which the partner controls.
+ *
+ * 1. `http:` or `https:` (any case, spaces allowed around the colon) and any
+ *    other `scheme://`, then everything up to the next space.
+ * 2. A protocol-relative `//host/path`.
+ * 3. `www.` addresses.
+ * 4. A Zendesk host with or without a path (`acme.zendesk.com/hc/...`).
+ * 5. A Help Center path (`/hc/...`, `/articles/123...`), with or without the
+ *    host in front (`help.example.com/hc/en-us/articles/5`), which is the
+ *    address of an article.
+ */
+const ADDRESS_PATTERN = new RegExp([
+  String.raw`\bhttps?(?:\s*:\s*\/\/\s*|:)\S+`,
+  String.raw`(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{1,9}:\/\/\S+`,
+  String.raw`(?<![\w:.])\/\/\S+`,
+  String.raw`(?<![a-z0-9-])www\.\S+`,
+  String.raw`(?<![a-z0-9.-])[a-z0-9-]+(?:\.[a-z0-9-]+)*\.zendesk\.com\S*`,
+  String.raw`(?<![\w.-])(?:[a-z0-9-]+(?:\.[a-z0-9-]+)+)?\/(?:hc|articles)\/\S*`,
+].join('|'), 'gi');
+
+/** Characters that take no space on screen, so they can hide a break inside an address. */
+const INVISIBLE_CHARACTERS = /[\u00AD\u200B-\u200D\u2060\uFEFF]|&(?:shy|ZeroWidthSpace|zwnj|zwj);/gi;
+
+/**
+ * Turns the character references that could spell an address (`&#58;`,
+ * `&#x3a;`, `&colon;`, `&sol;`, `&period;`) into the characters, so the
+ * removal sees the address a reader would. A reference to something that is
+ * not a character is left as it is.
+ * @param text - Plain text.
+ */
+function decodeAddressReferences(text: string): string {
+  return text.replace(/&#(\d{1,7});|&#x([0-9a-f]{1,6});|&(colon|sol|period);/gi, (match, decimal, hex, name) => {
+    if (name) {
+      return { colon: ':', sol: '/', period: '.' }[String(name).toLowerCase() as 'colon' | 'sol' | 'period'];
+    }
+    const codePoint = decimal ? Number(decimal) : Number.parseInt(hex, 16);
+    return codePoint > 0 && codePoint <= 0x10FFFF ? String.fromCodePoint(codePoint) : match;
+  });
+}
+
+/**
+ * Plain text with web addresses replaced by a marker: `http(s)://` and other
+ * schemes, `//host/path`, `www.` and Zendesk hosts, and Help Center paths, also
+ * when written with spaces around the colon, as character references, or with
+ * zero-width characters inside. Used on a restricted article's text, so
+ * neither its own address nor another typed into it reaches the model. This
+ * runs on article content, which is data, not on anything a person or an agent
+ * wrote. It is a second line behind the structural one (`html_url` is nulled
+ * and link targets are dropped when the article is parsed). An address
+ * deliberately broken apart by markup or spelling (`h<b></b>ttps`) is not
+ * caught, and the text of a PUBLIC article is not touched.
+ * @param text - Plain text, after `htmlToPlainText`.
+ */
+export function removeAddresses(text: string): string {
+  // NFKC first, so full-width forms (`ｈｔｔｐｓ：//`) read as the ASCII they imitate.
+  const visible = decodeAddressReferences(text.normalize('NFKC').replace(INVISIBLE_CHARACTERS, ''));
+  return visible.replace(ADDRESS_PATTERN, REMOVED_ADDRESS_MARKER);
+}
+
 /**
  * The first `maxCharacters` of a text, never ending on half of an emoji or
  * other character stored as two UTF-16 units.
