@@ -71,6 +71,13 @@ export type ZendeskRequest = {
    * refused with a 400 (developer.zendesk.com/api-reference/ticketing/introduction/#idempotency).
    */
   idempotencyKey?: string;
+  /**
+   * The most bytes of the answer to read. Past it the call throws a
+   * `ZendeskError` whose `problem` is `too_large`, and the rest of the body is
+   * never held. Unset reads the whole body, which is what every caller before
+   * the Help Center's signed-in path did.
+   */
+  maxResponseBytes?: number;
 };
 
 type CachedToken = {
@@ -102,14 +109,33 @@ const tokenCache = new Map<string, CachedToken>();
 /** Mints in flight, so callers that miss the cache together share one. */
 const tokenMints = new Map<string, Promise<CachedToken>>();
 
+/** What `readText` returns when the body passed the byte cap. */
+const TOO_LARGE = Symbol('too_large');
+
 /** A Zendesk call that failed, with the sentence to show. */
 export class ZendeskError extends Error {
   /** Zendesk's HTTP status, or null when Zendesk was never reached. */
   readonly status: number | null;
-  constructor(message: string, status: number | null) {
+  /**
+   * Which step failed: `token` for the OAuth token request, `api` for the call
+   * made with the token. A 404 means different things at each (a token endpoint
+   * that is not there, versus a thing that does not exist), so callers that
+   * map a status to meaning read this too.
+   */
+  readonly stage: 'token' | 'api';
+  /**
+   * Set when Zendesk answered but the body could not be used: `body_cut_off`
+   * (the timeout or a dropped connection ended it early, so a retry may work)
+   * or `too_large` (it passed the request's `maxResponseBytes`, so a retry will
+   * not help). Null for every other failure.
+   */
+  readonly problem: 'body_cut_off' | 'too_large' | null;
+  constructor(message: string, status: number | null, stage: 'token' | 'api' = 'api', problem: 'body_cut_off' | 'too_large' | null = null) {
     super(message);
     this.name = 'ZendeskError';
     this.status = status;
+    this.stage = stage;
+    this.problem = problem;
   }
 }
 
@@ -271,15 +297,16 @@ async function mintZendeskToken(credentials: ZendeskCredentials, scopes: readonl
       expires_in: REQUESTED_LIFETIME_SECONDS,
     }),
   }, credentials, deps);
-  const text = await readText(response) ?? '';
+  const read = await readText(response);
+  const text = typeof read === 'string' ? read : '';
   const body = parseJson(text);
   if (!response.ok) {
     const vendor = vendorMessage(body, text, [credentials.clientSecret], 'token');
-    throw new ZendeskError(mintFailureMessage(response.status, body, vendor, credentials.subdomain, scope), response.status);
+    throw new ZendeskError(mintFailureMessage(response.status, body, vendor, credentials.subdomain, scope), response.status, 'token');
   }
   const accessToken = typeof body?.access_token === 'string' ? body.access_token : '';
   if (!accessToken) {
-    throw new ZendeskError(`Zendesk answered ${origin}/oauth/tokens with no access token.`, response.status);
+    throw new ZendeskError(`Zendesk answered ${origin}/oauth/tokens with no access token.`, response.status, 'token');
   }
   const lifetimeSeconds = typeof body?.expires_in === 'number' && body.expires_in > 0 ? body.expires_in : ASSUMED_LIFETIME_SECONDS;
   const lifetimeMs = lifetimeSeconds * 1000;
@@ -347,7 +374,14 @@ export async function zendeskRequest(credentials: ZendeskCredentials, request: Z
     token = await getZendeskToken(credentials, request.scopes, deps);
     response = await sendWithToken(url, request, token.accessToken, credentials, deps);
   }
-  const text = await readText(response);
+  const text = await readText(response, request.maxResponseBytes);
+  if (text === TOO_LARGE) {
+    // A failure status keeps its own meaning (a 404 stays a 404, a 5xx stays retryable); only an answer that said success is "too large".
+    if (!response.ok) {
+      throw new ZendeskError(apiFailureMessage(response.status, '', request), response.status);
+    }
+    throw new ZendeskError(`Zendesk answered ${request.method ?? 'GET'} ${request.path} with more than ${request.maxResponseBytes} bytes, so it was not read.`, response.status, 'api', 'too_large');
+  }
   const body = parseJson(text ?? '');
   if (!response.ok) {
     const vendor = vendorMessage(body, text ?? '', [credentials.clientSecret, token.accessToken], 'api');
@@ -355,7 +389,7 @@ export async function zendeskRequest(credentials: ZendeskCredentials, request: Z
   }
   const call = `${request.method ?? 'GET'} ${request.path}`;
   if (text === null) {
-    throw new ZendeskError(`Zendesk answered ${call} with HTTP ${response.status}, but the body could not be read to the end.`, response.status);
+    throw new ZendeskError(`Zendesk answered ${call} with HTTP ${response.status}, but the body could not be read to the end.`, response.status, 'api', 'body_cut_off');
   }
   if (text === '') {
     return {};
@@ -475,12 +509,34 @@ function sleepFor(ms: number): Promise<void> {
 /**
  * The response body as text, or null when it could not be read to the end
  * (the timeout or a dropped connection cut it off), which is not the same as
- * an empty body.
+ * an empty body, or `TOO_LARGE` when it passed `maxBytes`. With a cap the body
+ * is read in pieces and dropped as soon as it is over, so a huge answer is
+ * never held whole.
  * @param response - Zendesk's answer.
+ * @param maxBytes - The most bytes to read, or undefined for no cap.
  */
-async function readText(response: Response): Promise<string | null> {
+async function readText(response: Response, maxBytes?: number): Promise<string | null | typeof TOO_LARGE> {
   try {
-    return await response.text();
+    if (maxBytes === undefined || response.body === null) {
+      return await response.text();
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return TOO_LARGE;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return text + decoder.decode();
   } catch {
     return null;
   }

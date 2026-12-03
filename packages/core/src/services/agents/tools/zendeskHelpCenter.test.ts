@@ -384,6 +384,7 @@ describe('zendesk_get_help_center_articles', () => {
       total_characters: 23,
     });
     expect(out.articles[1]).toMatchObject({ id: 22, status: 'not_found' });
+    expect(out.articles[1].message).toContain('Tell the user it could not be found');
     expect(out.articles[2]).toMatchObject({ id: 33, status: 'ok' });
   });
 
@@ -498,5 +499,302 @@ describe('zendesk_get_help_center_articles', () => {
     for (const { init } of calls) {
       expect([...new Headers(init.headers).keys()]).toEqual(['accept']);
     }
+  });
+});
+
+/**
+ * One article as a signed-in Zendesk read sends it: published, and either
+ * visible to everyone (`user_segment_id: null`) or limited to a user segment.
+ * @param id - Article id.
+ * @param fields - Fields to add or override.
+ */
+function signedInArticle(id: number, fields: Record<string, unknown> = {}) {
+  return { ...zendeskArticle(id, `Title ${id}`, `<p>Body of ${id}</p>`), user_segment_id: null, ...fields };
+}
+
+/**
+ * A Zendesk that signs the client in and then answers the article calls.
+ * @param answerApi - Builds the response for an article URL.
+ */
+function signedInZendesk(answerApi: (url: string) => Response) {
+  return stubZendesk(url => (new URL(url).pathname === '/oauth/tokens'
+    ? jsonResponse(200, { access_token: 'token-for-help-center', token_type: 'bearer', scope: 'hc:read', expires_in: 3600 })
+    : answerApi(url)));
+}
+
+const RESTRICTED_URL = 'https://acme.zendesk.com/hc/en-us/articles/2';
+
+describe('access: all, who sees what', () => {
+  it('reads anonymously when the source says public, and signs in nowhere: public mode never touches the credential or the token endpoint', async () => {
+    await addZendeskSource({ helpCenter: { access: 'public', host: 'https://help.example.com' } });
+    const calls = stubZendesk(() => jsonResponse(200, { article: zendeskArticle(1) }));
+
+    const out = await call('zendesk_get_help_center_articles', { article_ids: [1] });
+
+    expect(calls.map(c => new URL(c.url).host)).toEqual(['help.example.com']);
+    expect(new Headers(calls[0]!.init.headers).has('authorization')).toBe(false);
+    expect(getCredentialsForSource).not.toHaveBeenCalled();
+    // A public-mode row keeps the shape it always had: no visibility fields.
+    expect(out.articles[0]).not.toHaveProperty('visibility');
+    expect(out.articles[0]).not.toHaveProperty('linkable');
+  });
+
+  it('in all mode lists public and restricted articles together and never a draft', async () => {
+    await addZendeskSource({ helpCenter: { access: 'all' } });
+    signedInZendesk(() => jsonResponse(200, { articles: [signedInArticle(1), signedInArticle(2, { user_segment_id: 77 }), signedInArticle(3, { draft: true }), signedInArticle(4, { draft: true, user_segment_id: 77 })], next_page: null }));
+
+    const out = await call('zendesk_list_help_center_articles');
+
+    expect(out.articles.map((row: { id: number }) => row.id)).toEqual([1, 2]);
+    expect(out.total_articles).toBe(2);
+  });
+
+  it('marks a restricted row linkable: false and a public one linkable: true, and says the rule once for the whole list, not on every row', async () => {
+    await addZendeskSource({ helpCenter: { access: 'all' } });
+    signedInZendesk(() => jsonResponse(200, { articles: [signedInArticle(1), signedInArticle(2, { user_segment_id: 77 })], next_page: null }));
+
+    const out = await call('zendesk_list_help_center_articles');
+
+    expect(out.articles[0]).toMatchObject({ id: 1, linkable: true });
+    expect(out.articles[1]).toMatchObject({ id: 2, linkable: false });
+    expect(out.restricted_note).toContain('Never link one');
+    expect(out.articles[1]).not.toHaveProperty('instruction');
+  });
+
+  it('adds no restricted note to an all-mode list with no restricted article', async () => {
+    await addZendeskSource({ helpCenter: { access: 'all' } });
+    signedInZendesk(() => jsonResponse(200, { articles: [signedInArticle(1)], next_page: null }));
+
+    const out = await call('zendesk_list_help_center_articles');
+
+    expect(out).not.toHaveProperty('restricted_note');
+  });
+
+  it('adds no restricted note and no linkable field to a public-mode list: its rows keep their old shape', async () => {
+    await addZendeskSource({ helpCenter: { access: 'public' } });
+    stubZendesk(() => jsonResponse(200, { articles: [zendeskArticle(1, 'Open article', '<p>Hello</p>')], next_page: null }));
+
+    const out = await call('zendesk_list_help_center_articles');
+
+    expect(out).not.toHaveProperty('restricted_note');
+    expect(Object.keys(out.articles[0]).sort()).toEqual(['id', 'snippet', 'title']);
+  });
+
+  it('still reports the rows read as the total for a public list cut at the page cap that Zendesk sent no count for, as before all mode existed', async () => {
+    await addZendeskSource({});
+    stubZendesk(url => jsonResponse(200, { articles: [zendeskArticle(Number(new URL(url).searchParams.get('page')))], next_page: 'https://acme.zendesk.com/next' }));
+
+    const out = await call('zendesk_list_help_center_articles');
+
+    expect(out.truncated).toBe(true);
+    expect(out.total_articles).toBe(MAX_LIST_PAGES);
+  });
+
+  it('gives a restricted row no more characters than a public one, so a mostly restricted Help Center is cut to the same number of articles as an open one', async () => {
+    await addZendeskSource({ helpCenter: { access: 'all' } });
+    const many = (extra: Record<string, unknown>) => Array.from({ length: 1000 }, (_, i) => signedInArticle(i + 1, { title: 'T'.repeat(60), body: `<p>${'w'.repeat(200)}</p>`, ...extra }));
+    signedInZendesk(() => jsonResponse(200, { articles: many({ user_segment_id: 77 }), next_page: null }));
+    const restricted = await call('zendesk_list_help_center_articles');
+    signedInZendesk(() => jsonResponse(200, { articles: many({}), next_page: null }));
+    const open = await call('zendesk_list_help_center_articles');
+
+    expect(open.returned).toBeLessThan(1000);
+    // `false` is one character longer than `true`; nothing else differs per row.
+    expect(open.returned - restricted.returned).toBeLessThanOrEqual(1);
+    expect(open.returned - restricted.returned).toBeGreaterThanOrEqual(0);
+  });
+
+  it('says nothing about a total, and never "(1000 articles)", when a signed-in list was cut at the page cap', async () => {
+    await addZendeskSource({ helpCenter: { access: 'all' } });
+    signedInZendesk(url => jsonResponse(200, { articles: [signedInArticle(Number(new URL(url).searchParams.get('page')))], next_page: 'https://acme.zendesk.com/next' }));
+
+    const out = await call('zendesk_list_help_center_articles');
+
+    expect(out.truncated).toBe(true);
+    expect(out.total_articles).toBeNull();
+    expect(out.truncation).toContain(`first ${MAX_LIST_PAGES} pages were read`);
+    expect(out.truncation).not.toContain('articles)');
+  });
+
+  it('reports articles left out because Zendesk did not say whether they are published, and the list may be incomplete', async () => {
+    await addZendeskSource({ helpCenter: { access: 'all' } });
+    const { draft: _omitted, ...noDraftField } = signedInArticle(2);
+    signedInZendesk(() => jsonResponse(200, { articles: [signedInArticle(1), noDraftField], next_page: null }));
+
+    const out = await call('zendesk_list_help_center_articles');
+
+    expect(out.articles.map((row: { id: number }) => row.id)).toEqual([1]);
+    expect(out.withheld_unconfirmed).toBe(1);
+    expect(out.withheld_note).toContain('may be incomplete');
+  });
+
+  it('answers a read of an article with no draft field as an error an admin can act on, with none of its text', async () => {
+    await addZendeskSource({ helpCenter: { access: 'all' } });
+    const { draft: _omitted, ...noDraftField } = signedInArticle(2, { body: '<p>Secret roadmap</p>' });
+    signedInZendesk(() => jsonResponse(200, { article: noDraftField }));
+
+    const out = await call('zendesk_get_help_center_articles', { article_ids: [2] });
+
+    expect(out.articles[0]).toMatchObject({ id: 2, status: 'error', error: 'help_center_publication_unconfirmed' });
+    expect(JSON.stringify(out)).not.toContain('Secret roadmap');
+  });
+
+  it('never puts a restricted article\'s address anywhere in what the model is handed, on a list or on a read', async () => {
+    await addZendeskSource({ helpCenter: { access: 'all' } });
+    signedInZendesk(url => (url.includes('/articles/2')
+      ? jsonResponse(200, { article: signedInArticle(2, { user_segment_id: 77 }) })
+      : jsonResponse(200, { articles: [signedInArticle(2, { user_segment_id: 77 })], next_page: null })));
+
+    const listText = JSON.stringify(await call('zendesk_list_help_center_articles'));
+    const readText = JSON.stringify(await call('zendesk_get_help_center_articles', { article_ids: [2] }));
+
+    expect(listText).not.toContain(RESTRICTED_URL);
+    expect(readText).not.toContain(RESTRICTED_URL);
+    expect(readText).not.toContain('/hc/en-us/articles/2');
+  });
+
+  it('hands a restricted article over as plain text data with html_url null, and a public one with its link', async () => {
+    await addZendeskSource({ helpCenter: { access: 'all' } });
+    signedInZendesk(url => (url.includes('/articles/2')
+      ? jsonResponse(200, { article: signedInArticle(2, { user_segment_id: 77 }) })
+      : jsonResponse(200, { article: signedInArticle(1) })));
+
+    const out = await call('zendesk_get_help_center_articles', { article_ids: [1, 2] });
+
+    expect(out.articles[0]).toMatchObject({ id: 1, status: 'ok', visibility: 'public', linkable: true, html_url: 'https://acme.zendesk.com/hc/en-us/articles/1' });
+    expect(out.articles[1]).toMatchObject({ id: 2, status: 'ok', visibility: 'restricted', linkable: false, html_url: null, body_text: 'Body of 2' });
+    expect(out.articles[1].instruction).toContain('do not quote it');
+  });
+
+  it('leaves no web address in a restricted article\'s text: not as a link target, not as link text, not typed in the body, on a read or in a list snippet', async () => {
+    await addZendeskSource({ helpCenter: { access: 'all' } });
+    const body = `<p>See <a href="${RESTRICTED_URL}">${RESTRICTED_URL}</a>, <a href="https://x.example/y">the staff guide</a>, https://help.example.com/hc/en-us/articles/2 and http://other.example/z too.</p>`;
+    const title = 'Staff guide https://help.example.com/hc/en-us/articles/2';
+    signedInZendesk(url => (url.includes('/articles/2')
+      ? jsonResponse(200, { article: signedInArticle(2, { user_segment_id: 77, body, title }) })
+      : jsonResponse(200, { articles: [signedInArticle(2, { user_segment_id: 77, body, title })], next_page: null })));
+
+    const read = await call('zendesk_get_help_center_articles', { article_ids: [2] });
+    const list = await call('zendesk_list_help_center_articles');
+
+    for (const text of [read.articles[0].body_text, list.articles[0].snippet]) {
+      expect(text).toContain('the staff guide');
+      expect(text).toContain('[address removed]');
+      expect(text).not.toMatch(/https?:\/\//);
+      expect(text).not.toContain('/hc/en-us/articles/2');
+      expect(text).not.toContain('href');
+    }
+    for (const shownTitle of [read.articles[0].title, list.articles[0].title]) {
+      expect(shownTitle).toContain('Staff guide');
+      expect(shownTitle).toContain('[address removed]');
+      expect(shownTitle).not.toMatch(/https?:\/\//);
+    }
+  });
+
+  it('also removes the bare, relative, protocol-relative and character-reference forms of an address from a restricted article', async () => {
+    await addZendeskSource({ helpCenter: { access: 'all' } });
+    const body = '<p>a acme.zendesk.com/hc/en-us/articles/2-x b www.acme.zendesk.com/hc/1 c //acme.zendesk.com/hc/1 d /hc/en-us/articles/2 e https&#58;//acme.zendesk.com/x f https&colon;&sol;&sol;acme.zendesk.com/y g HTTPS://ACME.ZENDESK.COM/z h</p>';
+    signedInZendesk(() => jsonResponse(200, { article: signedInArticle(2, { user_segment_id: 77, body }) }));
+
+    const read = await call('zendesk_get_help_center_articles', { article_ids: [2] });
+
+    expect(read.articles[0].body_text).toBe('a [address removed] b [address removed] c [address removed] d [address removed] e [address removed] f [address removed] g [address removed] h');
+  });
+
+  it('keeps the addresses in a public article\'s text, because a golfer can open that article\'s own links', async () => {
+    await addZendeskSource({ helpCenter: { access: 'all' } });
+    signedInZendesk(() => jsonResponse(200, { article: signedInArticle(1, { body: '<p>Order at https://shop.example/cards today.</p>' }) }));
+
+    const out = await call('zendesk_get_help_center_articles', { article_ids: [1] });
+
+    expect(out.articles[0].body_text).toContain('https://shop.example/cards');
+  });
+
+  it('answers not_found for a draft in all mode, with none of its text', async () => {
+    await addZendeskSource({ helpCenter: { access: 'all' } });
+    signedInZendesk(() => jsonResponse(200, { article: signedInArticle(9, { draft: true, body: '<p>Unreleased pricing</p>' }) }));
+
+    const out = await call('zendesk_get_help_center_articles', { article_ids: [9] });
+
+    expect(out.articles[0]).toMatchObject({ id: 9, status: 'not_found' });
+    expect(out.articles[0].message).toContain('Tell the user it could not be found');
+    expect(JSON.stringify(out)).not.toContain('Unreleased pricing');
+  });
+
+  it('does not tell the model to link a restricted article\'s remainder when its text was cut, but does for a public one', async () => {
+    await addZendeskSource({ helpCenter: { access: 'all' } });
+    const longBody = `<p>${'word '.repeat(ARTICLE_TEXT_MAX_CHARACTERS)}</p>`;
+    signedInZendesk(url => (url.includes('/articles/2')
+      ? jsonResponse(200, { article: signedInArticle(2, { user_segment_id: 77, body: longBody }) })
+      : jsonResponse(200, { article: signedInArticle(1, { body: longBody }) })));
+
+    const out = await call('zendesk_get_help_center_articles', { article_ids: [1, 2] });
+
+    expect(out.articles[0].truncation).toContain('link its html_url');
+    expect(out.articles[1].truncated).toBe(true);
+    expect(out.articles[1].truncation).toContain('do not link it');
+    expect(out.articles[1].truncation).not.toContain('link its html_url');
+  });
+});
+
+describe('access: all, the credential', () => {
+  it('sends the token only to the credential\'s own zendesk.com host, even when helpCenter.host names a custom domain, and never puts the secret in the answer', async () => {
+    await addZendeskSource({ helpCenter: { access: 'all', host: 'https://help.example.com' } });
+    const calls = signedInZendesk(() => jsonResponse(200, { articles: [signedInArticle(1)], next_page: null }));
+
+    const out = await call('zendesk_list_help_center_articles');
+
+    expect(new Set(calls.map(c => new URL(c.url).host))).toEqual(new Set(['acme.zendesk.com']));
+
+    const apiCall = calls.find(c => new URL(c.url).pathname.startsWith('/api/v2/help_center/'))!;
+
+    expect(new Headers(apiCall.init.headers).get('authorization')).toBe('Bearer token-for-help-center');
+    expect(out.host).toBe('https://acme.zendesk.com');
+    expect(JSON.stringify(out)).not.toContain(CLIENT_SECRET);
+    expect(JSON.stringify(out)).not.toContain('token-for-help-center');
+  });
+
+  it('says it is not configured, and reads nothing, when all mode has no credential: it never quietly falls back to a public read', async () => {
+    await addZendeskSource({ helpCenter: { access: 'all', host: 'https://help.example.com' } });
+    vi.mocked(getCredentialsForSource).mockResolvedValue(undefined);
+    const calls = stubZendesk(() => jsonResponse(200, { articles: [], next_page: null }));
+
+    const out = await call('zendesk_list_help_center_articles');
+
+    expect(out).toMatchObject({ ok: false, error: 'help_center_not_configured' });
+    expect(out.message).toContain('helpCenter.access to public');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('says it is not configured when the credential lacks a client id or secret', async () => {
+    await addZendeskSource({ helpCenter: { access: 'all' } });
+    vi.mocked(getCredentialsForSource).mockResolvedValue({ subdomain: 'acme' });
+    const calls = stubZendesk(() => jsonResponse(200, {}));
+
+    const out = await call('zendesk_get_help_center_articles', { article_ids: [1] });
+
+    expect(out).toMatchObject({ ok: false, error: 'help_center_not_configured' });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('reports a typed error, with no articles, when Zendesk refuses the hc:read token', async () => {
+    await addZendeskSource({ helpCenter: { access: 'all' } });
+    signedInZendesk(() => jsonResponse(403, { error: 'Forbidden' }));
+
+    const out = await call('zendesk_list_help_center_articles');
+
+    expect(out).toMatchObject({ ok: false, error: 'help_center_not_authorized', status: 403 });
+    expect(out.message).toContain('hc:read');
+    expect(out).not.toHaveProperty('articles');
+  });
+
+  it('rejects an unknown access value as bad settings instead of reading with a guess', async () => {
+    await addZendeskSource({ helpCenter: { access: 'private' } });
+    const calls = stubZendesk(() => jsonResponse(200, {}));
+
+    const out = await call('zendesk_list_help_center_articles');
+
+    expect(out).toMatchObject({ ok: false, error: 'help_center_bad_settings' });
+    expect(calls).toHaveLength(0);
   });
 });

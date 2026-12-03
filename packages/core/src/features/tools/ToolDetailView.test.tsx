@@ -114,6 +114,7 @@ describe('ToolDetailView', () => {
     const notice = document.querySelector('[data-testid="bad-settings"]')!;
 
     expect(notice.textContent).toContain('workspace admin must fix');
+    expect(notice.textContent).toContain('host, locale or access');
     expect(notice.querySelector('a')).toBeNull();
     expect(document.querySelector('[data-testid="needs-credential"]')).toBeNull();
     expect(document.body.textContent).toContain('Fix settings');

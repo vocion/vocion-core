@@ -218,7 +218,7 @@ export function ToolDetailView({ tool, family, agents }: { tool: CatalogTool; fa
           {' '}
           <code className="font-mono">helpCenter</code>
           {' '}
-          settings, so this tool would refuse every call. A workspace admin must fix them (host or locale) on the zendesk source; connecting a credential will not help.
+          settings, so this tool would refuse every call. A workspace admin must fix them (host, locale or access) on the zendesk source; connecting a credential will not help.
         </Notice>
       )}
 

@@ -4,7 +4,7 @@
  * what survives stripping.
  */
 import { describe, expect, it } from 'vitest';
-import { capText, firstCharacters, htmlToPlainText, rowsThatFit } from './helpCenterText';
+import { capText, firstCharacters, htmlToPlainText, removeAddresses, rowsThatFit } from './helpCenterText';
 
 describe('htmlToPlainText', () => {
   it('removes tags and decodes the common entities', () => {
@@ -125,5 +125,50 @@ describe('rowsThatFit', () => {
 
   it('counts the reserve, so a header cannot push the result past the cap', () => {
     expect(rowsThatFit([{ a: 1 }], 50, 50)).toBe(0);
+  });
+});
+
+describe('removeAddresses', () => {
+  it.each([
+    ['https:/a.zendesk.com/hc/1'],
+    ['http:a.zendesk.com/hc/1'],
+    ['HtTpS://a.zendesk.com/hc/1'],
+    ['https: // a.zendesk.com/hc/1'],
+    ['hxxps://a.example/x'],
+    ['ftp://a.example/x'],
+    ['www.a.example/x'],
+    ['//a.zendesk.com/hc/1'],
+    ['a.zendesk.com'],
+    ['team.a.zendesk.com/hc/en-us/articles/1-x'],
+    ['/hc/en-us/articles/2'],
+    ['/articles/2-title'],
+    ['help.example.com/hc/en-us/articles/5'],
+    ['HELP.Example.com/articles/5'],
+    ['example.com/hc/articles/12'],
+    ['zendesk.com/hc/x'],
+    ['ｈｔｔｐｓ：//a.example/x'],
+    ['ht&shy;tps://a.example/x'],
+    ['https&ZeroWidthSpace;://a.example/x'],
+    ['https&#58;//a.zendesk.com/x'],
+    ['https&#x3a;&#x2f;&#x2f;a.zendesk.com/x'],
+    ['https&colon;&sol;&sol;a.zendesk.com/x'],
+    ['https\u200B://a.zendesk.com/x'],
+  ])('removes the address written as %s', (written) => {
+    expect(removeAddresses(`see ${written} now`)).toBe('see [address removed] now');
+  });
+
+  it('leaves ordinary words alone: slashes, abbreviations, a scheme name, a numbered step', () => {
+    const prose = 'Use and/or e.g. this. Step 1/2, see HTTP and https, call 555/1234, or send to support, read the file.txt then example.com today. TCP/IP and 24/7 and /etc/hosts.';
+
+    expect(removeAddresses(prose)).toBe(prose);
+  });
+
+  it('takes linear time on text built to make a pattern search again and again', () => {
+    const started = Date.now();
+    for (const piece of ['a-', 'a.', '/', 'https', 'a.b.c.', '//']) {
+      removeAddresses(piece.repeat(100_000));
+    }
+
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 });
