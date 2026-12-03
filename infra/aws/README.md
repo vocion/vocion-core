@@ -307,10 +307,50 @@ stays partial and needs a person.
 
 ## Workspace content
 
-Neither deploy script seeds workspace content. A deployment mounts its
-own workspace tree and points `WORKSPACE_PATH` at it; apply changes with
-`npm run workspace:apply` from a checkout with dev dependencies
-installed, or through the in-product workspace editor. See
+`bootstrap.sh` and `update.sh` don't apply a workspace. A parent project
+that keeps its workspace in git applies it on every deploy by calling
+`apply-workspace.sh` from its own bootstrap, after `docker compose up` and
+after `apply-migrations.sh`:
+
+```bash
+sudo WORKSPACE_DIR=/opt/acme/workspace/northwind \
+  WORKSPACE_PROJECT=<project id or slug> \
+  WORKSPACE_APPLIED_BY="deploy@$(git -C /opt/acme rev-parse --short HEAD)" \
+  bash /opt/acme/vocion-core/infra/aws/apply-workspace.sh
+```
+
+The runtime image can't run `workspace:apply` (no tsx, no `src/`), and the
+box has no Node, so the script runs `npm ci --ignore-scripts` and the apply
+in a one-off `node:20` container on the stack's network. It gets only the
+app's settings the apply reads: `DATABASE_URL`, the regions,
+`VOCION_SCHEDULE_OWNER`, the `DURABLE_*` settings, and
+`WORKSPACE_TEMPLATE_VARS` with each variable it names. Before it applies
+anything it checks that the project exists and, on an app with
+`VOCION_SCHEDULE_OWNER=1`, that the app's job executor has created
+`durable.workflow_schedules`. A database with no projects yet (a fresh box)
+logs and exits 0; a project that isn't there exits 1. Set
+`WORKSPACE_OVERLAY_DIR` to lay one environment's differences over a copy of
+the folder first. The script's header lists every setting.
+
+What a parent should know before relying on it:
+
+- **`npm ci` runs on the box, on every deploy.** `node_modules` lands in the
+  core checkout on the root volume, and the npm cache lives in the
+  `vocion-workspace-apply-npm-cache` volume. `APPLY_TIMEOUT_SECONDS`
+  (default 900) stops a run that hangs. A run that finds an earlier one
+  still going waits for it rather than killing it.
+- **Only the core checkout, the workspace folder and its `.git` are
+  mounted**, so the rest of the parent's checkout isn't in reach. Every
+  `.env*` file in those, down to four folders deep and outside
+  `node_modules`, is covered with an empty read-only file, so a secret file
+  in the core checkout isn't readable by anything the apply loads. A
+  symlink named `.env*` isn't covered.
+- **The database checks use the app's own `DATABASE_URL`**, through psql in
+  `POSTGRES_CONTAINER`, so they read the database the apply writes to.
+- **Re-running by hand** is the same command with the same environment.
+
+Without such a call, apply from a checkout with dev dependencies installed
+(`npm run workspace:apply`), or edit in the in-product workspace editor. See
 [docs/workspace.md](../../docs/workspace.md).
 
 ## Testing the deploy scripts
@@ -331,6 +371,13 @@ fake `curl`, so the tests check its checksum and failure handling without
 downloading anything. `pull-app-image.sh` and `push-app-image.sh` run against
 fake `aws` and `docker`, covering the ECR login, pull retries, the app-URL
 check, the refusals, and that a deploy given an image never builds.
+
+`apply-workspace.sh` has its own test, which needs no Docker and runs in CI
+on every pull request:
+
+```bash
+bash infra/aws/apply-workspace.test.sh
+```
 
 Those fakes don't build anything. `.github/workflows/app-image.yml` does:
 on a pull request that touches the Dockerfile or either image script, it

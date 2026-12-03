@@ -55,7 +55,8 @@ Read it as a handoff:
 tofu apply                          → creates the machine
   └─ user-data.sh (first boot only) → fetches the secret, clones the repo
        └─ infra/aws/bootstrap.sh    → builds the image, starts the stack
-            └─ apply-workspace.sh   → migrations, workspace YAML into the DB
+            ├─ apply-migrations.sh  → schema (core's script)
+            └─ apply-workspace.sh   → workspace YAML into the DB (core's script)
 
 git push origin main                → re-runs bootstrap.sh only
 ```
@@ -180,6 +181,49 @@ sudo ... bash .../apply-migrations.sh --baseline all
 
 Then every later deploy is a normal run. Run `--check` first to see what it
 would do.
+
+### The workspace apply is the same rule
+
+A parent that keeps its workspace YAML in git applies it on every deploy by
+calling `vocion-core/infra/aws/apply-workspace.sh` from its bootstrap, after
+`docker compose up` and after `apply-migrations.sh`. Don't copy it. What
+changes with core (how the container installs and runs the apply, which of
+the app's settings it gets, which files it hides, what it waits for) then
+moves with the pin.
+
+```bash
+sudo WORKSPACE_DIR=<checkout>/workspace/northwind \
+  WORKSPACE_PROJECT=<this environment's project id> \
+  WORKSPACE_OVERLAY_DIR=<checkout>/workspace/overlays/dev \
+  WORKSPACE_APPLIED_BY="deploy@$(git -C <checkout> rev-parse --short HEAD)" \
+  bash <checkout>/vocion-core/infra/aws/apply-workspace.sh
+```
+
+Core holds no environment logic. The parent decides, per environment:
+
+- **The project.** A project id isn't a credential, so a per-environment
+  constant in the parent's bootstrap is fine. Read it from the database or
+  the app's logs once; a placeholder `orgId` in `workspace.yaml` is not it.
+- **The overlay**, if any. Leave `WORKSPACE_OVERLAY_DIR` unset for an
+  environment that applies the folder as committed. That run mounts the
+  checkout's `.git` read-only beside the folder, so the apply records the
+  commit as its `workspace_sha`. An overlaid copy records `local-` plus a hash that
+  changes every run.
+
+What it means for the parent:
+
+- **Merging is the apply.** Whatever merges into the branch an environment
+  deploys from lands in that environment's database on the next deploy.
+  Review the YAML in the pull request, not afterwards.
+- **A fresh box applies nothing and succeeds.** A database with no projects
+  yet (first boot, before anyone signs up) logs and exits 0. Projects that
+  exist with none matching `WORKSPACE_PROJECT` fail the deploy.
+- **A failure fails the deploy after the new app is already serving.** Fix
+  the cause, then re-run the deploy, or the same command on the box.
+- **The first real run is the first deploy that calls it.** The script's
+  test (`infra/aws/apply-workspace.test.sh`) uses a stand-in docker, so the
+  real container, `npm ci` on the box and its timing are first exercised
+  there. Watch that deploy's log.
 
 ### Build the app image in CI. The box only pulls it.
 
@@ -727,6 +771,14 @@ naming any of those index builds that is missing or `INVALID`:
 
     sudo MIGRATIONS_DIR=... POSTGRES_CONTAINER=... POSTGRES_DB=... \
       bash .../vocion-core/infra/aws/apply-migrations.sh --verify-indexes
+
+## Workspace: call core's apply
+
+Every deploy applies this project's workspace by calling
+`vocion-core/infra/aws/apply-workspace.sh` from bootstrap, after
+migrations, so merging into an environment's branch is an apply to that
+environment. Never copy the script; per-environment choices (project id,
+overlay) are settings passed to it. Its header lists them.
 ```
 
 ---
