@@ -69,7 +69,8 @@ readonly PROJECT_COUNTS="${STUB_DIR}/project-counts"
 readonly EXECUTOR_READY_FLAG="${STUB_DIR}/executor-ready"
 readonly PSQL_FAILS_FLAG="${STUB_DIR}/psql-fails"
 readonly APPLY_FAILS_FLAG="${STUB_DIR}/apply-fails"
-readonly TIMEOUT_FIRES_FLAG="${STUB_DIR}/timeout-fires"
+readonly TIMEOUT_EXIT="${STUB_DIR}/timeout-exit"
+readonly RUNNING_CONTAINERS="${STUB_DIR}/running-containers"
 readonly APP_ENVIRONMENT="${WORK_DIR}/app-environment"
 mkdir -p "${STUB_DIR}" "${BIN_DIR}"
 
@@ -115,6 +116,10 @@ case "\$1" in
     shift
     printf '%s\n' "\$*" >>'${RM_ARGV}'
     ;;
+  ps)
+    cat '${RUNNING_CONTAINERS}' 2>/dev/null || true
+    ;;
+  wait) ;;
   run)
     printf '%s\n' "\$@" >'${RUN_ARGV}'
     shift
@@ -144,14 +149,19 @@ case "\$1" in
 esac
 STUB
 
-# The stand-in timeout: records its limit, then either runs the command or,
-# when a case says so, reports the limit was hit without running it.
+# The stand-in timeout: records the limit of the apply run, then either
+# runs the command or, when a case writes an exit code for it, reports the
+# limit was hit with that code (124, or 137 after a kill) without running it.
 cat >"${BIN_DIR}/timeout" <<STUB
 #!/usr/bin/env bash
 set -euo pipefail
-printf '%s\n' "\$1" "\$2" >'${TIMEOUT_ARGS}'
-if [[ -e '${TIMEOUT_FIRES_FLAG}' ]]; then exit 124; fi
-shift 2
+if [[ "\$1" == --kill-after=* ]]; then
+  printf '%s\n' "\$1" "\$2" >'${TIMEOUT_ARGS}'
+  if [[ -e '${TIMEOUT_EXIT}' ]]; then exit "\$(cat '${TIMEOUT_EXIT}')"; fi
+  shift 2
+else
+  shift
+fi
 exec "\$@"
 STUB
 
@@ -209,11 +219,20 @@ git -C "${STANDALONE_CORE}" -c user.name=test -c user.email=test@example.com \
 readonly LOOSE_WORKSPACE="${WORK_DIR}/loose/northwind"
 mkdir -p "${LOOSE_WORKSPACE}"
 printf 'name: northwind\n' >"${LOOSE_WORKSPACE}/workspace.yaml"
+# A git worktree of the parent, whose `.git` is a file pointing back at the
+# parent's git folder.
+readonly PARENT_WORKTREE="${WORK_DIR}/parent-worktree"
+git -C "${PARENT}" worktree add -q "${PARENT_WORKTREE}"
 
 readonly APP_SETTINGS="DATABASE_URL=${APP_DATABASE_URL}
 AWS_REGION=us-west-2
 VOCION_AGENTCORE_REGION=us-west-2
 VOCION_SCHEDULE_OWNER=1
+DURABLE_APP_VERSION=v7
+WORKSPACE_TEMPLATE_VARS=CRM_URL, not a name ,HELPDESK_HOST
+CRM_URL=https://crm.example
+HELPDESK_HOST=help.example
+UNLISTED=stays-in-the-app
 AUTH_SECRET=never-leaves-the-app
 PATH=/usr/local/bin:/usr/bin"
 
@@ -227,6 +246,7 @@ case_overlay_dir=''
 case_applied_by=''
 case_timeout_seconds=''
 case_core_dir=''
+case_poll_seconds=''
 
 # Records one failed check and keeps going, so one run lists every failure.
 fail() {
@@ -248,6 +268,7 @@ set_up_case() {
   case_applied_by=''
   case_timeout_seconds=''
   case_core_dir="${CORE}"
+  case_poll_seconds=0
 }
 
 # Runs the script with no terminal and only this case's settings, keeps its
@@ -257,7 +278,7 @@ run_case() {
   last_output="$(env WORKSPACE_DIR="${case_workspace_dir}" WORKSPACE_PROJECT="${case_project}" \
     WORKSPACE_OVERLAY_DIR="${case_overlay_dir}" WORKSPACE_APPLIED_BY="${case_applied_by}" \
     APPLY_TIMEOUT_SECONDS="${case_timeout_seconds}" EXECUTOR_WAIT_ATTEMPTS=2 \
-    EXECUTOR_POLL_SECONDS=0 PATH="${BIN_DIR}:${PATH}" \
+    EXECUTOR_POLL_SECONDS="${case_poll_seconds}" PATH="${BIN_DIR}:${PATH}" \
     bash "${case_core_dir}/infra/aws/apply-workspace.sh" </dev/null 2>&1)" || actual=$?
   all_output="${all_output}${last_output}"
   if [[ "${actual}" != "${expected}" ]]; then
@@ -303,6 +324,13 @@ applied_setting() {
   { grep -E "^$1=" "${APPLY_ENVIRONMENT}" || true; } | cut -d= -f2-
 }
 
+# Fails the check if docker was called at all in the last case.
+expect_no_docker() {
+  if [[ -e "${DOCKER_CALLS}" ]]; then
+    fail "$1: docker was called: $(tr '\n' ' ' <"${DOCKER_CALLS}")"
+  fi
+}
+
 # Line n of a record file.
 recorded_line() {
   sed -n "$2p" "$1"
@@ -324,6 +352,7 @@ expect_command_line "overlay: docker run" "${RUN_ARGV}" \
   -v vocion-workspace-apply-npm-cache:/root/.npm \
   -w "${CORE}" --env-file "${settings_file}" \
   -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e 'GIT_CONFIG_VALUE_0=*' \
+  -e GIT_DISCOVERY_ACROSS_FILESYSTEM=1 \
   "${IMAGE}" bash -c "${CONTAINER_COMMAND}" "${applied_copy}" "${PROJECT}" deploy@abc1234
 expect_command_line "overlay: npm ci" "${NPM_CI_ARGS}" \
   ci --include=dev --ignore-scripts --no-audit --no-fund
@@ -354,8 +383,17 @@ fi
 if [[ "$(applied_setting VOCION_AGENTCORE_REGION)" != us-west-2 || "$(applied_setting AWS_REGION)" != us-west-2 ]]; then
   fail "overlay: the apply didn't get the app's regions"
 fi
-if [[ -n "$(applied_setting AUTH_SECRET)" ]]; then
+if [[ -n "$(applied_setting AUTH_SECRET)" || -n "$(applied_setting UNLISTED)" ]]; then
   fail "overlay: a setting the apply doesn't need left the app container"
+fi
+if [[ "$(applied_setting CRM_URL)" != https://crm.example || "$(applied_setting HELPDESK_HOST)" != help.example ]]; then
+  fail "overlay: a variable WORKSPACE_TEMPLATE_VARS names didn't reach the apply"
+fi
+if [[ "$(applied_setting WORKSPACE_TEMPLATE_VARS)" != 'CRM_URL, not a name ,HELPDESK_HOST' ]]; then
+  fail "overlay: WORKSPACE_TEMPLATE_VARS didn't reach the apply as the app has it"
+fi
+if [[ "$(applied_setting DURABLE_APP_VERSION)" != v7 ]]; then
+  fail "overlay: the app's DURABLE_APP_VERSION didn't reach the apply, so its jobs would go to another executor"
 fi
 if [[ "$(applied_setting PATH)" != "${BIN_DIR}:/usr/bin:/bin:/usr/sbin:/sbin" ]]; then
   fail "overlay: the app's PATH replaced the container's"
@@ -373,7 +411,7 @@ fi
 if [[ "$(head -1 "${EXEC_SQL}" 2>/dev/null)" != '\connect `printenv DATABASE_URL`' ]]; then
   fail "overlay: the database checks don't connect to the app's DATABASE_URL first"
 fi
-if [[ "$(tr '\n' ' ' <"${DOCKER_CALLS}")" != 'inspect exec exec rm run ' ]]; then
+if [[ "$(tr '\n' ' ' <"${DOCKER_CALLS}")" != 'inspect exec exec ps rm run ' ]]; then
   fail "overlay: docker calls out of order: $(tr '\n' ' ' <"${DOCKER_CALLS}")"
 fi
 if [[ "$(cat "${RM_ARGV}" 2>/dev/null)" != '-f vocion-workspace-apply' ]]; then
@@ -381,8 +419,8 @@ if [[ "$(cat "${RM_ARGV}" 2>/dev/null)" != '-f vocion-workspace-apply' ]]; then
 fi
 expect_output "overlay" '[apply-workspace] applied'
 
-# Without an overlay: the workspace's git checkout is mounted read-only, and
-# every .env file in it and in core is covered.
+# Without an overlay: the workspace and its checkout's .git are mounted
+# read-only, nothing else of the parent, and core's .env file is covered.
 set_up_case
 case_timeout_seconds=45
 run_case 0 "no overlay"
@@ -390,24 +428,71 @@ settings_file="$(cat "${RUN_ENV_FILE_PATH}" 2>/dev/null || true)"
 expect_command_line "no overlay: docker run" "${RUN_ARGV}" \
   run --rm --init --name vocion-workspace-apply --network vocion_default \
   -v "${CORE}:${CORE}" \
-  -v "${PARENT}:${PARENT}:ro" \
-  -v "/dev/null:${PARENT}/.env.local:ro" \
+  -v "${WORKSPACE}:${WORKSPACE}:ro" \
+  -v "${PARENT}/.git:${PARENT}/.git:ro" \
   -v "/dev/null:${CORE}/.env.production:ro" \
   -v vocion-workspace-apply-npm-cache:/root/.npm \
   -w "${CORE}" --env-file "${settings_file}" \
   -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e 'GIT_CONFIG_VALUE_0=*' \
+  -e GIT_DISCOVERY_ACROSS_FILESYSTEM=1 \
   "${IMAGE}" bash -c "${CONTAINER_COMMAND}" "${WORKSPACE}" "${PROJECT}" deploy
 expect_command_line "no overlay: timeout" "${TIMEOUT_ARGS}" --kill-after=30 45
 expect_command_line "no overlay: project check" "${EXEC_ARGV}" \
   exec -i --env-file "${settings_file}" vocion-postgres \
   psql -X -q -t -A -F ' ' -U postgres -d postgres -v ON_ERROR_STOP=1 -v project=
 
-# A workspace outside any git checkout is mounted on its own.
+# A workspace outside any git checkout is mounted on its own, and says so.
 set_up_case
 case_workspace_dir="${LOOSE_WORKSPACE}"
 run_case 0 "workspace outside git"
 if ! grep -qxF -- "${LOOSE_WORKSPACE}:${LOOSE_WORKSPACE}:ro" "${RUN_ARGV}" 2>/dev/null; then
   fail "workspace outside git: the folder isn't mounted read-only"
+fi
+if [[ "$(grep -c ':ro$' "${RUN_ARGV}")" != 2 ]]; then
+  fail "workspace outside git: mounted more than the folder and core's .env cover"
+fi
+expect_output "workspace outside git" "isn't in a git checkout"
+
+# A workspace in a git worktree: its .git file and both git folders it
+# points at are mounted read-only.
+set_up_case
+case_workspace_dir="${PARENT_WORKTREE}/workspace/northwind"
+run_case 0 "workspace in a worktree"
+for git_path in "${PARENT_WORKTREE}/.git" "${PARENT}/.git/worktrees/parent-worktree" "${PARENT}/.git"; do
+  if ! grep -qxF -- "${git_path}:${git_path}:ro" "${RUN_ARGV}" 2>/dev/null; then
+    fail "workspace in a worktree: ${git_path} isn't mounted read-only"
+  fi
+done
+
+# An app that isn't the schedule owner gets no executor wait: the apply
+# skips schedules there.
+set_up_case
+printf '%s\n' "${APP_SETTINGS}" | sed 's/^VOCION_SCHEDULE_OWNER=1$/VOCION_SCHEDULE_OWNER=0/' >"${APP_ENVIRONMENT}"
+rm "${EXECUTOR_READY_FLAG}"
+run_case 0 "not the schedule owner"
+if grep -q to_regclass "${EXEC_SQL}"; then
+  fail "not the schedule owner: waited for an executor that never comes"
+fi
+expect_output "not the schedule owner" '[apply-workspace] applied'
+
+# An app with its own DURABLE_DATABASE_URL: the executor check reads that
+# database, the project check still reads DATABASE_URL.
+set_up_case
+printf '%s\nDURABLE_DATABASE_URL=postgres://durable:not-a-real-password@postgres:5432/durable\n' \
+  "${APP_SETTINGS}" >"${APP_ENVIRONMENT}"
+run_case 0 "separate durable database"
+# shellcheck disable=SC2016 # psql's backquotes, matched as written.
+if [[ "$(grep -c '^.connect `printenv DURABLE_DATABASE_URL`$' "${EXEC_SQL}")" != 1 \
+  || "$(grep -c '^.connect `printenv DATABASE_URL`$' "${EXEC_SQL}")" != 1 ]]; then
+  fail "separate durable database: the checks didn't each connect to their own database"
+fi
+
+# An earlier apply is still running: this run waits for it, then removes it.
+set_up_case
+echo vocion-workspace-apply >"${RUNNING_CONTAINERS}"
+run_case 0 "earlier apply running"
+if [[ "$(tr '\n' ' ' <"${DOCKER_CALLS}")" != 'inspect exec exec ps wait rm run ' ]]; then
+  fail "earlier apply running: didn't wait for it before removing it: $(tr '\n' ' ' <"${DOCKER_CALLS}")"
 fi
 
 # A workspace inside the core checkout needs no mount of its own.
@@ -473,21 +558,27 @@ fi
 set_up_case
 case_project=''
 run_case 1 "no WORKSPACE_PROJECT"
+expect_no_docker "no WORKSPACE_PROJECT"
 set_up_case
 case_workspace_dir="${WORK_DIR}/no-such-folder"
 run_case 1 "WORKSPACE_DIR missing"
+expect_no_docker "WORKSPACE_DIR missing"
 set_up_case
 case_overlay_dir="${WORK_DIR}/no-such-overlay"
 run_case 1 "overlay missing"
+expect_no_docker "overlay missing"
 set_up_case
 case_timeout_seconds=soon
 run_case 1 "timeout not a number"
+expect_no_docker "timeout not a number"
 set_up_case
 case_timeout_seconds=08
 run_case 1 "timeout with a leading zero"
-if [[ -e "${DOCKER_CALLS}" ]]; then
-  fail "bad settings: docker was called"
-fi
+expect_no_docker "timeout with a leading zero"
+set_up_case
+case_poll_seconds=2s
+run_case 1 "poll seconds not a number"
+expect_no_docker "poll seconds not a number"
 
 # The apply itself fails.
 set_up_case
@@ -502,11 +593,20 @@ fi
 
 # The apply runs past its limit.
 set_up_case
-touch "${TIMEOUT_FIRES_FLAG}"
+echo 124 >"${TIMEOUT_EXIT}"
 run_case 1 "timeout"
 expect_output "timeout" 'ran past APPLY_TIMEOUT_SECONDS=900'
 if [[ "$(sed -n 2p "${RM_ARGV}" 2>/dev/null)" != '-f vocion-workspace-apply' ]]; then
   fail "timeout: the stopped container wasn't removed"
+fi
+
+# The apply ignored the stop and had to be killed.
+set_up_case
+echo 137 >"${TIMEOUT_EXIT}"
+run_case 1 "killed after timeout"
+expect_output "killed after timeout" 'was killed (exit 137)'
+if [[ "$(sed -n 2p "${RM_ARGV}" 2>/dev/null)" != '-f vocion-workspace-apply' ]]; then
+  fail "killed after timeout: the container wasn't removed"
 fi
 
 if grep -q 'not-a-real-password' <<<"${all_output}"; then

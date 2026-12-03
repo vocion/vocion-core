@@ -321,10 +321,12 @@ sudo WORKSPACE_DIR=/opt/acme/workspace/northwind \
 
 The runtime image can't run `workspace:apply` (no tsx, no `src/`), and the
 box has no Node, so the script runs `npm ci --ignore-scripts` and the apply
-in a one-off `node:20` container on the stack's network, with only the
-app's `DATABASE_URL`, `AWS_REGION`, `VOCION_AGENTCORE_REGION` and
-`VOCION_SCHEDULE_OWNER`. Before it applies anything it checks that the
-project exists and that the app's job executor has created
+in a one-off `node:20` container on the stack's network. It gets only the
+app's settings the apply reads: `DATABASE_URL`, the regions,
+`VOCION_SCHEDULE_OWNER`, the `DURABLE_*` settings, and
+`WORKSPACE_TEMPLATE_VARS` with each variable it names. Before it applies
+anything it checks that the project exists and, on an app with
+`VOCION_SCHEDULE_OWNER=1`, that the app's job executor has created
 `durable.workflow_schedules`. A database with no projects yet (a fresh box)
 logs and exits 0; a project that isn't there exits 1. Set
 `WORKSPACE_OVERLAY_DIR` to lay one environment's differences over a copy of
@@ -335,12 +337,14 @@ What a parent should know before relying on it:
 - **`npm ci` runs on the box, on every deploy.** `node_modules` lands in the
   core checkout on the root volume, and the npm cache lives in the
   `vocion-workspace-apply-npm-cache` volume. `APPLY_TIMEOUT_SECONDS`
-  (default 900) stops a run that hangs.
-- **Every `.env*` file in the mounted folders is hidden** from the
-  container (covered with an empty read-only file), down to four folders
-  deep and outside `node_modules`, so a secret file in the checkout isn't
-  readable by anything the apply loads. Keep secret files at that depth or
-  shallower; a symlink named `.env*` isn't covered.
+  (default 900) stops a run that hangs. A run that finds an earlier one
+  still going waits for it rather than killing it.
+- **Only the core checkout, the workspace folder and its `.git` are
+  mounted**, so the rest of the parent's checkout isn't in reach. Every
+  `.env*` file in those, down to four folders deep and outside
+  `node_modules`, is covered with an empty read-only file, so a secret file
+  in the core checkout isn't readable by anything the apply loads. A
+  symlink named `.env*` isn't covered.
 - **The database checks use the app's own `DATABASE_URL`**, through psql in
   `POSTGRES_CONTAINER`, so they read the database the apply writes to.
 - **Re-running by hand** is the same command with the same environment.

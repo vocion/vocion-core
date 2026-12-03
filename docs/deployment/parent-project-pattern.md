@@ -206,8 +206,8 @@ Core holds no environment logic. The parent decides, per environment:
   the app's logs once; a placeholder `orgId` in `workspace.yaml` is not it.
 - **The overlay**, if any. Leave `WORKSPACE_OVERLAY_DIR` unset for an
   environment that applies the folder as committed. That run mounts the
-  workspace's git checkout read-only, so the apply records the commit as
-  its `workspace_sha`. An overlaid copy records `local-` plus a hash that
+  checkout's `.git` read-only beside the folder, so the apply records the
+  commit as its `workspace_sha`. An overlaid copy records `local-` plus a hash that
   changes every run.
 
 What it means for the parent:
