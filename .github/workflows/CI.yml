@@ -222,6 +222,12 @@ jobs:
       - name: Migration conventions
         run: npm run check:migrations
 
+      # The workspace apply parent projects run on every deploy
+      # (infra/aws/apply-workspace.sh), against a stand-in docker: no build,
+      # no database, a few seconds. Placed early for the reason above.
+      - name: Deploy script (workspace apply)
+        run: bash infra/aws/apply-workspace.test.sh
+
       # The production build compiles everything a route reaches into that
       # route, so one edge from a widely imported module (or a light route)
       # to the event bus puts the whole server there: v5.15.1 timed out on the
