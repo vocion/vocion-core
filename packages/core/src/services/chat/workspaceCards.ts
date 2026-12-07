@@ -116,7 +116,9 @@ export type CardVerdict
  * `recommend`, `assist`) a kind is not to be run, so it is neither shown as a
  * card nor run by a tap. At or above it the card is shown, and what a tap does
  * is the ladder's call (see `proposeCardTap`): wait for a person at
- * `execute-with-approval`, run at once where an agent's proposal may.
+ * `execute-with-approval`, run at once where an agent's proposal may. The
+ * exception is an action with `cardRunnable.tapIsApproval`: the end user's tap
+ * is the approval, so it runs at once at `execute-with-approval` too.
  * @param orgId - The workspace.
  * @param actionId - The action's registered id.
  * @param input - The card's input, for an action whose ladder key depends on it.
