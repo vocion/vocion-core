@@ -920,9 +920,12 @@ describe('an action whose end-user tap is the approval', () => {
     failNextRun = true;
     const failed = await runWorkspaceCard(tapOf(conversationId));
     const again = await runWorkspaceCard(tapOf(conversationId));
+    // The run is `pending` now, not `failed`: a further tap must not read that as a fresh approval.
+    const andAgain = await runWorkspaceCard(tapOf(conversationId));
 
     expect(failed).toMatchObject({ status: 'failed', error: CARD_RUN_FAILED_MESSAGE });
     expect(again).toMatchObject({ status: 'pending', outcome: 'refreshed', runId: failed.runId });
+    expect(andAgain).toMatchObject({ status: 'pending', outcome: 'refreshed', runId: failed.runId });
     expect(executed).toHaveLength(0);
   });
 
@@ -946,8 +949,23 @@ describe('an action whose end-user tap is the approval', () => {
       await runWorkspaceCard(tapOf(conversationId));
     }
     const afterLast = await runWorkspaceCard(tapOf(conversationId));
+    const tappedAgain = await runWorkspaceCard(tapOf(conversationId));
 
     expect(afterLast).toMatchObject({ status: 'pending', outcome: 'refreshed' });
+    expect(tappedAgain).toMatchObject({ status: 'pending', outcome: 'refreshed' });
+    expect(executed).toHaveLength(0);
+  });
+
+  it('keeps a run a declared gate held waiting on the next tap, even once the gate lets it through', async () => {
+    await setRung('execute-with-approval', TAP_APPROVAL_ACTION_ID);
+    gateAnswer.hold = 'Red team found a claim the wiki does not support.';
+    const conversationId = await seedCard(approvalCard);
+    const held = await runWorkspaceCard(tapOf(conversationId));
+    gateAnswer.hold = null;
+    const again = await runWorkspaceCard(tapOf(conversationId));
+
+    expect(held).toMatchObject({ status: 'pending', outcome: 'created' });
+    expect(again).toMatchObject({ status: 'pending', outcome: 'refreshed', runId: held.runId });
     expect(executed).toHaveLength(0);
   });
 

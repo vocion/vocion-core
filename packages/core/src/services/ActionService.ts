@@ -494,8 +494,8 @@ async function proposeActionInTurn(input: {
   /**
    * The end user's tap approved this run (`Action.cardRunnable.tapIsApproval`), so it is not
    * queued behind the autonomy ladder or the agent-confidence rule. A declared gate's hold
-   * and the action's own checks still apply, and a tap on a run that failed in a way the
-   * action does not call safe to repeat waits for a person. Set only by `proposeEndUserRun`,
+   * and the action's own checks still apply, and a run already waiting for a person (a gate
+   * held it, or it failed in a way the action does not call safe to repeat) stays waiting. Set only by `proposeEndUserRun`,
    * never for an action on the never-auto list (`isNeverAuto`).
    */
   approvedByTap?: boolean;
@@ -701,7 +701,7 @@ async function proposeActionInTurn(input: {
       // Read before the write above cleared the error. The failures so far are
       // the ones already set aside plus the one on the run now.
       const failedSafeToRetry = failed && mayTryAgainAutomatically(action, existing.error, failedAttemptsOf(existing.result).length + 1);
-      return { id: existing.id, input: stored.input, proposal: stored.proposal, failed, failedSafeToRetry };
+      return { id: existing.id, input: stored.input, proposal: stored.proposal, failedSafeToRetry };
     });
     if (refreshed) {
       // Keep the action's own domain row in step with the refreshed payload.
@@ -734,13 +734,16 @@ async function proposeActionInTurn(input: {
       // "continue the existing branch and build it" matched the build card
       // already up, refreshed it, and left it pending with "nothing runs
       // until you approve it"). Not gated, it executes as a fresh run would.
-      // A TAP APPROVES AN ATTEMPT, NOT A REPEAT OF ONE THAT FAILED
-      // (`approvedByTap`). After a failure the action calls safe to repeat,
-      // with attempts left, the tap runs it again (Try again, capped by
-      // `MAX_AUTOMATIC_ATTEMPTS`); after any other failure it waits for a
-      // person, which is what the fixed failure text tells the end user.
-      const tapRepeatsAFailure = input.approvedByTap === true && refreshed.failed && !refreshed.failedSafeToRetry;
-      if (!gated && !tapRepeatsAFailure) {
+      // A TAP APPROVES A FRESH RUN, NOT ONE ALREADY ON THE TABLE
+      // (`approvedByTap`). The only existing run a tap may run again is one
+      // whose failure the action calls safe to repeat, with attempts left
+      // (Try again, capped by `MAX_AUTOMATIC_ATTEMPTS`). Any other open run is
+      // waiting for a person: after a failure that is not safe to repeat (what
+      // the fixed failure text tells the end user), or a gate hold. Reading
+      // only "did it just fail" would let the tap after that one, which finds
+      // the run `pending`, run it anyway.
+      const tapMayRunExistingRun = input.approvedByTap !== true || refreshed.failedSafeToRetry;
+      if (!gated && tapMayRunExistingRun) {
         await db.update(actionRunSchema).set({ status: 'approved' }).where(eq(actionRunSchema.id, refreshed.id));
         return { ...await executeAction(refreshed.id, input.orgId), outcome: 'refreshed', ...gateAdvice };
       }

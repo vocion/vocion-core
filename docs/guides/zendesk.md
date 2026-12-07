@@ -475,8 +475,10 @@ member (`cardRunnable.tapIsApproval` on `zendesk.create_ticket`). A workspace
 can still turn the button off (the action below `execute-with-approval` on its
 autonomy ladder, `trust.yaml`), and a declared gate's hold still keeps a run
 waiting, because the gate guards what an agent wrote, which a tap does not
-vouch for. After a failure Zendesk's answer does not mark as safe to repeat,
-the next tap waits in Review as before. The run's stored proposal carries
+vouch for. Only a new run opens on the tap: a run already waiting (a gate
+held it, or it failed in a way that is not safe to repeat) stays in Review on
+every later tap, and Try again after a busy or unreachable Zendesk still runs
+within its attempts. The run's stored proposal carries
 `origin.approvedByTap: true`, so anyone reading the run can tell no workspace
 person decided it; Review does not display it yet.
 
