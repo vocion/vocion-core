@@ -29,8 +29,19 @@ export type ActionCaller = {
   /** The caller app's own id for the person. */
   id: string;
   name: string;
-  email: string;
+  /**
+   * The person's address, only when the calling app has a real one. An app
+   * that knows a person by name alone (a demo golfer) leaves it out, and an
+   * action that would mail them must handle its absence. Never a placeholder.
+   */
+  email?: string;
 };
+
+/**
+ * A caller whose address is known: the workspace member who tests a hand-off
+ * from the dashboard (`workspaceMemberTesting`). Their Zendesk user is found by that address alone.
+ */
+export type MemberCaller = ActionCaller & { email: string };
 
 export type ActionContext = {
   orgId: string;
@@ -527,7 +538,7 @@ export type Action<S extends z.ZodType = z.ZodType> = {
    *   - the card an agent writes for it is returned to the calling app (only
    *     cards for a `cardRunnable` action are; every other card keeps going to
    *     Review);
-   *   - the call supplies `{ id, name, email }` for the person, `callerSchema`
+   *   - the call supplies `{ id, name }` and, when the app has one, `email` for the person, `callerSchema`
    *     checks it (tighten it here: an action that mails the person can demand
    *     a real address), and the action reads it as `ctx.caller` in `execute`,
    *     the ONE channel it arrives on (`ctx.origin` does not repeat it). The
@@ -538,7 +549,8 @@ export type Action<S extends z.ZodType = z.ZodType> = {
    *     below `execute-with-approval` on its autonomy ladder (`trust.yaml`
    *     `rung: observe`): the card is not shown and a tap does not run.
    *
-   * A TAP IS NOT A WORKSPACE PERSON'S APPROVAL. The card's input was written
+   * A TAP IS NOT A WORKSPACE PERSON'S APPROVAL, unless the action sets `tapIsApproval`
+   * (below). The card's input was written
    * by an agent that may have read untrusted text, and the end user is not a
    * workspace member, so the tap is proposed as the card's agent proposing it
    * (`origin.byPerson: false`), and the declared gates, holds and the autonomy
@@ -589,6 +601,19 @@ export type Action<S extends z.ZodType = z.ZodType> = {
    */
   cardRunnable?: {
     callerSchema: z.ZodType<ActionCaller>;
+    /**
+     * The end user's own tap IS the approval, so the run executes at once
+     * instead of waiting in Review (`proposeEndUserRun`). For an action whose
+     * whole point is the person asking for it ("Create a ticket", "Talk to a
+     * person"): a workspace member approving it afterwards adds nothing but a
+     * delay the end user sits through. It skips only the autonomy ladder's wait
+     * and the missing-confidence hold. The workspace can still turn the action
+     * off (a rung below `execute-with-approval`), and a declared gate's hold
+     * still keeps it waiting, because that guards what an agent wrote from
+     * untrusted text, which a tap does not change. Leave it off for an action
+     * that does something the end user never saw spelled out.
+     */
+    tapIsApproval?: true;
     /**
      * What a model writing this action's input from a conversation, with no
      * card (`talk_to_a_person`), must know about this workspace that the input

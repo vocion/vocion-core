@@ -437,6 +437,39 @@ email matches a Zendesk agent or admin is refused.
 A run with neither an end user nor a workspace member behind it (an agent's
 own schedule, an API token) is refused.
 
+### An end user with no email
+
+The calling app's `caller` is `{ id, name }` and, only when the app has a real
+address, `email`. An app that knows a person by name alone (a demo golfer)
+leaves the email out, and nobody is emailed: Vocion never invents an address.
+The requester is then found and made from the caller id alone:
+
+1. A Zendesk user whose external id is the caller's id is used as is. An agent
+   or admin that matches is refused, the same as for any end user.
+2. Otherwise a new end user is made with `POST /api/v2/users` from the name
+   and the external id, with no `email` field.
+
+The two email lookups an address would trigger (an external id equal to the
+email, and the email itself) are skipped, never run with an empty value. No
+existing Zendesk user is changed, with or without an email. A caller that
+sends an `email` that is empty or not an address is refused (`CALLER_INVALID`
+or a rejected input), not treated as absent.
+
+What Zendesk itself does for a requester with no address (its own triggers,
+the link to the ticket) is a Zendesk setting, not something Vocion controls;
+check it on your account before relying on it, as [verified below](#what-was-checked-on-the-dev-account) once recorded.
+
+### The end user's tap opens the ticket
+
+Create a ticket is the end user asking for exactly that, so their tap is the
+approval: the ticket opens at once and does not wait in Review for a workspace
+member (`cardRunnable.tapIsApproval` on `zendesk.create_ticket`). A workspace
+can still turn the button off (the action below `execute-with-approval` on its
+autonomy ladder, `trust.yaml`), and a declared gate's hold still keeps a run
+waiting, because the gate guards what an agent wrote, which a tap does not
+vouch for. The run records `origin.approvedByTap` so Review and the audit
+trail show nobody at the workspace decided it.
+
 Once the ticket is open, the chat's Done line links to it ("Ticket opened:
 Ticket #71"), so the member who asked can open the ticket themselves.
 

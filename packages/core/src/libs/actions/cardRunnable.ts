@@ -30,11 +30,16 @@ export const CARD_CALLER_KEY = 'caller';
  * The identity the calling app supplies, checked at the MCP boundary and again
  * by the action's own `callerSchema`. Strict: an app that adds a field (a role,
  * a phone) finds out now rather than having it silently dropped.
+ *
+ * `email` is optional: an app that knows a person by name alone (a demo golfer)
+ * leaves it out, and nobody is emailed at all. When it is present it is trimmed
+ * and must be a real address, so an empty string or a placeholder is refused
+ * rather than stored as if it were one.
  */
 export const CardCallerSchema: z.ZodType<ActionCaller> = z.object({
   id: z.string().trim().min(1).max(200),
   name: z.string().trim().min(1).max(200),
-  email: z.string().trim().max(320).pipe(z.email()),
+  email: z.string().trim().max(320).pipe(z.email()).optional(),
 }).strict();
 
 /**

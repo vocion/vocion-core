@@ -200,6 +200,33 @@ export type RunWorkspaceCardInput = {
   caller: unknown;
 };
 
+/**
+ * Every status a tap can answer with, in one list so the calling app can match
+ * on it exhaustively instead of keeping an "unknown status" branch. `stale`
+ * (which only an approval in Review can raise) reads as `pending`, which is
+ * what the run still is.
+ */
+export const CARD_RUN_STATUSES = ['pending', 'awaiting_execution', 'executing', 'done', 'failed', 'rejected', 'undone'] as const;
+
+/** One of {@link CARD_RUN_STATUSES}. */
+export type CardRunStatus = typeof CARD_RUN_STATUSES[number];
+
+/**
+ * The status a tap answers with, from the action service's run status.
+ * @param status - The run's status as `proposeAction` answered it.
+ * @throws {Error} For a status that is not in the list, so a new run state is a loud failure here and never a value the app has no case for.
+ */
+export function cardRunStatusOf(status: string): CardRunStatus {
+  if (status === 'stale') {
+    return 'pending';
+  }
+  const known = CARD_RUN_STATUSES.find(candidate => candidate === status);
+  if (known === undefined) {
+    throw new Error(`A tap came back with run status "${status}", which is not one of ${CARD_RUN_STATUSES.join(', ')}.`);
+  }
+  return known;
+}
+
 export type RunWorkspaceCardResult = {
   conversationId: number;
   cardId: string;
@@ -211,9 +238,9 @@ export type RunWorkspaceCardResult = {
    * answer at `execute-with-approval`, or when a gate held it), `done` (it ran), `failed` (see
    * `error`), `awaiting_execution`, `rejected` or `undone`; `executing` too when an earlier
    * tap's run is still going (`already_decided`). Read it WITH `outcome`: `already_underway` +
-   * `done` means this tap ran nothing.
+   * `done` means this tap ran nothing. One of {@link CARD_RUN_STATUSES}.
    */
-  status: string;
+  status: CardRunStatus;
   /**
    * `created` (this tap made the run: it ran if `status` is `done` or `failed`, and is waiting
    * for a person if `pending`), `refreshed` (the card's earlier run was still `pending` or had
@@ -402,7 +429,10 @@ async function proposeCardTap(tap: CardTap): Promise<ProposeResult> {
  * The proposal is the agent's, with the confidence the tap carries: the one
  * the agent wrote on the card, or 1 for a Talk to a person tap
  * (`origin.byPerson` is false: nobody in the workspace has said yes). So the
- * action's declared gates and holds apply, and the autonomy ladder decides: at
+ * action's declared gates and holds apply, and the autonomy ladder decides, EXCEPT
+ * for an action whose settings say the tap is the approval (`cardRunnable.tapIsApproval`,
+ * `zendesk.create_ticket`): that one runs at once, since the end user asking is the
+ * whole decision. Otherwise, at
  * `execute-with-approval` the run waits in Review for a workspace person and
  * this returns `pending` without running anything; the action runs at once
  * only where the ladder lets an agent's proposal run on its own (a rung that
@@ -413,6 +443,7 @@ async function proposeCardTap(tap: CardTap): Promise<ProposeResult> {
  * @param tap - The proposal.
  */
 export async function proposeEndUserRun(tap: EndUserProposal): Promise<ProposeResult> {
+  const tapIsApproval = getAction(tap.actionId)?.cardRunnable?.tapIsApproval === true;
   let ran;
   try {
     ran = await proposeAction({
@@ -429,11 +460,13 @@ export async function proposeEndUserRun(tap: EndUserProposal): Promise<ProposeRe
         suggestedDecisionReason: null,
       },
       dedupKey: tap.dedupKey,
-      origin: { conversationId: tap.conversationId, userId: tap.actorId, byPerson: false, caller: tap.caller },
+      origin: { conversationId: tap.conversationId, userId: tap.actorId, byPerson: false, caller: tap.caller, ...(tapIsApproval ? { approvedByTap: true as const } : {}) },
       // `proposeAction` only asks the ladder about an agent's proposal that carries a
       // confidence; without one a plain action would run at once at any rung. A card
-      // the agent gave no confidence for is held for a person instead.
-      ...(typeof tap.confidence === 'number' ? {} : { hold: CARD_WITHOUT_CONFIDENCE_HOLD }),
+      // the agent gave no confidence for is held for a person instead, unless the
+      // end user's tap is itself the approval.
+      ...(tapIsApproval ? { approvedByTap: true } : {}),
+      ...(typeof tap.confidence === 'number' || tapIsApproval ? {} : { hold: CARD_WITHOUT_CONFIDENCE_HOLD }),
     });
   } catch (error) {
     if (error instanceof ActionError) {
@@ -579,7 +612,7 @@ export async function runWorkspaceCard(input: RunWorkspaceCardInput): Promise<Ru
     cardId,
     actionId: action.id,
     runId: ran.runId,
-    status: ran.status,
+    status: cardRunStatusOf(ran.status),
     outcome: ran.outcome,
     result: ran.result ?? null,
     ...failureAnswer(ran),

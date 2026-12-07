@@ -30,6 +30,22 @@ describe('CardCallerSchema', () => {
     expect(CardCallerSchema.safeParse({ id: '', name: 'Dana Reyes', email: 'dana@example.com' }).success).toBe(false);
   });
 
+  it('takes a caller with no email, for an app that knows the person by name alone', () => {
+    expect(CardCallerSchema.safeParse({ id: 'u1', name: 'Demo Golfer' })).toMatchObject({ success: true, data: { id: 'u1', name: 'Demo Golfer' } });
+  });
+
+  it('trims an email that is present, and refuses an empty or malformed one rather than treating it as absent', () => {
+    expect(CardCallerSchema.parse({ id: 'u1', name: 'Dana', email: '  dana@example.com ' }).email).toBe('dana@example.com');
+    expect(CardCallerSchema.safeParse({ id: 'u1', name: 'Dana', email: '' }).success).toBe(false);
+    expect(CardCallerSchema.safeParse({ id: 'u1', name: 'Dana', email: '   ' }).success).toBe(false);
+    expect(CardCallerSchema.safeParse({ id: 'u1', name: 'Dana', email: null }).success).toBe(false);
+  });
+
+  it('still needs a name and an id when there is no email', () => {
+    expect(CardCallerSchema.safeParse({ id: 'u1' }).success).toBe(false);
+    expect(CardCallerSchema.safeParse({ name: 'Demo Golfer' }).success).toBe(false);
+  });
+
   it('refuses a field it does not know rather than dropping it', () => {
     expect(CardCallerSchema.safeParse({ id: 'u1', name: 'Dana', email: 'dana@example.com', role: 'admin' }).success).toBe(false);
   });

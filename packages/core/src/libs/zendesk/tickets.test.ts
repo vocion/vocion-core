@@ -16,6 +16,7 @@ const TOKENS = '/oauth/tokens';
 const SEARCH = '/api/v2/users/search';
 const USERS = '/api/v2/users';
 const CALLER = { id: 'doc-123', name: 'Pat Example', email: 'pat@example.com' };
+const NAME_ONLY_CALLER = { id: 'doc-456', name: 'Casey Example' };
 const MEMBER = { id: 'usr-lili', name: 'Lili Example', email: 'lili@northwind.example' };
 
 let clientCount = 0;
@@ -183,6 +184,53 @@ describe('requesterIdFor', () => {
     expect(create!.init.method).toBe('POST');
     expect(sentBody(create!)).toEqual({ user: { name: 'Pat Example', email: 'pat@example.com', external_id: 'doc-123', role: 'end-user' } });
     expect(fake.sentTo('/api/v2/users/create_or_update')).toHaveLength(0);
+  });
+});
+
+describe('requesterIdFor for a caller with no email', () => {
+  it('uses the end user whose external id is the caller id, and looks nothing else up', async () => {
+    const fake = new FakeZendesk({ [TOKENS]: [tokenAnswer('tok-1')], [SEARCH]: [found({ id: 601, role: 'end-user' })] });
+
+    const id = await requesterIdFor(freshClient(), NAME_ONLY_CALLER, depsFor(fake));
+
+    expect(id).toBe(601);
+    expect(searches(fake)).toEqual(['external_id=doc-456']);
+    expect(apiMethods(fake)).toEqual(['GET']);
+  });
+
+  it('creates the end user from the name and external id alone, with no email field at all', async () => {
+    const fake = new FakeZendesk({
+      [TOKENS]: [tokenAnswer('tok-1')],
+      [SEARCH]: [found()],
+      [USERS]: [{ status: 201, body: { user: { id: 902, role: 'end-user' } } }],
+    });
+
+    const id = await requesterIdFor(freshClient(), NAME_ONLY_CALLER, depsFor(fake));
+    const [create] = fake.sentTo(USERS);
+
+    expect(id).toBe(902);
+    expect(searches(fake)).toEqual(['external_id=doc-456']);
+    expect(sentBody(create!)).toEqual({ user: { name: 'Casey Example', external_id: 'doc-456', role: 'end-user' } });
+    expect(fake.sentTo('/api/v2/users/create_or_update')).toHaveLength(0);
+  });
+
+  it('never runs an email search, which with nothing to match could pick up somebody else', async () => {
+    const fake = new FakeZendesk({ [TOKENS]: [tokenAnswer('tok-1')], [SEARCH]: [found()], [USERS]: [{ status: 201, body: { user: { id: 903 } } }] });
+
+    await requesterIdFor(freshClient(), NAME_ONLY_CALLER, depsFor(fake));
+
+    expect(searches(fake).filter(query => query.includes('email'))).toEqual([]);
+  });
+
+  it('still refuses when the external id belongs to an agent or admin, and creates nothing', async () => {
+    const fake = new FakeZendesk({ [TOKENS]: [tokenAnswer('tok-1')], [SEARCH]: [found({ id: 8, role: 'agent' })] });
+
+    await expect(requesterIdFor(freshClient(), NAME_ONLY_CALLER, depsFor(fake))).rejects.toBeInstanceOf(RequesterNotEndUserError);
+    expect(fake.sentTo(USERS)).toHaveLength(0);
+
+    const admin = new FakeZendesk({ [TOKENS]: [tokenAnswer('tok-1')], [SEARCH]: [found({ id: 9, role: 'admin' })] });
+
+    await expect(requesterIdFor(freshClient(), NAME_ONLY_CALLER, depsFor(admin))).rejects.toBeInstanceOf(RequesterNotEndUserError);
   });
 });
 

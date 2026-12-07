@@ -248,7 +248,7 @@ filed to Review, whichever action it is for.
 
 - `conversation_id`: the `conversationId` from the `ask_workspace` reply.
 - `card_id`: the card's `id`.
-- `caller`: `{ id, name, email }`, the end user as **your app** knows them.
+- `caller`: `{ id, name, email? }`, the end user as **your app** knows them. Send `email` only when you have a real address; leave it out otherwise (never a placeholder or an empty string, which is refused). An action that mails the person may refuse a caller with none.
 
 The caller comes from your app and from nowhere else. It is never read from the model or from a
 card's input (a card whose input carries a `caller` key is refused), and the action receives it as
@@ -258,7 +258,10 @@ gates and the audit row all apply.
 A card is bound to the `caller.id` of its first tap, whatever that tap came to: a tap by a different
 `caller.id` is refused with `CARD_NOT_AVAILABLE`, so each end user needs their own conversation.
 
-**A tap is not a workspace person's approval.** The card was written by an agent that may have read
+**A tap is not a workspace person's approval, unless the action says it is.** An action that opts in with
+`cardRunnable.tapIsApproval` (`zendesk.create_ticket`, where the tap is the end user asking for exactly that) runs at once at
+`execute-with-approval`; it is still turned off by a rung below that, and a declared gate's hold still keeps it waiting. For every other action:
+the card was written by an agent that may have read
 untrusted text (a Help Center article, the user's own message), and your end user is not a member of
 the workspace. So the tap is proposed as the card's agent proposing it, never as a person's own word:
 the action's declared gates and holds apply, and the workspace's autonomy ladder decides. At the
@@ -272,6 +275,7 @@ hold, or a card the agent gave no confidence for, keeps it waiting at any rung. 
 approves the waiting run, the action still gets the user who tapped as `ctx.caller`.
 
 It returns `{ conversationId, cardId, actionId, runId, status, outcome, result, error?, retryable?, underway? }`.
+`status` is always one of `pending`, `awaiting_execution`, `executing`, `done`, `failed`, `rejected` or `undone` (`CARD_RUN_STATUSES`), so match on it exhaustively with no unknown-status branch.
 `retryable: true` comes only with status `failed`: offer your user Try again, which is a tap on the
 same card. Without it, do not offer Try again.
 `result` is what the action returned when this tap ran it, and `null` otherwise, including on
@@ -342,7 +346,7 @@ people with no card on screen. It takes:
   `CONVERSATION_NOT_FOUND`, so its text never goes into a request your app asked for.
 - `action_id`: the action the button runs, one that opted in with `cardRunnable` (such as
   `zendesk.create_ticket`).
-- `caller`: `{ id, name, email }`, the end user as **your app** knows them, exactly as for a card.
+- `caller`: `{ id, name, email? }`, the end user as **your app** knows them, exactly as for a card.
 
 Vocion writes the action's input from the conversation (for a ticket: its subject, summary and topic)
 with one forced tool call on the classifier model built for the workspace (`buildChatModelForOrg`),

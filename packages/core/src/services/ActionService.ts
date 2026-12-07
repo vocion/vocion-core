@@ -231,6 +231,11 @@ export type ActionOrigin = {
    * request cannot carry it.
    */
   caller?: ActionCaller;
+  /**
+   * True when the end user's own tap was the approval (`Action.cardRunnable.tapIsApproval`),
+   * kept on the run so Review and the audit trail can say nobody at the workspace decided it.
+   */
+  approvedByTap?: true;
 };
 
 /**
@@ -485,6 +490,12 @@ async function proposeActionInTurn(input: {
    * this way (`libs/actions/outward.ts`). Only ever keeps a run waiting.
    */
   hold?: string;
+  /**
+   * The end user's tap approved this run (`Action.cardRunnable.tapIsApproval`), so it is not
+   * queued behind the autonomy ladder or the agent-confidence rule. A declared gate's hold
+   * and the action's own checks still apply. Set only by `proposeEndUserRun`.
+   */
+  approvedByTap?: boolean;
 }): Promise<ProposeResult> {
   const action = getAction(input.actionId);
   let storedProposal = withOrigin(proposalForStorage(input.proposal), input.origin);
@@ -615,9 +626,9 @@ async function proposeActionInTurn(input: {
   // Whose decision it is, the same for a fresh run and a refreshed one: an
   // agent's proposal rides the ladder; a person's own (their word, a token)
   // runs within their autonomy.
-  const gated = decision.gate === 'approve'
-    || (input.principal.kind === 'agent' && typeof input.proposal?.confidence === 'number')
-    || gateHold !== null;
+  const gated = (!input.approvedByTap && (decision.gate === 'approve'
+    || (input.principal.kind === 'agent' && typeof input.proposal?.confidence === 'number')))
+  || gateHold !== null;
   // WHAT THE RECOMMENDATION ASSUMES, read now, for the check made when it is
   // decided (`Action.basisFor`, `services/proposals/staleness.ts`). Only for a
   // run that will wait for a decision: one that runs now is checked by nothing.
