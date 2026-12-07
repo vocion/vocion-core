@@ -455,9 +455,17 @@ existing Zendesk user is changed, with or without an email. A caller that
 sends an `email` that is empty or not an address is refused (`CALLER_INVALID`
 or a rejected input), not treated as absent.
 
-What Zendesk itself does for a requester with no address (its own triggers,
-the link to the ticket) is a Zendesk setting, not something Vocion controls;
-check it on your account before relying on it, as [verified below](#what-was-checked-on-the-dev-account) once recorded.
+Not yet checked against a live Zendesk account: that `POST /api/v2/users`
+accepts a user with no email, and what Zendesk itself then does for that
+requester (its own triggers, whether the ticket link opens for someone with no
+address). Zendesk's settings decide the last two, not Vocion. Check all three on
+your account before relying on them.
+
+A repeat of the create after one that timed out sends the same `external_id`
+again; Zendesk's search can take a few minutes to show a new user, so the
+lookup may miss it. Zendesk's docs say an external id is unique per account but
+not how it answers a create that repeats one. A refusal (a 4xx) stops the
+hand-off as non-retryable `ZENDESK_REFUSED` and the next tap finds the user.
 
 ### The end user's tap opens the ticket
 
@@ -467,8 +475,10 @@ member (`cardRunnable.tapIsApproval` on `zendesk.create_ticket`). A workspace
 can still turn the button off (the action below `execute-with-approval` on its
 autonomy ladder, `trust.yaml`), and a declared gate's hold still keeps a run
 waiting, because the gate guards what an agent wrote, which a tap does not
-vouch for. The run records `origin.approvedByTap` so Review and the audit
-trail show nobody at the workspace decided it.
+vouch for. After a failure Zendesk's answer does not mark as safe to repeat,
+the next tap waits in Review as before. The run's stored proposal carries
+`origin.approvedByTap: true`, so anyone reading the run can tell no workspace
+person decided it; Review does not display it yet.
 
 Once the ticket is open, the chat's Done line links to it ("Ticket opened:
 Ticket #71"), so the member who asked can open the ticket themselves.

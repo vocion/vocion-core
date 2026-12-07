@@ -35,6 +35,7 @@ const ORG = 'org_person';
 const OTHER_ORG = 'org_person_other';
 const ACTION_ID = 'test.person_ticket';
 const INTERNAL_ACTION_ID = 'test.person_internal_only';
+const TAP_APPROVAL_ACTION_ID = 'test.person_ticket_on_tap';
 const BUSY_ERROR = 'the help desk was busy, so no ticket was opened';
 
 /** What the test action saw when it ran: the input, and who `ctx.caller` said tapped. */
@@ -92,6 +93,18 @@ registerAction({
   external: false,
   cardRunnable: { callerSchema: CardCallerSchema, inputGuide: testTopicGuide },
   retryableFailure: error => error === BUSY_ERROR,
+  execute: openTestTicket,
+});
+
+// The same ticket, but the end user's tap is the approval, as for `zendesk.create_ticket`.
+registerAction({
+  id: TAP_APPROVAL_ACTION_ID,
+  name: 'Test person ticket on tap',
+  description: 'A test-only ticket that opens on the end user\'s tap.',
+  inputSchema: z.object({ subject: z.string().min(1).max(150), summary: z.string().min(1), topic: z.string().min(1) }),
+  grant: 'test_person',
+  external: false,
+  cardRunnable: { callerSchema: CardCallerSchema, tapIsApproval: true },
   execute: openTestTicket,
 });
 
@@ -352,6 +365,19 @@ describe('talkToAPerson', () => {
     expect(failed).toMatchObject({ status: 'failed', error: TALK_RUN_FAILED_MESSAGE });
     expect(failed.retryable).toBeUndefined();
     expect(JSON.stringify(failed)).not.toContain('4411');
+  });
+
+  it('opens the ticket at once for a name-only end user when the tap is the approval, where any other action would wait in Review', async () => {
+    await setRung('execute-with-approval');
+    const conversationId = await seedConversation();
+    const nameOnly = { id: 'app-user-99', name: 'Demo Golfer' };
+    const { writeRequest } = scriptedWriter({ ok: true, input: written }, { ok: true, input: written });
+    const onTap = await talkToAPerson({ ...tapOf(conversationId, nameOnly), actionId: TAP_APPROVAL_ACTION_ID }, { writeRequest });
+    const waits = await talkToAPerson(tapOf(conversationId, nameOnly), { writeRequest });
+
+    expect(onTap).toMatchObject({ status: 'done', outcome: 'created', result: { ticketFor: null } });
+    expect(waits).toMatchObject({ status: 'pending' });
+    expect(executed).toEqual([{ input: written, caller: nameOnly }]);
   });
 
   it('refuses a conversation the same token has outside an app\'s chat, before writing anything', async () => {

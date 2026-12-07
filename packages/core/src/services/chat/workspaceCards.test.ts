@@ -46,6 +46,7 @@ const ACTION_ID = 'test.card_note';
 const INTERNAL_ACTION_ID = 'test.card_internal_only';
 const OWNS_KEY_ACTION_ID = 'test.card_owns_dedup_key';
 const TAP_APPROVAL_ACTION_ID = 'test.card_tap_is_approval';
+const NEVER_AUTO_TAP_ACTION_ID = 'test.card_tap_never_auto';
 
 /** What the test action saw when it ran: the input, and who `ctx.caller` said tapped. */
 const executed: Array<{ input: unknown; caller: unknown }> = [];
@@ -103,9 +104,33 @@ registerAction({
   grant: 'test_card',
   external: false,
   cardRunnable: { callerSchema: CardCallerSchema, tapIsApproval: true },
+  retryableFailure: error => error === BUSY_ERROR,
   execute: async (ctx, input) => {
+    if (failNextRun) {
+      failNextRun = false;
+      throw new Error('the downstream system said no');
+    }
+    if (busyNextRun) {
+      busyNextRun = false;
+      throw new Error(BUSY_ERROR);
+    }
     executed.push({ input, caller: ctx.caller });
     return { noteFor: ctx.caller?.email ?? null };
+  },
+});
+// Sets tapIsApproval but also says a person decides every run: the never-auto rule wins.
+registerAction({
+  id: NEVER_AUTO_TAP_ACTION_ID,
+  name: 'Test tap never auto',
+  description: 'A test-only action that sets tapIsApproval and approvalRequired.',
+  inputSchema: z.object({ topic: z.string().min(1), summary: z.string().min(1) }),
+  grant: 'test_card',
+  external: false,
+  approvalRequired: true,
+  cardRunnable: { callerSchema: CardCallerSchema, tapIsApproval: true },
+  execute: async (ctx, input) => {
+    executed.push({ input, caller: ctx.caller });
+    return {};
   },
 });
 // Registered but NOT card-runnable: a card for it is the agent's, filed to Review.
@@ -171,7 +196,6 @@ const TAP_HAS_REACHED_THE_LOCK_MS = 450;
  * `execute-within-bounds` carries a 0.5 confidence floor, the way an earned trust rule does.
  * @param rung - The rung to set.
  * @param actionId - The action to put at that rung; the plain test action unless a test names another.
- * @param actionId
  */
 async function setRung(rung: 'observe' | 'recommend' | 'execute-with-approval' | 'execute-within-bounds', actionId = ACTION_ID): Promise<void> {
   await db.delete(autonomyPolicySchema).where(eq(autonomyPolicySchema.orgId, ORG));
@@ -888,6 +912,53 @@ describe('an action whose end-user tap is the approval', () => {
 
     await expect(runWorkspaceCard(tapOf(conversationId))).rejects.toMatchObject({ code: 'ACTION_DISABLED' });
     expect(executed).toHaveLength(0);
+  });
+
+  it('sends the next tap after a failure that is not safe to repeat to a person, and runs nothing again', async () => {
+    await setRung('execute-with-approval', TAP_APPROVAL_ACTION_ID);
+    const conversationId = await seedCard(approvalCard);
+    failNextRun = true;
+    const failed = await runWorkspaceCard(tapOf(conversationId));
+    const again = await runWorkspaceCard(tapOf(conversationId));
+
+    expect(failed).toMatchObject({ status: 'failed', error: CARD_RUN_FAILED_MESSAGE });
+    expect(again).toMatchObject({ status: 'pending', outcome: 'refreshed', runId: failed.runId });
+    expect(executed).toHaveLength(0);
+  });
+
+  it('runs Try again at once after a failure that is safe to repeat, on the same run', async () => {
+    await setRung('execute-with-approval', TAP_APPROVAL_ACTION_ID);
+    const conversationId = await seedCard(approvalCard);
+    busyNextRun = true;
+    const busy = await runWorkspaceCard(tapOf(conversationId));
+    const again = await runWorkspaceCard(tapOf(conversationId));
+
+    expect(busy).toMatchObject({ status: 'failed', retryable: true });
+    expect(again).toMatchObject({ status: 'done', outcome: 'refreshed', runId: busy.runId });
+    expect(executed).toHaveLength(1);
+  });
+
+  it('stops running Try again once the run has failed the most times allowed, and the next tap waits for a person', async () => {
+    await setRung('execute-with-approval', TAP_APPROVAL_ACTION_ID);
+    const conversationId = await seedCard(approvalCard);
+    for (let attempt = 0; attempt < MAX_AUTOMATIC_ATTEMPTS; attempt++) {
+      busyNextRun = true;
+      await runWorkspaceCard(tapOf(conversationId));
+    }
+    const afterLast = await runWorkspaceCard(tapOf(conversationId));
+
+    expect(afterLast).toMatchObject({ status: 'pending', outcome: 'refreshed' });
+    expect(executed).toHaveLength(0);
+  });
+
+  it('is ignored for an action that says a person decides every run, so the tap waits in Review', async () => {
+    const conversationId = await seedCard({ id: 'card_1', actionId: NEVER_AUTO_TAP_ACTION_ID });
+    const out = await runWorkspaceCard(tapOf(conversationId));
+    const [run] = await db.select().from(actionRunSchema).where(eq(actionRunSchema.id, out.runId));
+
+    expect(out).toMatchObject({ status: 'pending' });
+    expect(executed).toHaveLength(0);
+    expect((run!.proposal as { origin?: Record<string, unknown> }).origin).not.toHaveProperty('approvedByTap');
   });
 
   it('leaves a card whose action does not opt in waiting, with the same silent card', async () => {

@@ -63,6 +63,7 @@ import type { Principal } from '@/services/authz';
 import type { ConversationRun } from '@/services/ConversationService';
 import { cardRunnableOf, checkCardInput } from '@/libs/actions/cardRunnable';
 import { failureWords } from '@/libs/actions/failureRecovery';
+import { isNeverAuto } from '@/libs/actions/neverAuto';
 import { policyKeyForRun } from '@/libs/actions/policyKey';
 import { getAction } from '@/libs/actions/registry';
 import { withAdvisoryLock } from '@/libs/advisoryLock';
@@ -443,7 +444,10 @@ async function proposeCardTap(tap: CardTap): Promise<ProposeResult> {
  * @param tap - The proposal.
  */
 export async function proposeEndUserRun(tap: EndUserProposal): Promise<ProposeResult> {
-  const tapIsApproval = getAction(tap.actionId)?.cardRunnable?.tapIsApproval === true;
+  // Never for an action the platform holds for a person on every run (`isNeverAuto`):
+  // a flag on the action must not outrank that list.
+  const action = getAction(tap.actionId);
+  const tapIsApproval = action?.cardRunnable?.tapIsApproval === true && !isNeverAuto(action);
   let ran;
   try {
     ran = await proposeAction({

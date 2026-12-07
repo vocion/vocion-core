@@ -610,8 +610,10 @@ export type Action<S extends z.ZodType = z.ZodType> = {
      * and the missing-confidence hold. The workspace can still turn the action
      * off (a rung below `execute-with-approval`), and a declared gate's hold
      * still keeps it waiting, because that guards what an agent wrote from
-     * untrusted text, which a tap does not change. Leave it off for an action
-     * that does something the end user never saw spelled out.
+     * untrusted text, which a tap does not change. A tap after a failure the
+     * action does not call safe to repeat waits for a person, as for any card.
+     * Ignored for an action on the never-auto list (`libs/actions/neverAuto.ts`).
+     * Leave it off for an action that does something the end user never saw spelled out.
      */
     tapIsApproval?: true;
     /**

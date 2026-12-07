@@ -260,7 +260,9 @@ A card is bound to the `caller.id` of its first tap, whatever that tap came to: 
 
 **A tap is not a workspace person's approval, unless the action says it is.** An action that opts in with
 `cardRunnable.tapIsApproval` (`zendesk.create_ticket`, where the tap is the end user asking for exactly that) runs at once at
-`execute-with-approval`; it is still turned off by a rung below that, and a declared gate's hold still keeps it waiting. For every other action:
+`execute-with-approval`; it is still turned off by a rung below that, a declared gate's hold still keeps it waiting, and after a failure that
+did not come back `retryable` the next tap waits in Review like any card's. An action on the never-auto list (`libs/actions/neverAuto.ts`) never
+gets this, whatever it sets. For every other action:
 the card was written by an agent that may have read
 untrusted text (a Help Center article, the user's own message), and your end user is not a member of
 the workspace. So the tap is proposed as the card's agent proposing it, never as a person's own word:
@@ -370,7 +372,9 @@ The written input is then proposed exactly as a card tap is (`proposeEndUserRun`
 `services/chat/workspaceCards.ts`): as the conversation's agent, never a workspace person, so the
 token's grant, the action's gates, the autonomy ladder and Try again after a `retryable` failure all
 apply the same way. The agent's confidence is 1, because the end user chose the action by tapping; the
-model wrote only its words. At `execute-with-approval` the run waits in Review (`status: 'pending'`).
+model wrote only its words. At `execute-with-approval` the run waits in Review (`status: 'pending'`),
+except for an action whose tap is the approval (`cardRunnable.tapIsApproval`, `zendesk.create_ticket`),
+which runs at once on the tap, as for a card.
 
 **One run per conversation and end user.** The dedup key is
 `card:<actionId>:c<conversationId>:person:<caller.id>` on the card prefix, so a second tap behaves as a

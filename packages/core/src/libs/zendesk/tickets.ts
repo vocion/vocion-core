@@ -196,7 +196,11 @@ async function usersByEmail(credentials: ZendeskCredentials, email: string, deps
  * with no email at all, so Zendesk has no address to write to. Steps 2 and 3
  * are skipped, never run with an empty value: an email lookup with nothing in
  * it could match someone else. Everything below about never changing an
- * existing user, and refusing an agent or admin, holds the same.
+ * existing user, and refusing an agent or admin, holds the same. Not yet
+ * checked against a live account: that Zendesk accepts a create with no email.
+ * A repeat after a create that timed out sends the same `external_id` again,
+ * which Zendesk's docs call unique per account (users page above) without
+ * saying how a repeat is answered; a refusal stops the hand-off as below.
  *
  * WHY no step changes an existing user. The old step 2 moved the email-keyed
  * user's external id over, and step 4 was create_or_update, which "updates an

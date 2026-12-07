@@ -324,6 +324,26 @@ describe('handOffToTicket for a workspace member\'s test', () => {
   const MEMBER = { id: 'member:usr-lili', name: 'Lili Example', email: 'lili@northwind.example' };
   const PRODUCTION_SETTINGS = zendeskTicketSettingsSchema.parse({ topicTags: { billing: 'billing_queue' }, fallbackTopicTag: 'else', tags: ['vocion'] });
 
+  it('files a name-only end user\'s ticket as an end user\'s, for a Zendesk user made with no email, never as a member\'s test', async () => {
+    const conversationId = await newConversation();
+    const fake = zendesk({
+      [SEARCH]: [{ status: 200, body: { users: [] } }],
+      [USERS]: [{ status: 201, body: { user: { id: 902, role: 'end-user' } } }],
+      [TICKETS]: [{ status: 200, body: { tickets: [] } }, { status: 201, body: { ticket: { id: 62, status: 'new' } } }],
+    });
+
+    const done = await handOffToTicket(tap(conversationId, fake, freshClient(), { caller: { id: 'doc-456', name: 'Casey Example' }, settings: PRODUCTION_SETTINGS }));
+    const made = JSON.parse(String(fake.sentTo(USERS)[0]!.init.body));
+    const sent = JSON.parse(String(creates(fake)[0]!.init.body)).ticket;
+
+    expect(done).toMatchObject({ ticketId: 62, created: true });
+    expect(made).toEqual({ user: { name: 'Casey Example', external_id: 'doc-456', role: 'end-user' } });
+    expect(sent.requester_id).toBe(902);
+    expect(sent.subject).not.toContain('[TEST]');
+    expect(sent.tags).not.toContain('vocion-test');
+    expect(await openHandoffFor(ORG, conversationId)).toMatchObject({ callerId: 'doc-456', ticketId: 62 });
+  });
+
   it('files the ticket for the member even though they are a Zendesk agent, marked [TEST] and tagged vocion-test on a workspace with no test marking of its own', async () => {
     const conversationId = await newConversation();
     const fake = zendesk({
