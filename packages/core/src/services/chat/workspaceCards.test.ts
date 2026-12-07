@@ -922,11 +922,14 @@ describe('an action whose end-user tap is the approval', () => {
     const again = await runWorkspaceCard(tapOf(conversationId));
     // The run is `pending` now, not `failed`: a further tap must not read that as a fresh approval.
     const andAgain = await runWorkspaceCard(tapOf(conversationId));
+    const [run] = await db.select().from(actionRunSchema).where(eq(actionRunSchema.id, failed.runId));
 
     expect(failed).toMatchObject({ status: 'failed', error: CARD_RUN_FAILED_MESSAGE });
     expect(again).toMatchObject({ status: 'pending', outcome: 'refreshed', runId: failed.runId });
     expect(andAgain).toMatchObject({ status: 'pending', outcome: 'refreshed', runId: failed.runId });
     expect(executed).toHaveLength(0);
+    // Waiting for a person now: the refresh must not carry over the first tap's approval mark.
+    expect((run!.proposal as { origin?: Record<string, unknown> }).origin).not.toHaveProperty('approvedByTap');
   });
 
   it('runs Try again at once after a failure that is safe to repeat, on the same run', async () => {
@@ -936,9 +939,12 @@ describe('an action whose end-user tap is the approval', () => {
     const busy = await runWorkspaceCard(tapOf(conversationId));
     const again = await runWorkspaceCard(tapOf(conversationId));
 
+    const [run] = await db.select().from(actionRunSchema).where(eq(actionRunSchema.id, busy.runId));
+
     expect(busy).toMatchObject({ status: 'failed', retryable: true });
     expect(again).toMatchObject({ status: 'done', outcome: 'refreshed', runId: busy.runId });
     expect(executed).toHaveLength(1);
+    expect((run!.proposal as { origin?: Record<string, unknown> }).origin).toMatchObject({ approvedByTap: true });
   });
 
   it('stops running Try again once the run has failed the most times allowed, and the next tap waits for a person', async () => {
@@ -964,9 +970,13 @@ describe('an action whose end-user tap is the approval', () => {
     gateAnswer.hold = null;
     const again = await runWorkspaceCard(tapOf(conversationId));
 
+    const [run] = await db.select().from(actionRunSchema).where(eq(actionRunSchema.id, held.runId));
+
     expect(held).toMatchObject({ status: 'pending', outcome: 'created' });
     expect(again).toMatchObject({ status: 'pending', outcome: 'refreshed', runId: held.runId });
     expect(executed).toHaveLength(0);
+    // Held for a person, so the run must not claim the tap approved it.
+    expect((run!.proposal as { origin?: Record<string, unknown> }).origin).not.toHaveProperty('approvedByTap');
   });
 
   it('is ignored for an action that says a person decides every run, so the tap waits in Review', async () => {

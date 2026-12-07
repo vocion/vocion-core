@@ -232,8 +232,9 @@ export type ActionOrigin = {
    */
   caller?: ActionCaller;
   /**
-   * True when the end user's own tap was the approval (`Action.cardRunnable.tapIsApproval`).
-   * Stored on the run's proposal (`proposal.origin.approvedByTap`) so a reader of the run can
+   * True when the end user's own tap was the approval (`Action.cardRunnable.tapIsApproval`)
+   * and the run went ahead on it. Written by `proposeAction` only for a run it lets through on
+   * the tap (`withTapApproval`), never for one held for a person, so a reader of the run can
    * tell no workspace person decided it. Nothing displays it yet.
    */
   approvedByTap?: true;
@@ -262,6 +263,18 @@ export function sourceSlugOf(action: Action, input: Record<string, unknown> | nu
     // A hook that throws on an input it did not expect falls back to the fixed slug.
   }
   return action.sourceSlug ?? null;
+}
+
+/**
+ * The stored proposal marked as approved by the end user's tap (`ActionOrigin.approvedByTap`),
+ * for a run that goes ahead on that tap. A proposal with no origin is returned as is.
+ * @param proposal - The proposal as it will be stored.
+ */
+function withTapApproval<T extends { origin?: ActionOrigin } | null>(proposal: T): T {
+  if (!proposal?.origin) {
+    return proposal;
+  }
+  return { ...proposal, origin: { ...proposal.origin, approvedByTap: true } };
 }
 
 function withOrigin<T extends Record<string, unknown>>(proposal: T | null, origin: ActionOrigin | undefined): (T & { origin?: ActionOrigin }) | null {
@@ -744,7 +757,11 @@ async function proposeActionInTurn(input: {
       // the run `pending`, run it anyway.
       const tapMayRunExistingRun = input.approvedByTap !== true || refreshed.failedSafeToRetry;
       if (!gated && tapMayRunExistingRun) {
-        await db.update(actionRunSchema).set({ status: 'approved' }).where(eq(actionRunSchema.id, refreshed.id));
+        await db.update(actionRunSchema).set({
+          status: 'approved',
+          // Only a run the tap itself lets through is marked as approved by it.
+          ...(input.approvedByTap ? { proposal: sql`jsonb_set(${actionRunSchema.proposal}, '{origin,approvedByTap}', 'true'::jsonb)` } : {}),
+        }).where(eq(actionRunSchema.id, refreshed.id));
         return { ...await executeAction(refreshed.id, input.orgId), outcome: 'refreshed', ...gateAdvice };
       }
       return { runId: refreshed.id, status: 'pending', outcome: 'refreshed', ...gateAdvice };
@@ -787,7 +804,7 @@ async function proposeActionInTurn(input: {
       status: gated ? 'pending' : 'approved',
       invokedBy: input.invokedBy ?? input.principal.id,
       sourceSlug: sourceSlugOf(action, parsed as Record<string, unknown>),
-      proposal: storedProposal as never,
+      proposal: (input.approvedByTap && !gated ? withTapApproval(storedProposal) : storedProposal) as never,
       dedupKey: dedupKey ?? null,
       expiresAt: input.expiresAt ?? null,
     })

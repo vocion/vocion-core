@@ -445,7 +445,10 @@ leaves the email out, and nobody is emailed: Vocion never invents an address.
 The requester is then found and made from the caller id alone:
 
 1. A Zendesk user whose external id is the caller's id is used as is. An agent
-   or admin that matches is refused, the same as for any end user.
+   or admin that matches is refused, the same as for any end user. Zendesk
+   compares external ids without case
+   ([Zendesk: Users, JSON format, `external_id`](https://developer.zendesk.com/api-reference/ticketing/users/users/)),
+   so two caller ids that differ only in case are one Zendesk user.
 2. Otherwise a new end user is made with `POST /api/v2/users` from the name
    and the external id, with no `email` field.
 
@@ -478,9 +481,11 @@ waiting, because the gate guards what an agent wrote, which a tap does not
 vouch for. Only a new run opens on the tap: a run already waiting (a gate
 held it, or it failed in a way that is not safe to repeat) stays in Review on
 every later tap, and Try again after a busy or unreachable Zendesk still runs
-within its attempts. The run's stored proposal carries
-`origin.approvedByTap: true`, so anyone reading the run can tell no workspace
-person decided it; Review does not display it yet.
+within its attempts. A run that opened on the tap carries
+`origin.approvedByTap: true` on its stored proposal, so anyone reading the run
+can tell no workspace person decided it; a run held for a person does not, and
+Review does not display the mark yet. A run already waiting in Review from
+before this change still waits for a person: a tap only opens a new run.
 
 Once the ticket is open, the chat's Done line links to it ("Ticket opened:
 Ticket #71"), so the member who asked can open the ticket themselves.

@@ -464,7 +464,7 @@ export async function proposeEndUserRun(tap: EndUserProposal): Promise<ProposeRe
         suggestedDecisionReason: null,
       },
       dedupKey: tap.dedupKey,
-      origin: { conversationId: tap.conversationId, userId: tap.actorId, byPerson: false, caller: tap.caller, ...(tapIsApproval ? { approvedByTap: true as const } : {}) },
+      origin: { conversationId: tap.conversationId, userId: tap.actorId, byPerson: false, caller: tap.caller },
       // `proposeAction` only asks the ladder about an agent's proposal that carries a
       // confidence; without one a plain action would run at once at any rung. A card
       // the agent gave no confidence for is held for a person instead, unless the

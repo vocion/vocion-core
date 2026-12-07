@@ -201,6 +201,8 @@ async function usersByEmail(credentials: ZendeskCredentials, email: string, deps
  * A repeat after a create that timed out sends the same `external_id` again,
  * which Zendesk's docs call unique per account (users page above) without
  * saying how a repeat is answered; a refusal stops the hand-off as below.
+ * Zendesk compares external ids without case (see `usersByExternalId`), so
+ * caller ids that differ only in case reach the same Zendesk user.
  *
  * WHY no step changes an existing user. The old step 2 moved the email-keyed
  * user's external id over, and step 4 was create_or_update, which "updates an
