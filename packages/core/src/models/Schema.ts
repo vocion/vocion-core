@@ -6213,3 +6213,78 @@ export const ticketHandoffSchema = pgTable(
     index('ticket_handoff_ticket_idx').on(table.orgId, table.sourceSlug, table.ticketId),
   ],
 );
+
+/**
+ * One live chat between an end user and a support rep, carried by a Zendesk
+ * Conversations API conversation (`services/liveChat/`). The id is ours: a caller
+ * holds it, reads state and messages by it, and Zendesk never sees it. Every read
+ * is scoped by `(org_id, caller_id)`, so holding another person's id reads nothing.
+ *
+ * `state` is `waiting` (a rep was asked for and none has answered yet),
+ * `connected` (a rep has answered), `ended` (the user, the idle sweep or the rep's
+ * side finished it) or `failed` (it could not be opened, with `last_error`). It is
+ * stored, so a page refresh finds the same chat still waiting. One caller has at
+ * most one open chat per workspace (`live_chat_open_caller_uq`), so a double click
+ * cannot open two tickets, and `idempotency_key` makes a retried start return the
+ * chat it already made. `last_activity_at` is what the idle sweep measures from.
+ */
+export const liveChatSchema = pgTable(
+  'live_chat',
+  {
+    id: serial('id').primaryKey(),
+    orgId: text('org_id').notNull(),
+    /** The end user, by the calling app's own id. */
+    callerId: text('caller_id').notNull(),
+    /** Sent by the caller with `start`; a repeat returns the chat it already opened. */
+    idempotencyKey: text('idempotency_key').notNull(),
+    /** `waiting`, `connected`, `ended` or `failed`. */
+    state: text('state').default('waiting').notNull(),
+    /** Why it ended: `user`, `idle`, `rep` or `reconcile`. Null while open. */
+    endedReason: text('ended_reason'),
+    /** The Zendesk Conversations API user and conversation, once created. */
+    zendeskUserId: text('zendesk_user_id'),
+    zendeskConversationId: text('zendesk_conversation_id'),
+    /** Why the last attempt failed, when it did. Cleared on success. */
+    lastError: text('last_error'),
+    lastActivityAt: timestamp('last_activity_at', { mode: 'date' }).defaultNow().notNull(),
+    createdAt: timestamp('created_at', { mode: 'date' }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { mode: 'date' }).defaultNow().notNull(),
+    endedAt: timestamp('ended_at', { mode: 'date' }),
+  },
+  table => [
+    uniqueIndex('live_chat_open_caller_uq').on(table.orgId, table.callerId).where(sql`${table.state} in ('waiting', 'connected')`),
+    uniqueIndex('live_chat_idempotency_uq').on(table.orgId, table.callerId, table.idempotencyKey),
+    index('live_chat_conversation_idx').on(table.zendeskConversationId),
+    index('live_chat_open_activity_idx').on(table.lastActivityAt).where(sql`${table.state} in ('waiting', 'connected')`),
+  ],
+);
+
+/**
+ * One message in a live chat, in either direction, in the order the client reads
+ * it (`id` is the cursor). A user message is written `pending` before it is sent,
+ * then `sent` with Zendesk's message id, or `failed` with the reason. A rep message
+ * arrives by webhook as `received`. The unique key on `(chat_id,
+ * zendesk_message_id)` is what makes a webhook Zendesk delivers twice, or two at
+ * once, insert one row: the database decides, not a check in the app.
+ */
+export const liveChatMessageSchema = pgTable(
+  'live_chat_message',
+  {
+    id: serial('id').primaryKey(),
+    chatId: integer('chat_id')
+      .notNull()
+      .references(() => liveChatSchema.id, { onDelete: 'cascade' }),
+    /** `user` or `rep`. */
+    direction: text('direction').notNull(),
+    body: text('body').notNull(),
+    /** `pending`, `sent` or `failed` for a user message; `received` for a rep's. */
+    status: text('status').notNull(),
+    zendeskMessageId: text('zendesk_message_id'),
+    lastError: text('last_error'),
+    createdAt: timestamp('created_at', { mode: 'date' }).defaultNow().notNull(),
+  },
+  table => [
+    uniqueIndex('live_chat_message_zendesk_uq').on(table.chatId, table.zendeskMessageId).where(sql`${table.zendeskMessageId} is not null`),
+    index('live_chat_message_chat_idx').on(table.chatId, table.id),
+  ],
+);
