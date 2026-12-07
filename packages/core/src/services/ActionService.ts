@@ -736,7 +736,8 @@ async function proposeActionInTurn(input: {
       // proposal run judges this one too, rather than the failure always
       // sending it to a person. With no confidence, a gate hold, or a ladder
       // that says wait, it stays pending in Review like any refresh.
-      if ((action.ownsDedupKey || refreshed.failedSafeToRetry) && input.principal.kind === 'agent' && typeof input.proposal?.confidence === 'number' && gateHold === null) {
+      // A tap that is itself the approval skips this: its Try again runs below, marked as the tap's.
+      if ((action.ownsDedupKey || refreshed.failedSafeToRetry) && !input.approvedByTap && input.principal.kind === 'agent' && typeof input.proposal?.confidence === 'number' && gateHold === null) {
         const verdict = await ladderVerdict(input.orgId, action, refreshed.input as Record<string, unknown>, input.proposal, input.conversationAutonomy);
         if (verdict.mode === 'execute') {
           await stampAutoApproval(refreshed.id, (refreshed.proposal ?? null) as Record<string, unknown> | null, verdict, input.invokedBy ?? input.principal.id, input.proposal?.agentSlug);

@@ -901,9 +901,13 @@ describe('an action whose end-user tap is the approval', () => {
     await setRung('execute-with-approval', TAP_APPROVAL_ACTION_ID);
     gateAnswer.hold = 'Red team found a claim the wiki does not support.';
     const conversationId = await seedCard(approvalCard);
+    const held = await runWorkspaceCard(tapOf(conversationId));
+    const [run] = await db.select().from(actionRunSchema).where(eq(actionRunSchema.id, held.runId));
 
-    expect(await runWorkspaceCard(tapOf(conversationId))).toMatchObject({ status: 'pending', outcome: 'created' });
+    expect(held).toMatchObject({ status: 'pending', outcome: 'created' });
     expect(executed).toHaveLength(0);
+    // Waiting for a person from the first tap, so the new run must not claim the tap approved it.
+    expect((run!.proposal as { origin?: Record<string, unknown> }).origin).not.toHaveProperty('approvedByTap');
   });
 
   it('is still turned off by a workspace that put the action below execute-with-approval', async () => {
@@ -945,6 +949,20 @@ describe('an action whose end-user tap is the approval', () => {
     expect(again).toMatchObject({ status: 'done', outcome: 'refreshed', runId: busy.runId });
     expect(executed).toHaveLength(1);
     expect((run!.proposal as { origin?: Record<string, unknown> }).origin).toMatchObject({ approvedByTap: true });
+  });
+
+  it('marks Try again as the tap\'s approval, not the agent\'s, at the rung that executes without approval', async () => {
+    await setRung('execute-within-bounds', TAP_APPROVAL_ACTION_ID);
+    const conversationId = await seedCard(approvalCard);
+    busyNextRun = true;
+    const busy = await runWorkspaceCard(tapOf(conversationId));
+    const again = await runWorkspaceCard(tapOf(conversationId));
+    const [run] = await db.select().from(actionRunSchema).where(eq(actionRunSchema.id, busy.runId));
+
+    expect(again).toMatchObject({ status: 'done', outcome: 'refreshed', runId: busy.runId });
+    expect(executed).toHaveLength(1);
+    expect((run!.proposal as { origin?: Record<string, unknown> }).origin).toMatchObject({ approvedByTap: true });
+    expect(run!.approvedByAgent).toBeFalsy();
   });
 
   it('stops running Try again once the run has failed the most times allowed, and the next tap waits for a person', async () => {

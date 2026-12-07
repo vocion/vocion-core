@@ -465,10 +465,12 @@ address). Zendesk's settings decide the last two, not Vocion. Check all three on
 your account before relying on them.
 
 A repeat of the create after one that timed out sends the same `external_id`
-again; Zendesk's search can take a few minutes to show a new user, so the
-lookup may miss it. Zendesk's docs say an external id is unique per account but
+again; Zendesk's search can take a few minutes to show a new user
+([Zendesk: Search](https://developer.zendesk.com/api-reference/ticketing/ticket-management/search/)),
+so the lookup may miss it. Zendesk's docs say an external id is unique per account but
 not how it answers a create that repeats one. A refusal (a 4xx) stops the
-hand-off as non-retryable `ZENDESK_REFUSED` and the next tap finds the user.
+hand-off as non-retryable `ZENDESK_REFUSED`, and a later tap finds the user
+once search shows it.
 
 ### The end user's tap opens the ticket
 
