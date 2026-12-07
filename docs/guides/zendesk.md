@@ -222,12 +222,12 @@ the client reads Zendesk's own fields on each article and fails closed
 
 #### Before turning it on, check these in dev
 
-Four things could not be checked without a live account. The first three fail
+Three things could not be checked without a live account. All three fail
 closed, so a surprise shows up as missing articles or an error, not as a leak.
-The fourth does not: it can make the agent link an article a golfer cannot open.
-**Do the fourth check in dev before `access: all` is turned on anywhere, and
-leave `access` at `public` for a Help Center that requires sign-in until it is
-done.**
+They were run once against a live dev Help Center on 7 Dec 2026 and passed:
+a list in `all` access returned articles, a single-article read came back
+`status: "ok"`, and `html_url` carried the Help Center's own host. Run them
+again in dev for any other Help Center before turning `all` on.
 
 1. **The OAuth client allows `hc:read`** (above). **Pass:** Scopes on the client is empty or lists `hc:read`, and a list in `all` access returns articles. **Fail:** Scopes is limited and lacks it, and reads answer `help_center_not_authorized`.
 2. **A single-article answer carries `draft`.** Have an agent in `all` access
@@ -247,16 +247,15 @@ done.**
    `zendesk_get_help_center_articles` and look at `html_url` in the row. **Pass:** the same host golfers use. **Fail:** a
    `{subdomain}.zendesk.com` host while golfers use a custom domain, so a link
    would send them to the wrong address.
-4. **Restriction beyond the article's own user segment.** Only the article's
-   `user_segment_id` and `user_segment_ids` are read. If a section, a category or
-   a Help Center that requires sign-in can restrict an article whose own
-   segment is empty, that article would count as public here and be linked to a
-   golfer who cannot open it. In a dev Help Center, restrict a section or
-   category (or require sign-in) with the article's own segment left at
-   "everyone", then have an agent read it in `all` access with `zendesk_get_help_center_articles`. **Pass:** the row says
-   `linkable: false` and `html_url` is null (or the article is not returned).
-   **Fail:** `linkable: true`. On a fail, keep `access` at `public` and tell
-   engineering.
+
+**A limit this does not cover.** Only the article's own `user_segment_id` and
+`user_segment_ids` are read. If a section, a category or a Help Center that
+requires sign-in could restrict an article whose own segment is empty, that
+article would count as public here and could be linked to a golfer who cannot
+open it. This was not tested: on 7 Dec 2026 the Zendesk Knowledge admin offered
+no access setting on a section or category, only the per-article "Visible to"
+segment, so the case could not be set up. Until someone checks it against a
+Help Center that requires sign-in, leave `access` at `public` for one.
 
 The ticket hand-off still links a golfer's ticket on the Help Center's own
 domain (`helpCenter.host`), whatever `access` is.
