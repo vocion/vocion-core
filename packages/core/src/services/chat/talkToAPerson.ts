@@ -65,7 +65,7 @@ import { CARD_DEDUP_PREFIX } from '@/services/ActionService';
 import { AuthzDeniedError, enforce } from '@/services/authz';
 import { chargeModelCall } from '@/services/budget/chargeModelCall';
 import { getConversation } from '@/services/ConversationService';
-import { cardActionEnabled, cardTapPrincipal, endUserCaller, failureAnswer, proposeEndUserRun, withCardLock, WorkspaceCardError } from './workspaceCards';
+import { cardActionEnabled, cardRunStatusOf, cardTapPrincipal, endUserCaller, failureAnswer, proposeEndUserRun, withCardLock, WorkspaceCardError } from './workspaceCards';
 
 /** The tool the writer must call; its arguments are the action's input. */
 const WRITE_TOOL = 'write_request';
@@ -217,7 +217,7 @@ export async function talkToAPerson(input: TalkToAPersonInput, deps: TalkToAPers
     conversationId,
     actionId: action.id,
     runId: ran.runId,
-    status: ran.status,
+    status: cardRunStatusOf(ran.status),
     outcome: ran.outcome,
     result: ran.result ?? null,
     ...failureAnswer(ran, { failed: TALK_RUN_FAILED_MESSAGE, retryable: TALK_RUN_RETRYABLE_MESSAGE }),

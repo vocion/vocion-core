@@ -440,6 +440,16 @@ export default defineConfig<ChromaticConfig>({
       testDir: './e2e/reviews-propose',
       timeout: 60 * 1000,
     },
+    // AG-3686 — a name-only end-user tap (`caller: { id, name }`, no email) over
+    // MCP `run_workspace_card`, over real HTTP against a real running app. No
+    // browser: uses the `request` fixture only, so it never depends on the
+    // `setup` project. No zendesk source is seeded, so no live call can happen.
+    // Run with: npx playwright test --project=mcp-name-only-tap
+    {
+      name: 'mcp-name-only-tap',
+      testDir: './e2e/mcp-name-only-tap',
+      timeout: 60 * 1000,
+    },
     // #343 — the eval section with more than one grader: empty state, the
     // provider filter, the version boundary on the trend chart, and the eval
     // score on the adoption row. Self-seeding like `credentials`.

@@ -231,6 +231,13 @@ export type ActionOrigin = {
    * request cannot carry it.
    */
   caller?: ActionCaller;
+  /**
+   * True when the end user's own tap was the approval (`Action.cardRunnable.tapIsApproval`)
+   * and the run went ahead on it. Written by `proposeAction` only for a run it lets through on
+   * the tap (`withTapApproval`), never for one held for a person, so a reader of the run can
+   * tell no workspace person decided it. Nothing displays it yet.
+   */
+  approvedByTap?: true;
 };
 
 /**
@@ -256,6 +263,18 @@ export function sourceSlugOf(action: Action, input: Record<string, unknown> | nu
     // A hook that throws on an input it did not expect falls back to the fixed slug.
   }
   return action.sourceSlug ?? null;
+}
+
+/**
+ * The stored proposal marked as approved by the end user's tap (`ActionOrigin.approvedByTap`),
+ * for a run that goes ahead on that tap. A proposal with no origin is returned as is.
+ * @param proposal - The proposal as it will be stored.
+ */
+function withTapApproval<T extends { origin?: ActionOrigin } | null>(proposal: T): T {
+  if (!proposal?.origin) {
+    return proposal;
+  }
+  return { ...proposal, origin: { ...proposal.origin, approvedByTap: true } };
 }
 
 function withOrigin<T extends Record<string, unknown>>(proposal: T | null, origin: ActionOrigin | undefined): (T & { origin?: ActionOrigin }) | null {
@@ -485,6 +504,14 @@ async function proposeActionInTurn(input: {
    * this way (`libs/actions/outward.ts`). Only ever keeps a run waiting.
    */
   hold?: string;
+  /**
+   * The end user's tap approved this run (`Action.cardRunnable.tapIsApproval`), so it is not
+   * queued behind the autonomy ladder or the agent-confidence rule. A declared gate's hold
+   * and the action's own checks still apply, and a run already waiting for a person (a gate
+   * held it, or it failed in a way the action does not call safe to repeat) stays waiting. Set only by `proposeEndUserRun`,
+   * never for an action on the never-auto list (`isNeverAuto`).
+   */
+  approvedByTap?: boolean;
 }): Promise<ProposeResult> {
   const action = getAction(input.actionId);
   let storedProposal = withOrigin(proposalForStorage(input.proposal), input.origin);
@@ -615,9 +642,9 @@ async function proposeActionInTurn(input: {
   // Whose decision it is, the same for a fresh run and a refreshed one: an
   // agent's proposal rides the ladder; a person's own (their word, a token)
   // runs within their autonomy.
-  const gated = decision.gate === 'approve'
-    || (input.principal.kind === 'agent' && typeof input.proposal?.confidence === 'number')
-    || gateHold !== null;
+  const gated = (!input.approvedByTap && (decision.gate === 'approve'
+    || (input.principal.kind === 'agent' && typeof input.proposal?.confidence === 'number')))
+  || gateHold !== null;
   // WHAT THE RECOMMENDATION ASSUMES, read now, for the check made when it is
   // decided (`Action.basisFor`, `services/proposals/staleness.ts`). Only for a
   // run that will wait for a decision: one that runs now is checked by nothing.
@@ -709,7 +736,8 @@ async function proposeActionInTurn(input: {
       // proposal run judges this one too, rather than the failure always
       // sending it to a person. With no confidence, a gate hold, or a ladder
       // that says wait, it stays pending in Review like any refresh.
-      if ((action.ownsDedupKey || refreshed.failedSafeToRetry) && input.principal.kind === 'agent' && typeof input.proposal?.confidence === 'number' && gateHold === null) {
+      // A tap that is itself the approval skips this: its Try again runs below, marked as the tap's.
+      if ((action.ownsDedupKey || refreshed.failedSafeToRetry) && !input.approvedByTap && input.principal.kind === 'agent' && typeof input.proposal?.confidence === 'number' && gateHold === null) {
         const verdict = await ladderVerdict(input.orgId, action, refreshed.input as Record<string, unknown>, input.proposal, input.conversationAutonomy);
         if (verdict.mode === 'execute') {
           await stampAutoApproval(refreshed.id, (refreshed.proposal ?? null) as Record<string, unknown> | null, verdict, input.invokedBy ?? input.principal.id, input.proposal?.agentSlug);
@@ -720,8 +748,21 @@ async function proposeActionInTurn(input: {
       // "continue the existing branch and build it" matched the build card
       // already up, refreshed it, and left it pending with "nothing runs
       // until you approve it"). Not gated, it executes as a fresh run would.
-      if (!gated) {
-        await db.update(actionRunSchema).set({ status: 'approved' }).where(eq(actionRunSchema.id, refreshed.id));
+      // A TAP APPROVES A FRESH RUN, NOT ONE ALREADY ON THE TABLE
+      // (`approvedByTap`). The only existing run a tap may run again is one
+      // whose failure the action calls safe to repeat, with attempts left
+      // (Try again, capped by `MAX_AUTOMATIC_ATTEMPTS`). Any other open run is
+      // waiting for a person: after a failure that is not safe to repeat (what
+      // the fixed failure text tells the end user), or a gate hold. Reading
+      // only "did it just fail" would let the tap after that one, which finds
+      // the run `pending`, run it anyway.
+      const tapMayRunExistingRun = input.approvedByTap !== true || refreshed.failedSafeToRetry;
+      if (!gated && tapMayRunExistingRun) {
+        await db.update(actionRunSchema).set({
+          status: 'approved',
+          // Only a run the tap itself lets through is marked as approved by it.
+          ...(input.approvedByTap ? { proposal: sql`jsonb_set(${actionRunSchema.proposal}, '{origin,approvedByTap}', 'true'::jsonb)` } : {}),
+        }).where(eq(actionRunSchema.id, refreshed.id));
         return { ...await executeAction(refreshed.id, input.orgId), outcome: 'refreshed', ...gateAdvice };
       }
       return { runId: refreshed.id, status: 'pending', outcome: 'refreshed', ...gateAdvice };
@@ -764,7 +805,7 @@ async function proposeActionInTurn(input: {
       status: gated ? 'pending' : 'approved',
       invokedBy: input.invokedBy ?? input.principal.id,
       sourceSlug: sourceSlugOf(action, parsed as Record<string, unknown>),
-      proposal: storedProposal as never,
+      proposal: (input.approvedByTap && !gated ? withTapApproval(storedProposal) : storedProposal) as never,
       dedupKey: dedupKey ?? null,
       expiresAt: input.expiresAt ?? null,
     })

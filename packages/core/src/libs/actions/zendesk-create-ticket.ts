@@ -22,7 +22,8 @@
  *
  * The credential is the workspace's source with slug `zendesk` (`sourceSlug`).
  */
-import type { Action, ActionCaller, ActionContext } from './types';
+import type { Action, ActionContext, MemberCaller } from './types';
+import type { TicketHandoffWho } from '@/services/handoff/ticketHandoff';
 import { z } from 'zod';
 import { zendeskCredentialsFrom } from '@/libs/zendesk/client';
 import { helpCenterSettingsFrom, resolveHelpCenterTarget } from '@/libs/zendesk/helpCenterSettings';
@@ -112,7 +113,7 @@ function personWhoseConversationItIs(ctx: ActionContext): string | null {
   return ctx.origin.userId ?? null;
 }
 
-export async function workspaceMemberTesting(ctx: ActionContext): Promise<ActionCaller | null> {
+export async function workspaceMemberTesting(ctx: ActionContext): Promise<MemberCaller | null> {
   const personId = personDeciding(ctx) ?? personWhoseConversationItIs(ctx);
   if (!personId) {
     return null;
@@ -131,7 +132,8 @@ export const zendeskCreateTicketAction: Action<typeof zendeskCreateTicketInput> 
   name: 'Create a Zendesk ticket',
   description: 'Hand the conversation to a person: open one Zendesk ticket for the end user who tapped, with a subject, a summary for the person who picks it up, and a topic. A conversation gets one open ticket: tapping again while it is unsolved returns the same ticket. Runs from an end user\'s tap: a card (run_workspace_card) or Talk to a person (talk_to_a_person). A signed-in workspace member can also run it from the Vocion dashboard to test the hand-off: that ticket is filed under the member\'s own name and email and is always marked [TEST] and tagged vocion-test.',
   inputSchema: zendeskCreateTicketInput,
-  cardRunnable: { callerSchema: CardCallerSchema, inputGuide: zendeskTopicGuide },
+  // The golfer tapping Create a ticket is the request: the ticket opens at once, not after a person in Review says yes.
+  cardRunnable: { callerSchema: CardCallerSchema, inputGuide: zendeskTopicGuide, tapIsApproval: true },
   // Busy or unreachable Zendesk: the ticket may or may not exist, but a repeat
   // sends the same Idempotency-Key and external_id, so it can only reach that one ticket.
   retryableFailure: isRetryableHandoffFailure,
@@ -141,8 +143,10 @@ export const zendeskCreateTicketAction: Action<typeof zendeskCreateTicketInput> 
   sourceSlug: ZENDESK_TICKET_SOURCE_SLUG,
   async execute(ctx, input) {
     const memberTesting = ctx.caller ? null : await workspaceMemberTesting(ctx);
-    const requester = ctx.caller ?? memberTesting;
-    if (!requester) {
+    const filedFor: TicketHandoffWho | null = ctx.caller
+      ? { caller: ctx.caller }
+      : memberTesting && { caller: memberTesting, memberTest: true };
+    if (!filedFor) {
       throw new Error('zendesk.create_ticket runs from an end user\'s tap (run_workspace_card or talk_to_a_person), or from a signed-in workspace member\'s own conversation or approval as a test, because the ticket is filed for that person. This run has neither.');
     }
     const conversationId = ctx.origin?.conversationId;
@@ -175,8 +179,7 @@ export const zendeskCreateTicketAction: Action<typeof zendeskCreateTicketInput> 
       orgId: ctx.orgId,
       conversationId,
       sourceSlug: ZENDESK_TICKET_SOURCE_SLUG,
-      caller: requester,
-      memberTest: memberTesting !== null,
+      ...filedFor,
       ticket: input,
       credentials: credentials.credentials,
       settings: tickets.data,

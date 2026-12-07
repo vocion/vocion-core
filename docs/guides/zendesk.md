@@ -437,6 +437,58 @@ email matches a Zendesk agent or admin is refused.
 A run with neither an end user nor a workspace member behind it (an agent's
 own schedule, an API token) is refused.
 
+### An end user with no email
+
+The calling app's `caller` is `{ id, name }` and, only when the app has a real
+address, `email`. An app that knows a person by name alone (a demo golfer)
+leaves the email out, and nobody is emailed: Vocion never invents an address.
+The requester is then found and made from the caller id alone:
+
+1. A Zendesk user whose external id is the caller's id is used as is. An agent
+   or admin that matches is refused, the same as for any end user. Zendesk
+   compares external ids without case
+   ([Zendesk: Users, JSON format, `external_id`](https://developer.zendesk.com/api-reference/ticketing/users/users/)),
+   so two caller ids that differ only in case are one Zendesk user.
+2. Otherwise a new end user is made with `POST /api/v2/users` from the name
+   and the external id, with no `email` field.
+
+The two email lookups an address would trigger (an external id equal to the
+email, and the email itself) are skipped, never run with an empty value. No
+existing Zendesk user is changed, with or without an email. A caller that
+sends an `email` that is empty or not an address is refused (`CALLER_INVALID`
+or a rejected input), not treated as absent.
+
+Not yet checked against a live Zendesk account: that `POST /api/v2/users`
+accepts a user with no email, and what Zendesk itself then does for that
+requester (its own triggers, whether the ticket link opens for someone with no
+address). Zendesk's settings decide the last two, not Vocion. Check all three on
+your account before relying on them.
+
+A repeat of the create after one that timed out sends the same `external_id`
+again; Zendesk's search can take a few minutes to show a new user
+([Zendesk: Search](https://developer.zendesk.com/api-reference/ticketing/ticket-management/search/)),
+so the lookup may miss it. Zendesk's docs say an external id is unique per account but
+not how it answers a create that repeats one. A refusal (a 4xx) stops the
+hand-off as non-retryable `ZENDESK_REFUSED`, and a later tap finds the user
+once search shows it.
+
+### The end user's tap opens the ticket
+
+Create a ticket is the end user asking for exactly that, so their tap is the
+approval: the ticket opens at once and does not wait in Review for a workspace
+member (`cardRunnable.tapIsApproval` on `zendesk.create_ticket`). A workspace
+can still turn the button off (the action below `execute-with-approval` on its
+autonomy ladder, `trust.yaml`), and a declared gate's hold still keeps a run
+waiting, because the gate guards what an agent wrote, which a tap does not
+vouch for. Only a new run opens on the tap: a run already waiting (a gate
+held it, or it failed in a way that is not safe to repeat) stays in Review on
+every later tap, and Try again after a busy or unreachable Zendesk still runs
+within its attempts. A run that opened on the tap carries
+`origin.approvedByTap: true` on its stored proposal, so anyone reading the run
+can tell no workspace person decided it; a run held for a person does not, and
+Review does not display the mark yet. A run already waiting in Review from
+before this change still waits for a person: a tap only opens a new run.
+
 Once the ticket is open, the chat's Done line links to it ("Ticket opened:
 Ticket #71"), so the member who asked can open the ticket themselves.
 

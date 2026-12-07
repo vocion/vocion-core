@@ -39,7 +39,7 @@
  *   row names them as `member:<Vocion user id>`, so test hand-offs can be
  *   told from end users' ones.
  */
-import type { ActionCaller } from '@/libs/actions/types';
+import type { ActionCaller, MemberCaller } from '@/libs/actions/types';
 import type { ZendeskCredentials, ZendeskDeps } from '@/libs/zendesk/client';
 import type { TicketSummary } from '@/libs/zendesk/tickets';
 import type { ZendeskTicketSettings } from '@/libs/zendesk/ticketSettings';
@@ -59,20 +59,26 @@ const HANDOFF_LOCK_WAIT_MS = 200;
 /** What the agent wrote on the card, already checked by the action's schema. */
 export type TicketRequest = { subject: string; summary: string; topic: string };
 
-export type TicketHandoffInput = {
+export type TicketHandoffInput = TicketHandoffBase & TicketHandoffWho;
+
+/**
+ * Who the ticket is filed for. Either the end user who tapped (an address is
+ * optional: a name-only demo golfer has none), or a signed-in workspace member
+ * trying the hand-off from the Vocion dashboard (`memberTest`), who always has
+ * one because their Zendesk user is found by it. A member's ticket is marked as
+ * a test (`memberTestSubjectFor`, `memberTestTagsFor`) and the member may be a
+ * Zendesk agent or admin (`memberRequesterIdFor`).
+ */
+export type TicketHandoffWho
+  = | { caller: ActionCaller; memberTest?: false }
+    | { caller: MemberCaller; memberTest: true };
+
+/** Everything about a hand-off except who it is for. */
+type TicketHandoffBase = {
   orgId: string;
   conversationId: number;
   /** The zendesk source's slug. */
   sourceSlug: string;
-  /** Who the ticket is filed for: the end user who tapped, or the workspace member testing (`memberTest`). */
-  caller: ActionCaller;
-  /**
-   * True when `caller` is a signed-in workspace member trying the hand-off
-   * from the Vocion dashboard, not an end user of the calling app. The ticket
-   * is then marked as a test (`memberTestSubjectFor`, `memberTestTagsFor`) and
-   * the member may be a Zendesk agent or admin (`memberRequesterIdFor`).
-   */
-  memberTest?: boolean;
   ticket: TicketRequest;
   credentials: ZendeskCredentials;
   settings: ZendeskTicketSettings;
@@ -311,7 +317,7 @@ async function startHandoff(input: TicketHandoffInput): Promise<HandoffRow> {
  */
 async function storeRequestBody(row: HandoffRow, input: TicketHandoffInput, deps: ZendeskDeps): Promise<string> {
   const memberTest = input.memberTest === true;
-  const requesterId = await zendeskCall(row, true, () => (memberTest ? memberRequesterIdFor(input.credentials, input.caller, deps) : requesterIdFor(input.credentials, input.caller, deps)));
+  const requesterId = await zendeskCall(row, true, () => (input.memberTest === true ? memberRequesterIdFor(input.credentials, input.caller, deps) : requesterIdFor(input.credentials, input.caller, deps)));
   const body = JSON.stringify({
     ticket: {
       subject: memberTest ? memberTestSubjectFor(input.settings, input.ticket.subject) : ticketSubjectFor(input.settings, input.ticket.subject),

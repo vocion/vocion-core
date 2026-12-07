@@ -10,7 +10,7 @@
  * and developer.zendesk.com/api-reference/ticketing/users/users/.
  */
 import type { ZendeskCredentials, ZendeskDeps, ZendeskScope } from './client';
-import type { ActionCaller } from '@/libs/actions/types';
+import type { ActionCaller, MemberCaller } from '@/libs/actions/types';
 import { ZendeskError, zendeskRequest } from './client';
 
 /** One scope set for every hand-off call, so they share one cached token. */
@@ -191,6 +191,19 @@ async function usersByEmail(credentials: ZendeskCredentials, email: string, deps
  *   4. otherwise a new end user, made with POST /api/v2/users from the
  *      caller's name, email and id.
  *
+ * A CALLER WITH NO EMAIL (a demo golfer the calling app knows by name alone)
+ * has only step 1, and step 4 makes the end user from the name and external id
+ * with no email at all, so Zendesk has no address to write to. Steps 2 and 3
+ * are skipped, never run with an empty value: an email lookup with nothing in
+ * it could match someone else. Everything below about never changing an
+ * existing user, and refusing an agent or admin, holds the same. Not yet
+ * checked against a live account: that Zendesk accepts a create with no email.
+ * A repeat after a create that timed out sends the same `external_id` again,
+ * which Zendesk's docs call unique per account (users page above) without
+ * saying how a repeat is answered; a refusal stops the hand-off as below.
+ * Zendesk compares external ids without case (see `usersByExternalId`), so
+ * caller ids that differ only in case reach the same Zendesk user.
+ *
  * WHY no step changes an existing user. The old step 2 moved the email-keyed
  * user's external id over, and step 4 was create_or_update, which "updates an
  * existing user identified by e-mail address or external ID" (Create Or Update
@@ -209,9 +222,9 @@ async function usersByEmail(credentials: ZendeskCredentials, email: string, deps
  * fresh one, which finds the user once search shows it. An accepted create
  * leaves the account with two end users for that email.
  *
- * The caller's id and email are never blank here: this is only called for an
- * end user's tap, whose caller `CardCallerSchema` (`libs/actions/cardRunnable.ts`) trims
- * and requires, with a valid email.
+ * The caller's id is never blank here, and an email is either a valid address
+ * or absent: this is only called for an end user's tap, whose caller
+ * `CardCallerSchema` (`libs/actions/cardRunnable.ts`) trims both.
  * @param credentials - The client.
  * @param caller - The end user who tapped the card.
  * @param deps - Injected for tests.
@@ -221,6 +234,9 @@ export async function requesterIdFor(credentials: ZendeskCredentials, caller: Ac
   const byId = requesterAmong(await usersByExternalId(credentials, caller.id, deps), 'external id');
   if (byId !== null) {
     return byId;
+  }
+  if (caller.email === undefined) {
+    return createEndUser(credentials, { name: caller.name, external_id: caller.id, role: REQUESTER_ROLE }, deps);
   }
   const byEmailKey = requesterAmong(await usersByExternalId(credentials, caller.email, deps), 'an external id equal to their email');
   if (byEmailKey !== null) {
@@ -282,7 +298,7 @@ async function createEndUser(credentials: ZendeskCredentials, user: Record<strin
  * @param member - The workspace member: their Vocion user id, name and email.
  * @param deps - Injected for tests.
  */
-export async function memberRequesterIdFor(credentials: ZendeskCredentials, member: ActionCaller, deps: ZendeskDeps = {}): Promise<number> {
+export async function memberRequesterIdFor(credentials: ZendeskCredentials, member: MemberCaller, deps: ZendeskDeps = {}): Promise<number> {
   const matches = await usersByEmail(credentials, member.email, deps);
   if (matches.length > 0) {
     return firstMadeOf(matches).id;
