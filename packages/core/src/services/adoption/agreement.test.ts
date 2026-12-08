@@ -1,185 +1,204 @@
 /**
- * Agreement — what the agent recommended against what the person decided.
+ * Agreement on the adoption dashboard — what the agent recommended against
+ * what the person decided, read from the decision record.
  *
- * The bug this exists to prevent is the one the old approval rate had: a
- * reviewer rejecting an item the agent also wanted rejected was counted as a
- * disagreement, because the recommendation was assumed to always be "approve".
+ * The dashboard used to count this from the activity stream, and the two
+ * disagreed: the stream leaves out decisions taken over an API token and
+ * holds snoozes and rewrites that decide nothing. Every decision here goes
+ * through the real write path (`ReviewService.decide`, `snooze`,
+ * `recordActionSignal`), so both tables fill exactly as they do in use.
+ * PGlite; the other dispatch services are stubbed.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 vi.mock('@/libs/DB');
+vi.mock('@/services/MissionService', () => ({ cancelMission: vi.fn(), resumeMission: vi.fn() }));
+vi.mock('@/services/SkillService', () => ({ approveSkillRun: vi.fn(), rejectSkillRun: vi.fn() }));
+vi.mock('@/services/WorkflowService', () => ({ cancelWorkflow: vi.fn(), resumeWorkflow: vi.fn() }));
+vi.mock('@/services/FeedbackWorkerService', () => ({ enqueue: vi.fn(async () => ({ id: 1 })) }));
 
 const { db } = await import('@/libs/DB');
-const { userActivityEventSchema } = await import('@/models/Schema');
-const { getAgentAgreement } = await import('./AdoptionService');
+const { actionRunSchema, autonomyPolicySchema, decisionAlignmentSchema, reviewAssignmentSchema, trustRuleSchema, userActivityEventSchema } = await import('@/models/Schema');
+const { registerAction } = await import('@/libs/actions/registry');
+const { decide, recordActionSignal, snooze } = await import('@/services/ReviewService');
+const { actionAgreementByAgent, recordDecision } = await import('@/services/alignment/AlignmentService');
+const { getAgentDetail, getAgentRows } = await import('./AdoptionService');
+const { eq, sql } = await import('drizzle-orm');
+
+registerAction({
+  id: 'test.agreement',
+  name: 'Test agreement',
+  description: 'test',
+  inputSchema: z.object({ value: z.string() }),
+  grant: 'test_write',
+  external: true,
+  execute: async () => ({ ok: true }),
+});
 
 const ORG = 'org_agreement';
+const OTHER_ORG = 'org_agreement_other';
 const SCREENER = 'applicant-screener';
+const REVIEWER = 'usr_reviewer';
+const TOKEN = 'token:t1';
 
-/**
- * One recorded decision. `suggested` is what the agent advised at the time,
- * `decision` what the person did — omit `decision` for a snooze, which is its
- * own event type.
- * @param opts
- * @param opts.suggested
- * @param opts.decision
- * @param opts.eventType
- * @param opts.agentSlug
- */
-async function record(opts: {
-  suggested?: string;
-  decision?: string;
-  eventType?: 'review.decided' | 'review.snoozed';
-  agentSlug?: string | null;
-}) {
-  await db.insert(userActivityEventSchema).values({
-    orgId: ORG,
-    userId: 'usr-reviewer',
-    agentSlug: opts.agentSlug === undefined ? SCREENER : opts.agentSlug,
-    eventType: opts.eventType ?? 'review.decided',
-    resourceType: 'action_run',
-    metadata: {
-      kind: 'action',
-      ...(opts.decision ? { decision: opts.decision } : {}),
-      ...(opts.suggested ? { suggestedDecision: opts.suggested } : {}),
-      ...(opts.eventType === 'review.snoozed' ? { deferredFor: 'up_to_1d' } : {}),
-    },
-  });
+async function seedRun(proposal: Record<string, unknown> | null, opts: { orgId?: string; agentSlug?: string } = {}): Promise<number> {
+  const [row] = await db
+    .insert(actionRunSchema)
+    .values({
+      orgId: opts.orgId ?? ORG,
+      actionId: 'test.agreement',
+      input: { value: 'x' },
+      status: 'pending',
+      invokedBy: `agent:${opts.agentSlug ?? SCREENER}`,
+      proposal: proposal as never,
+    })
+    .returning({ id: actionRunSchema.id });
+  return row!.id;
 }
 
-beforeEach(async () => {
-  await db.delete(userActivityEventSchema);
-});
+/**
+ * Move one run's decision `days` back in time, on both sides: the decision
+ * record's `decided_at` and the activity event's `created_at`.
+ * @param runId - The decided run.
+ * @param days - How far back.
+ */
+async function ageDecision(runId: number, days: number): Promise<void> {
+  const at = new Date(Date.now() - days * 86_400_000);
+  await db.update(decisionAlignmentSchema).set({ decidedAt: at }).where(eq(decisionAlignmentSchema.subjectId, runId));
+  await db.update(userActivityEventSchema).set({ createdAt: at }).where(sql`${userActivityEventSchema.resourceId} = ${String(runId)}`);
+}
 
-afterAll(async () => {
-  await db.delete(userActivityEventSchema);
-});
+async function dashboardRow(days: 7 | 30 | 90, agentSlug = SCREENER) {
+  return (await getAgentRows(ORG, days)).find(a => a.agentSlug === agentSlug);
+}
 
-describe('getAgentAgreement', () => {
+async function wipe() {
+  await db.delete(decisionAlignmentSchema);
+  await db.delete(userActivityEventSchema);
+  await db.delete(autonomyPolicySchema);
+  await db.delete(trustRuleSchema);
+  await db.delete(reviewAssignmentSchema);
+  await db.delete(actionRunSchema);
+}
+
+beforeEach(wipe);
+
+afterAll(wipe);
+
+describe('the dashboard\'s agreement', () => {
   it('counts a rejection the agent also recommended as agreement', async () => {
-    // The headline fix. Under approvalRate this reads as a disagreement.
-    await record({ suggested: 'reject', decision: 'rejected' });
+    // Under the approval rate this reads as a disagreement.
+    await decide({ kind: 'action', id: await seedRun({ suggestedDecision: 'reject' }) }, 'reject', ORG, { reviewedBy: REVIEWER });
 
-    const agreement = (await getAgentAgreement(ORG, 30)).get(SCREENER)!;
-
-    expect(agreement.decided).toBe(1);
-    expect(agreement.agreed).toBe(1);
-    expect(agreement.agreementRate).toBe(1);
+    expect((await dashboardRow(30))!.agreement).toEqual({ decided: 1, agreed: 1, agreementRate: 1 });
   });
 
   it('counts a rejection the agent wanted approved as disagreement', async () => {
-    await record({ suggested: 'approve', decision: 'rejected' });
+    await decide({ kind: 'action', id: await seedRun({ suggestedDecision: 'approve' }) }, 'reject', ORG, { reviewedBy: REVIEWER });
 
-    const agreement = (await getAgentAgreement(ORG, 30)).get(SCREENER)!;
-
-    expect(agreement.decided).toBe(1);
-    expect(agreement.agreed).toBe(0);
-    expect(agreement.agreementRate).toBe(0);
+    expect((await dashboardRow(30))!.agreement).toEqual({ decided: 1, agreed: 0, agreementRate: 0 });
   });
 
-  it('counts a snooze the agent recommended as agreement', async () => {
-    // A deferral stays out of the approval rate because nobody has judged the
-    // work. "Come back to this later" being exactly what the agent advised is
-    // still a real meeting of minds.
-    await record({ suggested: 'snooze', eventType: 'review.snoozed' });
+  it('counts an approval the reviewer edited as agreeing with a recommended approve', async () => {
+    // Whether the payload survived untouched is the approval rate's question.
+    await decide({ kind: 'action', id: await seedRun({ suggestedDecision: 'approve' }) }, 'approve', ORG, { reviewedBy: REVIEWER, editedInput: { value: 'y' } });
 
-    const agreement = (await getAgentAgreement(ORG, 30)).get(SCREENER)!;
-
-    expect(agreement.agreed).toBe(1);
-    expect(agreement.matrix).toEqual([{ suggested: 'snooze', actual: 'snooze', count: 1 }]);
+    expect((await dashboardRow(30))!.agreement).toEqual({ decided: 1, agreed: 1, agreementRate: 1 });
   });
 
-  it('counts an approval the reviewer reworded as agreeing on the decision', async () => {
-    // They approved; they changed the wording. Whether the payload survived
-    // untouched is what approvalRate measures, and counting it twice would
-    // make the two metrics say the same thing.
-    await record({ suggested: 'approve', decision: 'edited' });
-    await record({ suggested: 'approve', decision: 'rewritten' });
+  it('does not count a snooze or a rewrite, which decide nothing', async () => {
+    // The old event-based count scored both: a snooze the agent asked for as
+    // agreement, a rewrite of a recommended approve as agreement too.
+    await snooze(ORG, { kind: 'action', id: await seedRun({ suggestedDecision: 'snooze' }) }, new Date(Date.now() + 86_400_000), REVIEWER);
+    await recordActionSignal({ orgId: ORG, runId: await seedRun({ suggestedDecision: 'approve' }), signal: 'rewrite', userId: REVIEWER });
 
-    const agreement = (await getAgentAgreement(ORG, 30)).get(SCREENER)!;
+    const row = await dashboardRow(30);
 
-    expect(agreement.decided).toBe(2);
-    expect(agreement.agreed).toBe(2);
-  });
-
-  it('leaves out signals that decided nothing', async () => {
-    // Skipped and saved leave the item pending. Judging an agent on work
-    // nobody has finished judging is the mistake this avoids.
-    await record({ suggested: 'approve', decision: 'skipped' });
-    await record({ suggested: 'approve', decision: 'saved' });
-    await record({ suggested: 'approve', decision: 'regenerated' });
-
-    expect((await getAgentAgreement(ORG, 30)).get(SCREENER)).toBeUndefined();
+    // The row is there, from the activity those two left behind.
+    expect(row!.snoozes).toBe(1);
+    expect(row!.agreement).toEqual({ decided: 0, agreed: 0, agreementRate: null });
   });
 
   it('leaves out decisions on items the agent had no view on', async () => {
-    // Everything proposed before recommendations existed. Counting these as
-    // "recommended approve" would invent agreement nobody expressed.
-    await record({ decision: 'approved' });
-    await record({ decision: 'rejected' });
+    await decide({ kind: 'action', id: await seedRun({ confidence: 0.9 }) }, 'approve', ORG, { reviewedBy: REVIEWER });
 
-    expect((await getAgentAgreement(ORG, 30)).get(SCREENER)).toBeUndefined();
+    const row = await dashboardRow(30);
+
+    expect(row!.approvals).toBe(1);
+    expect(row!.agreement.agreementRate).toBeNull();
   });
 
-  it('separates being right about approvals from being right about declines', async () => {
-    // The reason this is a matrix and not a rate: an agent that advances well
-    // and declines badly is the exact failure a single number hides.
-    await record({ suggested: 'approve', decision: 'approved' });
-    await record({ suggested: 'approve', decision: 'approved' });
-    await record({ suggested: 'approve', decision: 'approved' });
-    await record({ suggested: 'reject', decision: 'approved' });
-    await record({ suggested: 'reject', decision: 'approved' });
+  it('leaves the old implicit-approve rows out of the rate', async () => {
+    await recordDecision({ orgId: ORG, subjectKind: 'action', subjectKey: 'test.agreement', subjectId: 9001, agentSlug: SCREENER, decision: 'rejected', recommended: 'approve', implicit: true, outcome: 'reject' });
+    await decide({ kind: 'action', id: await seedRun({ suggestedDecision: 'approve' }) }, 'approve', ORG, { reviewedBy: REVIEWER });
 
-    const agreement = (await getAgentAgreement(ORG, 30)).get(SCREENER)!;
-
-    expect(agreement.agreementRate).toBeCloseTo(0.6);
-    expect(agreement.matrix).toEqual([
-      { suggested: 'approve', actual: 'approve', count: 3 },
-      { suggested: 'reject', actual: 'approve', count: 2 },
-    ]);
+    expect((await dashboardRow(30))!.agreement).toEqual({ decided: 1, agreed: 1, agreementRate: 1 });
   });
 
-  it('keeps each agent to its own runs', async () => {
-    await record({ suggested: 'reject', decision: 'rejected' });
-    await record({ suggested: 'reject', decision: 'approved', agentSlug: 'other-agent' });
+  it('counts a decision taken over an API token, which the activity stream never sees', async () => {
+    await decide({ kind: 'action', id: await seedRun({ suggestedDecision: 'approve' }) }, 'reject', ORG, { reviewedBy: TOKEN });
 
-    const byAgent = await getAgentAgreement(ORG, 30);
+    const row = await dashboardRow(30);
 
-    expect(byAgent.get(SCREENER)!.agreementRate).toBe(1);
-    expect(byAgent.get('other-agent')!.agreementRate).toBe(0);
+    // A row of its own: no human activity, which is true, and the agreement.
+    expect(row).toMatchObject({ reach: 0, approvals: 0, rejections: 0, approvalRate: null });
+    expect(row!.agreement).toEqual({ decided: 1, agreed: 0, agreementRate: 0 });
+    expect((await getAgentDetail(ORG, null, SCREENER, 30)).agent!.agreement).toEqual(row!.agreement);
   });
 
-  it('ignores events that cannot be attributed to any agent', async () => {
-    await record({ suggested: 'reject', decision: 'rejected', agentSlug: null });
+  it('keeps each agent to its own runs, and each org to its own', async () => {
+    await decide({ kind: 'action', id: await seedRun({ suggestedDecision: 'reject' }) }, 'reject', ORG, { reviewedBy: REVIEWER });
+    await decide({ kind: 'action', id: await seedRun({ suggestedDecision: 'reject' }, { agentSlug: 'other-agent' }) }, 'approve', ORG, { reviewedBy: REVIEWER });
+    await decide({ kind: 'action', id: await seedRun({ suggestedDecision: 'reject' }, { orgId: OTHER_ORG }) }, 'approve', OTHER_ORG, { reviewedBy: REVIEWER });
 
-    expect((await getAgentAgreement(ORG, 30)).size).toBe(0);
-  });
-
-  it('does not reach into another org', async () => {
-    await db.insert(userActivityEventSchema).values({
-      orgId: 'org_someone_else',
-      userId: 'usr-reviewer',
-      agentSlug: SCREENER,
-      eventType: 'review.decided',
-      resourceType: 'action_run',
-      metadata: { kind: 'action', decision: 'rejected', suggestedDecision: 'reject' },
-    });
-
-    expect((await getAgentAgreement(ORG, 30)).size).toBe(0);
+    expect((await dashboardRow(30))!.agreement.agreementRate).toBe(1);
+    expect((await dashboardRow(30, 'other-agent'))!.agreement.agreementRate).toBe(0);
+    expect((await getAgentRows(OTHER_ORG, 30)).find(a => a.agentSlug === SCREENER)!.agreement.agreementRate).toBe(0);
   });
 
   it('ignores decisions older than the window', async () => {
-    await db.insert(userActivityEventSchema).values({
-      orgId: ORG,
-      userId: 'usr-reviewer',
-      agentSlug: SCREENER,
-      eventType: 'review.decided',
-      resourceType: 'action_run',
-      metadata: { kind: 'action', decision: 'rejected', suggestedDecision: 'reject' },
-      createdAt: new Date(Date.now() - 40 * 86_400_000),
-    });
+    const id = await seedRun({ suggestedDecision: 'reject' });
+    await decide({ kind: 'action', id }, 'reject', ORG, { reviewedBy: REVIEWER });
+    await ageDecision(id, 40);
 
-    expect((await getAgentAgreement(ORG, 7)).size).toBe(0);
-    expect((await getAgentAgreement(ORG, 90)).get(SCREENER)!.decided).toBe(1);
+    expect(await dashboardRow(7)).toBeUndefined();
+    expect((await dashboardRow(90))!.agreement.decided).toBe(1);
+  });
+});
+
+describe('parity with the decision record', () => {
+  it('gives the same agreement as the decision-record reader, for every dashboard window', async () => {
+    const decideAs = async (proposal: Record<string, unknown> | null, verb: 'approve' | 'reject', by: string, opts: { editedInput?: Record<string, unknown>; orgId?: string } = {}) => {
+      const orgId = opts.orgId ?? ORG;
+      const id = await seedRun(proposal, { orgId });
+      await decide({ kind: 'action', id }, verb, orgId, { reviewedBy: by, editedInput: opts.editedInput });
+      return id;
+    };
+
+    await decideAs({ suggestedDecision: 'approve' }, 'approve', REVIEWER); // agrees
+    await decideAs({ suggestedDecision: 'approve' }, 'reject', TOKEN); // disagrees, over a token
+    await decideAs({ suggestedDecision: 'approve' }, 'approve', REVIEWER, { editedInput: { value: 'y' } }); // agrees, edited
+    await decideAs({ suggestedDecision: 'reject' }, 'reject', REVIEWER); // agrees, a recommended reject
+    await decideAs({ confidence: 0.8 }, 'approve', REVIEWER); // no recommendation
+    await decideAs({ suggestedDecision: 'reject' }, 'approve', REVIEWER, { orgId: OTHER_ORG }); // another org
+    await ageDecision(await decideAs({ suggestedDecision: 'approve' }, 'reject', REVIEWER), 40); // outside 7 and 30 days
+    await snooze(ORG, { kind: 'action', id: await seedRun({ suggestedDecision: 'snooze' }) }, new Date(Date.now() + 86_400_000), REVIEWER);
+    await recordActionSignal({ orgId: ORG, runId: await seedRun({ suggestedDecision: 'approve' }), signal: 'rewrite', userId: REVIEWER });
+
+    const expected = { 7: { decided: 4, agreed: 3 }, 30: { decided: 4, agreed: 3 }, 90: { decided: 5, agreed: 3 } } as const;
+    for (const days of [7, 30, 90] as const) {
+      const record = (await actionAgreementByAgent(ORG, days)).get(SCREENER)!;
+      const dashboard = (await dashboardRow(days))!.agreement;
+      const drillDown = (await getAgentDetail(ORG, null, SCREENER, days)).agent!.agreement;
+
+      expect(dashboard).toEqual({ decided: record.n, agreed: record.agreed, agreementRate: record.agreementRate });
+      expect(drillDown).toEqual(dashboard);
+      expect(dashboard).toMatchObject(expected[days]);
+    }
+
+    // The figures that measure people stay on the activity stream: the token's
+    // rejection is in the agreement above and in none of these.
+    expect(await dashboardRow(30)).toMatchObject({ approvals: 2, rejections: 1, revisions: 2, snoozes: 1 });
   });
 });
