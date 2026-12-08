@@ -81,6 +81,10 @@
       "description": "Endpoints under /api/v1/live."
     },
     {
+      "name": "live-chats",
+      "description": "Endpoints under /api/v1/live-chats."
+    },
+    {
       "name": "login-apps",
       "description": "Endpoints under /api/v1/login-apps."
     },
@@ -3942,6 +3946,313 @@
             }
           }
         ]
+      }
+    },
+    "/api/v1/live-chats": {
+      "post": {
+        "operationId": "post_live_chats",
+        "summary": "Ask for a human rep for one of the app's end users: opens a live chat that a rep answers from Zendesk Agent Workspace (`services/liveChat/liveChat.ts`).",
+        "tags": [
+          "live-chats"
+        ],
+        "security": [
+          {
+            "bearerToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was malformed or failed validation. Codes: `VALIDATION_FAILED`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token or session was missing or invalid. Codes: `UNAUTHORIZED`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Ask for a human rep for one of the app's end users: opens a live chat that a\nrep answers from Zendesk Agent Workspace (`services/liveChat/liveChat.ts`).\n`caller` is `{ id, name, email? }` as the app knows the person. A start\nrepeated with the same `idempotencyKey` returns the chat that key opened,\nand a start while the person already has a chat waiting or connected\nreturns that chat, so a double tap never opens two tickets. `message`, when\ngiven, is posted once a new chat is with Agent Workspace; a start that\nreturns an existing chat posts nothing, so send it with\n`POST /api/v1/live-chats/:id/messages`. A key keeps its chat even after the\nstart failed: to try again, start with a new `idempotencyKey`.\n\nAnswers 201 with `{ created: true, chat }` for a new chat and 200 with\n`{ created: false, chat }` for one that already existed. Poll\n`GET /api/v1/live-chats/:id` for the rep's replies. Failures: 400\n`VALIDATION_FAILED` for a bad body; 409 `LIVE_CHAT_OFF` when live chat is not\non for the workspace (`liveChat.enabled` on its zendesk source) and 409\n`LIVE_CHAT_NOT_CONFIGURED` when its source has no usable Conversations API\nkey; 502 `ZENDESK_REFUSED` when Zendesk refused to open the chat and 503\n`ZENDESK_UNAVAILABLE` when it could not be reached. A 502 or 503 from a\nstart carries the failed chat's id in `details.chatId`.\nAuth: tenant API token or dashboard session.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "A JSON object. This endpoint reads its fields dynamically, so they are described in the prose above.",
+                "properties": {},
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/live-chats/{id}": {
+      "get": {
+        "operationId": "get_live_chats_id",
+        "summary": "A live chat's state and its messages, in the order they were stored (by `id`; a rep reply the sweep recovers late keeps Zendesk's time in `createdAt`, so sort…",
+        "tags": [
+          "live-chats"
+        ],
+        "security": [
+          {
+            "bearerToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was malformed or failed validation. Codes: `VALIDATION_FAILED`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token or session was missing or invalid. Codes: `UNAUTHORIZED`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "A live chat's state and its messages, in the order they were stored (by\n`id`; a rep reply the sweep recovers late keeps Zendesk's time in\n`createdAt`, so sort by `id`, not by time): what the app polls while\nthe person waits for, then talks to, a rep. `state` is `waiting` (no rep has\nanswered yet), `connected`, `ended` (with `endedReason` `user`, `idle` or\n`rep`) or `failed` (with `error`). Pass the `cursor` from one read as `after`\non the next to get only newer messages. The cursor never moves past a message\nstill `pending`, so a read can repeat a message already seen, with its final\nstatus: replace it by `id`. A chat belongs to the person who\nstarted it: another `callerId`, like an id that names no chat, answers 404\n`CHAT_NOT_FOUND`. A bad query parameter answers 400 `VALIDATION_FAILED`.\n\nQuery parameters:\n- `callerId` — required. The app's id for the person, as sent in `caller.id` on start.\n- `after` — only messages after this cursor.\n- `limit` — at most this many messages, at least 1 (default 100, at most 200).\nAuth: tenant API token or dashboard session.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id from the URL.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "callerId",
+            "in": "query",
+            "required": true,
+            "description": "required. The app's id for the person, as sent in `caller.id` on start.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "only messages after this cursor.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "at most this many messages, at least 1 (default 100, at most 200).",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/live-chats/{id}/end": {
+      "post": {
+        "operationId": "post_live_chats_id_end",
+        "summary": "The person ends the chat, whether a rep has answered yet or not.",
+        "tags": [
+          "live-chats"
+        ],
+        "security": [
+          {
+            "bearerToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was malformed or failed validation. Codes: `VALIDATION_FAILED`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token or session was missing or invalid. Codes: `UNAUTHORIZED`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "The person ends the chat, whether a rep has answered yet or not. The chat\nends at once, and the Zendesk side is let go so no rep goes on answering\nit; if Zendesk cannot be reached for that, the live chat sweep retries it.\nEnding a chat that has already ended changes nothing. Answers `{ chat }`.\nA chat this caller did not start, or an id that names no chat, answers 404\n`CHAT_NOT_FOUND`; a missing `callerId`, 400 `VALIDATION_FAILED`.\nAuth: tenant API token or dashboard session.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id from the URL.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "A JSON object. This endpoint reads its fields dynamically, so they are described in the prose above.",
+                "properties": {},
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/live-chats/{id}/messages": {
+      "post": {
+        "operationId": "post_live_chats_id_messages",
+        "summary": "Send the person's message to the rep.",
+        "tags": [
+          "live-chats"
+        ],
+        "security": [
+          {
+            "bearerToken": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was malformed or failed validation. Codes: `VALIDATION_FAILED`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token or session was missing or invalid. Codes: `UNAUTHORIZED`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Error. Codes: `MESSAGE_NOT_SENT`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Send the person's message to the rep. The message is stored before it is\nsent, so it is in the next read either way. Answers 201 with `{ message }`\nwhen Zendesk took it. When Zendesk did not, answers 502 `MESSAGE_NOT_SENT`\nwith the stored message (`status: failed` and its `error`) in\n`details.message`; a send that timed out is not retried, because the rep\nwould see it twice, so its error says it may still have arrived. A chat that\nhas ended answers 409 `CHAT_CLOSED`; one still being handed to Agent\nWorkspace answers 409 `CHAT_NOT_READY` (try again in a moment); one whose\nsource has lost its Conversations API key answers 409\n`LIVE_CHAT_NOT_CONFIGURED`. A chat this caller did not start, or an id that\nnames no chat, answers 404 `CHAT_NOT_FOUND`; a bad body, 400\n`VALIDATION_FAILED`.\nAuth: tenant API token or dashboard session.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id from the URL.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "A JSON object. This endpoint reads its fields dynamically, so they are described in the prose above.",
+                "properties": {},
+                "additionalProperties": true
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/login-apps": {

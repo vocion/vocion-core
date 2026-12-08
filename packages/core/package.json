@@ -97,7 +97,8 @@
     "artifacts:keep-images": "dotenv -c -- tsx src/scripts/keep-artifact-images.ts",
     "version:write": "node scripts/write-version.mjs",
     "people:apply": "tsx src/scripts/apply-people.ts",
-    "personal-projects:merge": "dotenv -c -- tsx src/scripts/merge-personal-projects.ts"
+    "personal-projects:merge": "dotenv -c -- tsx src/scripts/merge-personal-projects.ts",
+    "durable:schedule": "dotenv -c -- tsx src/scripts/durable-schedule.ts"
   },
   "dependencies": {
     "@amplitude/ai": "^0.24.2",

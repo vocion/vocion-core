@@ -1541,6 +1541,13 @@
       "when": 1796700000000,
       "tag": "0238_live_chat",
       "breakpoints": true
+    },
+    {
+      "idx": 239,
+      "version": "7",
+      "when": 1796786400000,
+      "tag": "0239_live_chat_columns",
+      "breakpoints": true
     }
   ]
 }

@@ -28,6 +28,7 @@ describe('deploymentSchedules', () => {
       ['durable-prune', '10 4 * * *'],
       ['needs-you-sweep', '*/5 * * * *'],
       ['personal-rhythm-sweep', '*/5 * * * *'],
+      ['live-chat-sweep', '*/2 * * * *'],
     ]));
   });
 
@@ -53,7 +54,7 @@ describe('deploymentSchedules', () => {
     await applyDeploymentSchedules();
 
     expect((await listSchedules()).map(s => s.name).sort()).toEqual(
-      ['artifact-image-sweep', 'durable-prune', 'langfuse-retention', 'mission-run-reaper', 'needs-you-sweep', 'personal-rhythm-sweep', 'worker-run-reaper'],
+      ['artifact-image-sweep', 'durable-prune', 'langfuse-retention', 'live-chat-sweep', 'mission-run-reaper', 'needs-you-sweep', 'personal-rhythm-sweep', 'worker-run-reaper'],
     );
 
     flags.workers = false;

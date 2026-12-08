@@ -6237,25 +6237,46 @@ export const liveChatSchema = pgTable(
     callerId: text('caller_id').notNull(),
     /** Sent by the caller with `start`; a repeat returns the chat it already opened. */
     idempotencyKey: text('idempotency_key').notNull(),
+    /** The zendesk source the chat was opened through, so ending and reconciling use its credential and settings. */
+    sourceSlug: text('source_slug').notNull(),
     /** `waiting`, `connected`, `ended` or `failed`. */
     state: text('state').default('waiting').notNull(),
-    /** Why it ended: `user`, `idle`, `rep` or `reconcile`. Null while open. */
+    /** Why it ended: `user`, `idle` or `rep` (Zendesk's side let go). Null while open or failed. */
     endedReason: text('ended_reason'),
     /** The Zendesk Conversations API user and conversation, once created. */
     zendeskUserId: text('zendesk_user_id'),
     zendeskConversationId: text('zendesk_conversation_id'),
+    /**
+     * When control reached Agent Workspace (`passControl`), so the chat takes
+     * messages. Null while the start is still talking to Zendesk: a message sent
+     * then would reach Zendesk's default responder instead of a rep.
+     */
+    zendeskOpenedAt: timestamp('zendesk_opened_at', { mode: 'date' }),
     /** Why the last attempt failed, when it did. Cleared on success. */
     lastError: text('last_error'),
     lastActivityAt: timestamp('last_activity_at', { mode: 'date' }).defaultNow().notNull(),
     createdAt: timestamp('created_at', { mode: 'date' }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { mode: 'date' }).defaultNow().notNull(),
     endedAt: timestamp('ended_at', { mode: 'date' }),
+    /**
+     * When the Zendesk side was let go (`releaseControl`, or a 2xx answer to it
+     * whose body could not be read), found already let go (404), or given up
+     * on (logged): after seven days of failed releases, or at once when
+     * Zendesk refused the release in a way it would repeat. So a value does not
+     * prove Zendesk let go; the log says which. Null on
+     * an ended or failed chat with a conversation means the release still has
+     * to happen: the sweep retries it, so a rep never keeps answering a chat the
+     * user left.
+     */
+    zendeskReleasedAt: timestamp('zendesk_released_at', { mode: 'date' }),
   },
   table => [
     uniqueIndex('live_chat_open_caller_uq').on(table.orgId, table.callerId).where(sql`${table.state} in ('waiting', 'connected')`),
     uniqueIndex('live_chat_idempotency_uq').on(table.orgId, table.callerId, table.idempotencyKey),
     index('live_chat_conversation_idx').on(table.zendeskConversationId),
-    index('live_chat_open_activity_idx').on(table.lastActivityAt).where(sql`${table.state} in ('waiting', 'connected')`),
+    // The sweep's two reads, each oldest-visited first (`services/liveChat/liveChat.ts`).
+    index('live_chat_open_sweep_idx').on(table.updatedAt).where(sql`${table.state} in ('waiting', 'connected')`),
+    index('live_chat_unreleased_idx').on(table.updatedAt).where(sql`${table.state} in ('ended', 'failed') and ${table.zendeskReleasedAt} is null and ${table.zendeskConversationId} is not null`),
   ],
 );
 
@@ -6286,5 +6307,7 @@ export const liveChatMessageSchema = pgTable(
   table => [
     uniqueIndex('live_chat_message_zendesk_uq').on(table.chatId, table.zendeskMessageId).where(sql`${table.zendeskMessageId} is not null`),
     index('live_chat_message_chat_idx').on(table.chatId, table.id),
+    // The sweep's read for sends cut off mid-way; only pending rows, so it stays tiny.
+    index('live_chat_message_pending_idx').on(table.createdAt).where(sql`${table.status} = 'pending'`),
   ],
 );

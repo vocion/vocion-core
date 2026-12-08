@@ -3,6 +3,7 @@ import { scheduleJob, unscheduleJob } from '@/libs/durable/jobs';
 import {
   ARTIFACT_IMAGE_SWEEP_SCHEDULE_ID,
   LANGFUSE_RETENTION_SCHEDULE_ID,
+  LIVE_CHAT_SWEEP_SCHEDULE_ID,
   MISSION_RUN_REAPER_SCHEDULE_ID,
   NEEDS_YOU_SWEEP_SCHEDULE_ID,
   PERSONAL_RHYTHM_SWEEP_SCHEDULE_ID,
@@ -35,6 +36,10 @@ import { JOB } from './catalog';
  *     and the resume of runs parked on questions that are now answered.
  *   - Personal rhythm sweep, every five minutes: each person's morning brief
  *     and evening wrap that are due, at their own local times.
+ *   - Live chat sweep, every two minutes: ends live chats idle past their
+ *     source's window and reconciles open ones with Zendesk. Two indexed reads
+ *     and two indexed updates when no chat is open, so it runs everywhere rather than
+ *     only where a workspace turned live chat on.
  *   - Usage review roll-up, 15:00 UTC daily, only where an extension names the
  *     deployment's operator (`usageReview` in `libs/extensions.ts`): every
  *     workspace's daily usage review, gathered for the operator, by then
@@ -53,6 +58,7 @@ export function deploymentSchedules(): { wanted: ScheduleSpec[]; unwanted: strin
     { name: DURABLE_PRUNE_SCHEDULE_ID, cron: '10 4 * * *', job: JOB.durablePrune },
     { name: NEEDS_YOU_SWEEP_SCHEDULE_ID, cron: '*/5 * * * *', job: JOB.needsYouSweep },
     { name: PERSONAL_RHYTHM_SWEEP_SCHEDULE_ID, cron: '*/5 * * * *', job: JOB.personalRhythmSweep },
+    { name: LIVE_CHAT_SWEEP_SCHEDULE_ID, cron: '*/2 * * * *', job: JOB.liveChatSweep },
   ];
   const unwanted: string[] = [];
   if (externalWorkersEnabled()) {

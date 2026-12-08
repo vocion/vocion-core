@@ -29,6 +29,7 @@ export const JOB = {
   sitePublishSettle: 'site.publish-settle',
   sitePublishMerge: 'site.publish-merge',
   askHandBack: 'ask.hand-back',
+  liveChatSweep: 'live-chat.sweep',
 } as const;
 
 const twice = { attempts: 2, intervalSeconds: 10, backoff: 2 };
@@ -245,6 +246,14 @@ defineJob<import('@/services/inbox/handBack').HandBackInput>(JOB.askHandBack, as
   const { runHandBack } = await import('@/services/inbox/handBack');
   return runHandBack(input);
 }, { retry: { attempts: 2, intervalSeconds: 30, backoff: 2 } });
+
+// Live chat with a human rep (`services/liveChat/liveChat.ts`): ends idle chats, fails starts that
+// never finished, recovers rep replies a webhook lost, and retries letting Zendesk's side go.
+// Not retried: every change is a conditional update, and the next tick is two minutes away.
+defineJob(JOB.liveChatSweep, async () => {
+  const { runLiveChatSweep } = await import('@/services/liveChat/liveChat');
+  return runLiveChatSweep();
+});
 
 // Every page and its cursor commit together. Replays resume the saved page,
 // and a browser closing cannot abandon the import.
