@@ -269,7 +269,7 @@ export function AdoptionDashboard() {
                 <th className="px-3 py-2 text-left font-medium">Conversations</th>
                 <th className="px-3 py-2 text-left font-medium">Messages</th>
                 <th className="px-3 py-2 text-left font-medium" title="Approved as-is ÷ every judged decision. An edited or rewritten draft counts against the rate.">Approval rate</th>
-                <th className="px-3 py-2 text-left font-medium" title="How often the reviewer decided the same way the agent recommended. A different question from the approval rate, which asks whether the output was taken as-is. Counts only items the agent gave a recommendation on.">Agreement</th>
+                <th className="px-3 py-2 text-left font-medium" title="How often a person decided the agent's actions the way it recommended, including decisions made through the API. A different question from the approval rate, which asks whether the output was taken as-is. Counts only actions the agent gave a recommendation on; a snooze decides nothing and is not counted.">Agreement</th>
                 <th className="px-3 py-2 text-left font-medium" title="Items deferred instead of decided — not counted in the approval rate">Snoozes</th>
                 <th className="px-3 py-2 text-left font-medium" title="Thumbs up / thumbs down on runs">Feedback</th>
                 <th className="px-3 py-2 text-left font-medium">Learnings</th>

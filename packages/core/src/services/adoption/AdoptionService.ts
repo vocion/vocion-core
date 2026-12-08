@@ -10,11 +10,10 @@
  * convention), computed with a lag() window over the event stream.
  */
 
-import type { SuggestedDecision } from '@/libs/actions/suggestedDecision';
 import { sql } from 'drizzle-orm';
 import { LABEL_VERDICTS } from '@/libs/actions/labelVerdict';
-import { decisionOutcome, parseSuggestedDecision } from '@/libs/actions/suggestedDecision';
 import { db } from '@/libs/DB';
+import { actionAgreementByAgent } from '@/services/alignment/AlignmentService';
 
 export const SESSION_GAP_MINUTES = 30;
 
@@ -424,9 +423,10 @@ export type AdoptionAgentRow = {
    * reworded but whose calls are always right scores low on the first and high
    * on the second, and both facts are worth knowing.
    *
-   * Empty for agents that have never recommended anything decided in the
-   * window — which is every agent until recommendations have been flowing for
-   * a while.
+   * Read from the decision record, not the activity stream the other figures
+   * on this row come from, so it covers every decision on the agent's
+   * actions, whoever took it, and nothing that decided nothing. Empty for
+   * agents that have no recommendation decided in the window.
    */
   agreement: AdoptionAgentAgreement;
   /**
@@ -475,14 +475,10 @@ export type AdoptionAgentEvalScore = {
  */
 export async function getAgentRows(orgId: string, days: AdoptionWindow): Promise<AdoptionAgentRow[]> {
   const since = windowStart(days);
-  // Two queries rather than one, and run together rather than in turn.
-  // Separate because agreement groups at a finer grain than this one, and
-  // `reach` counts distinct users — which cannot be summed back up from that
-  // finer grain, so merging would keep a second query anyway while retyping
-  // `decisionOutcome` into SQL. Concurrent because they read the same table
-  // over the same window, so the wait is one round trip, not two.
-  const [agreementByAgent, labelAgreementByAgent, evalScoresByAgent, result] = await Promise.all([
-    getAgentAgreement(orgId, days),
+  // Run together rather than in turn: each is one round trip, and none waits
+  // on another's answer.
+  const [agreementsByAgent, labelAgreementByAgent, evalScoresByAgent, result] = await Promise.all([
+    agreementByAgent(orgId, days),
     getAgentLabelAgreement(orgId, days),
     getAgentEvalScores(orgId),
     rows(sql`
@@ -503,7 +499,7 @@ export async function getAgentRows(orgId: string, days: AdoptionWindow): Promise
       ORDER BY reach DESC, messages DESC
     `),
   ]);
-  return result.map((r) => {
+  const agentRows: AdoptionAgentRow[] = result.map((r) => {
     const approvals = num(r.approvals);
     const rejections = num(r.rejections);
     const revisions = num(r.revisions);
@@ -521,11 +517,39 @@ export async function getAgentRows(orgId: string, days: AdoptionWindow): Promise
       feedbackUp: num(r.feedback_up),
       feedbackDown: num(r.feedback_down),
       learnings: num(r.learnings),
-      agreement: agreementByAgent.get(String(r.agent_slug)) ?? noAgreementYet(),
+      agreement: agreementsByAgent.get(String(r.agent_slug)) ?? noAgreementYet(),
       labelAgreement: labelAgreementByAgent.get(String(r.agent_slug)) ?? noLabelAgreementYet(),
       evalScores: evalScoresByAgent.get(String(r.agent_slug)) ?? [],
     };
   });
+  // An agent whose recommendations were decided only by callers the activity
+  // stream does not record, an API token for one, has no activity row. It
+  // still has an agreement, so it gets a row of its own: zero human activity,
+  // which is true, and the agreement the decision record holds.
+  const listed = new Set(agentRows.map(a => a.agentSlug));
+  for (const [agentSlug, agreement] of agreementsByAgent) {
+    if (listed.has(agentSlug) || agreement.decided === 0) {
+      continue;
+    }
+    agentRows.push({
+      agentSlug,
+      reach: 0,
+      conversations: 0,
+      messages: 0,
+      approvals: 0,
+      rejections: 0,
+      revisions: 0,
+      approvalRate: null,
+      snoozes: 0,
+      feedbackUp: 0,
+      feedbackDown: 0,
+      learnings: 0,
+      agreement,
+      labelAgreement: labelAgreementByAgent.get(agentSlug) ?? noLabelAgreementYet(),
+      evalScores: evalScoresByAgent.get(agentSlug) ?? [],
+    });
+  }
+  return agentRows;
 }
 
 /**
@@ -578,20 +602,8 @@ async function getAgentEvalScores(orgId: string): Promise<Map<string, AdoptionAg
 /* Agreement — what the agent advised vs what the person did           */
 /* ------------------------------------------------------------------ */
 
-/**
- * One cell of an agent's agreement matrix: it recommended `suggested`, the
- * reviewer decided `actual`, and that happened `count` times.
- */
-export type AgreementCell = {
-  suggested: SuggestedDecision;
-  actual: SuggestedDecision;
-  count: number;
-};
-
 export type AdoptionAgentAgreement = {
-  /** Every recommended/actual pairing that occurred, most frequent first. */
-  matrix: AgreementCell[];
-  /** Decisions on items where the agent gave a recommendation. */
+  /** Decisions on actions where the agent stated a recommendation. */
   decided: number;
   /** Of those, how many the reviewer decided the same way the agent advised. */
   agreed: number;
@@ -609,78 +621,24 @@ export type AdoptionAgentAgreement = {
  * else is handed.
  */
 function noAgreementYet(): AdoptionAgentAgreement {
-  return { matrix: [], decided: 0, agreed: 0, agreementRate: null };
+  return { decided: 0, agreed: 0, agreementRate: null };
 }
 
 /**
- * How often each agent's recommendation matched the decision a person took.
+ * How often each agent's action recommendations matched the decision taken,
+ * read from the decision record (`AlignmentService.actionAgreementByAgent`),
+ * the same rows the review card's score and the autonomy ladder read.
  *
- * This is the question `approvalRate` cannot answer. That ratio measures
- * whether a reviewer took the agent's output as-is, against a recommendation
- * that was always implicitly "approve" — so a reviewer rejecting something the
- * agent also wanted rejected counted against it. Here the two sides are read
- * separately and compared.
- *
- * Only events carrying a `suggestedDecision` are counted. Everything proposed
- * before the recommendation existed, and everything an agent had no view on,
- * stays out rather than being credited with recommending whatever happened.
- *
- * A matrix rather than a single rate, because the shape of the mistakes is the
- * point: an agent that is right about what to approve and wrong about what to
- * turn down is the exact failure a scalar hides.
- * @param orgId
- * @param days
+ * Not from this module's activity stream, which is right for what people did
+ * but wrong for this: it leaves out decisions taken over an API token, and it
+ * holds snoozes, rewrites and undos that decide nothing. Counted from there,
+ * the dashboard and the review card gave one agent two different agreements.
+ * @param orgId - Whose decisions.
+ * @param days - Window, in days.
  */
-export async function getAgentAgreement(orgId: string, days: AdoptionWindow): Promise<Map<string, AdoptionAgentAgreement>> {
-  const since = windowStart(days);
-  // Grouped in SQL, paired in TypeScript: `decisionOutcome` is the one place
-  // that says which triage signals amount to an approval, and a CASE here
-  // would be a second copy of it free to drift.
-  const result = await rows(sql`
-    SELECT agent_slug,
-      event_type,
-      metadata ->> 'suggestedDecision' AS suggested,
-      metadata ->> 'decision'          AS decision,
-      count(*)                         AS occurrences
-    FROM user_activity_event
-    WHERE org_id = ${orgId}
-      AND created_at >= ${since}
-      AND agent_slug IS NOT NULL
-      AND event_type IN ('review.decided', 'review.snoozed')
-      AND metadata ->> 'suggestedDecision' IS NOT NULL
-    GROUP BY agent_slug, event_type, suggested, decision
-  `);
-
-  const byAgent = new Map<string, AdoptionAgentAgreement>();
-  for (const row of result) {
-    const suggested = parseSuggestedDecision(row.suggested);
-    const actual = actualOutcome(String(row.event_type), row.decision);
-    if (!suggested || !actual) {
-      continue;
-    }
-    const agentSlug = String(row.agent_slug);
-    const agreement = byAgent.get(agentSlug) ?? noAgreementYet();
-    const count = num(row.occurrences);
-    const existing = agreement.matrix.find(cell => cell.suggested === suggested && cell.actual === actual);
-    if (existing) {
-      // Two rows can land in one cell: an `approved` and an `edited` decision
-      // are different signals that amount to the same outcome.
-      existing.count += count;
-    } else {
-      agreement.matrix.push({ suggested, actual, count });
-    }
-    agreement.decided += count;
-    if (suggested === actual) {
-      agreement.agreed += count;
-    }
-    byAgent.set(agentSlug, agreement);
-  }
-
-  for (const agreement of byAgent.values()) {
-    agreement.matrix.sort((a, b) => b.count - a.count);
-    agreement.agreementRate = agreement.decided > 0 ? agreement.agreed / agreement.decided : null;
-  }
-  return byAgent;
+async function agreementByAgent(orgId: string, days: AdoptionWindow): Promise<Map<string, AdoptionAgentAgreement>> {
+  const byAgent = await actionAgreementByAgent(orgId, days);
+  return new Map([...byAgent].map(([agentSlug, a]) => [agentSlug, { decided: a.n, agreed: a.agreed, agreementRate: a.agreementRate }]));
 }
 
 /* ------------------------------------------------------------------ */
@@ -732,7 +690,7 @@ function noLabelAgreementYet(): AdoptionAgentLabelAgreement {
 /**
  * How often each agent's own labels survived review, per labelled field.
  *
- * Distinct from `getAgentAgreement`: that one compares a recommendation
+ * Distinct from the agent's `agreement`: that one compares a recommendation
  * against a decision, this one compares a value the agent wrote into the
  * payload against what the reviewer left behind. An agent can be right about
  * every call and wrong about every grouping, and only this reads that.
@@ -797,19 +755,6 @@ export async function getAgentLabelAgreement(orgId: string, days: AdoptionWindow
     agreement.keptRate = agreement.judged > 0 ? agreement.kept / agreement.judged : null;
   }
   return byAgent;
-}
-
-/**
- * What a recorded event amounts to as a decision, or null when it decided
- * nothing and belongs outside the comparison.
- * @param eventType - `review.decided` or `review.snoozed`.
- * @param decision - The `review.decided` decision value; absent on a snooze.
- */
-function actualOutcome(eventType: string, decision: unknown): SuggestedDecision | null {
-  if (eventType === 'review.snoozed') {
-    return 'snooze';
-  }
-  return typeof decision === 'string' ? decisionOutcome(decision) : null;
 }
 
 /* ------------------------------------------------------------------ */
