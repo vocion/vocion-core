@@ -22,7 +22,7 @@ const { db } = await import('@/libs/DB');
 const { actionRunSchema, autonomyPolicySchema, decisionAlignmentSchema, reviewAssignmentSchema, trustRuleSchema, userActivityEventSchema } = await import('@/models/Schema');
 const { registerAction } = await import('@/libs/actions/registry');
 const { decide, recordActionSignal, snooze } = await import('@/services/ReviewService');
-const { actionAgreementByAgent, recordDecision } = await import('@/services/alignment/AlignmentService');
+const { actionAgreementByAgent, recordAskAlignment, recordDecision } = await import('@/services/alignment/AlignmentService');
 const { getAgentDetail, getAgentRows } = await import('./AdoptionService');
 const { eq, sql } = await import('drizzle-orm');
 
@@ -185,6 +185,14 @@ describe('parity with the decision record', () => {
     await ageDecision(await decideAs({ suggestedDecision: 'approve' }, 'reject', REVIEWER), 40); // outside 7 and 30 days
     await snooze(ORG, { kind: 'action', id: await seedRun({ suggestedDecision: 'snooze' }) }, new Date(Date.now() + 86_400_000), REVIEWER);
     await recordActionSignal({ orgId: ORG, runId: await seedRun({ suggestedDecision: 'approve' }), signal: 'rewrite', userId: REVIEWER });
+    // An ask the same agent raised, answered against its advice: a decision
+    // record row, but not an action, so outside this agreement.
+    await recordAskAlignment({
+      ask: { id: 9001, orgId: ORG, kind: 'test.question', agentSlug: SCREENER, options: [{ id: 'yes', recommended: true }, { id: 'no' }] },
+      decision: 'no',
+      note: null,
+      decidedBy: REVIEWER,
+    });
 
     const expected = { 7: { decided: 4, agreed: 3 }, 30: { decided: 4, agreed: 3 }, 90: { decided: 5, agreed: 3 } } as const;
     for (const days of [7, 30, 90] as const) {
