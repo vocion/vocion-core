@@ -50,11 +50,16 @@ Skip, save, snooze, rewrite and regenerate decide nothing, and are not
 evidence. An ask with no recommended option is counted as decided but has
 nothing to agree with.
 
-The adoption dashboard's *agreement* metric deliberately ignores implicit
-recommendations, because it measures the quality of what the agent *said*.
-The ledger deliberately keeps them, labelled, because the autonomy question is
-different: *had this run without you, would you have let it?* An approval
-answers that whether or not the agent spelled out "approve".
+Rows written before silence stopped counting as approval carry an `approve`
+nobody stated, marked `implicit`. They stay in the ledger as evidence that a
+decision happened, and every reader leaves them out of both sides of the
+agreement rate, so the rate measures only what an agent actually recommended.
+
+The adoption dashboard's per-agent *agreement* is read from this ledger too,
+over action decisions in the dashboard's 7, 30 or 90 days
+(`AlignmentService.actionAgreementByAgent`). It counts by the same rule as
+the score below, across all of an agent's action kinds, including decisions
+taken over an API token, and nothing that decided nothing.
 
 ## The score
 
