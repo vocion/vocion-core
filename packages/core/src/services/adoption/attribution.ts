@@ -119,7 +119,9 @@ export function agentSlugFromPrincipal(principal: string | null | undefined): st
  * (edit, rewrite, skip …) this function has no way to express — so that one
  * stamps `suggestedDecision` itself, from the same envelope. Two writers of
  * one event shape: change the metadata here and the other has to move with it,
- * or per-agent agreement silently starts counting one plane and not the other.
+ * or the activity log starts describing one plane differently from the other.
+ * (Per-agent agreement does not read this field; it comes from the decision
+ * record, `decision_alignment`.)
  * The recommendation plumbing below is kept for the day actions route through
  * here, and because a caller passing `kind: 'action'` should behave correctly
  * rather than quietly drop the field.

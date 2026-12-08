@@ -128,11 +128,11 @@ export const ADOPTION_EVENTS = {
       latencyMs: z.number().optional(),
       /**
        * What the agent recommended for this item, copied onto the event as the
-       * decision is recorded. Stamped here rather than read back off the run
-       * later because a re-proposal can change the recommendation, and the
-       * honest comparison is against the advice the reviewer was looking at.
-       * Absent when the agent gave no view — not the same as recommending
-       * approval, and never to be counted as one.
+       * decision is recorded, so the activity log shows the advice the
+       * reviewer was looking at even after a re-proposal changes the run.
+       * Context only: per-agent agreement is counted from the decision record
+       * (`decision_alignment`), never from this field. Absent when the agent
+       * gave no view — not the same as recommending approval.
        */
       suggestedDecision: z.enum(SUGGESTED_DECISIONS).optional(),
       /**
@@ -172,11 +172,10 @@ export const ADOPTION_EVENTS = {
       kind: runKind,
       deferredFor: snoozeHorizon,
       /**
-       * Carried here too, so a snooze the agent itself recommended can be
-       * recognised as agreement. A deferral stays outside the approval rate
-       * for the reason above, but "the agent said come back to this later and
-       * the reviewer did" is a real meeting of minds and belongs in the
-       * agreement matrix.
+       * The agent's recommendation at the time of the snooze, as context in
+       * the activity log. A snooze decides nothing, so it is outside the
+       * agreement as well as the approval rate: agreement is counted from the
+       * decision record (`decision_alignment`), which a snooze never writes.
        */
       suggestedDecision: z.enum(SUGGESTED_DECISIONS).optional(),
     }),

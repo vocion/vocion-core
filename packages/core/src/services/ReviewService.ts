@@ -1387,9 +1387,10 @@ export async function recordActionSignal(opts: { orgId: string; runId: number; s
         kind: 'action',
         decision: SIGNAL_TO_DECISION[opts.signal],
         ...(run?.actionId ? { actionId: run.actionId } : {}),
-        // The recommendation the reviewer was looking at, so agreement can be
-        // read off the event stream without joining back to a run whose
-        // envelope may since have been refreshed.
+        // The recommendation the reviewer was looking at, kept on the event so
+        // the activity log shows the advice as it stood, even after the run's
+        // envelope is refreshed. Agreement is not counted from it: that comes
+        // from the decision record `recordActionAlignment` writes.
         //
         // The second of two places that write this onto `review.decided` —
         // `adoption/attribution.ts`'s `trackReviewDecision` is the other, and
