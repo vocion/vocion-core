@@ -1,0 +1,5 @@
+{
+  "providers": {
+    "zendesk": { "start": "ok", "send": "ok", "close": "ok" }
+  }
+}

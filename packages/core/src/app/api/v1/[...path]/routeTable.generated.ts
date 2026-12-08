@@ -41,6 +41,10 @@ import * as route_learnings__$step__rules__check from '../_routes/learnings/[ste
 import * as route_learnings__$step__rules from '../_routes/learnings/[step]/rules/route';
 import * as route_learnings from '../_routes/learnings/route';
 import * as route_lists from '../_routes/lists/route';
+import * as route_live_chats__$id__end from '../_routes/live-chats/[id]/end/route';
+import * as route_live_chats__$id__messages from '../_routes/live-chats/[id]/messages/route';
+import * as route_live_chats__$id from '../_routes/live-chats/[id]/route';
+import * as route_live_chats from '../_routes/live-chats/route';
 import * as route_live from '../_routes/live/route';
 import * as route_login_apps__$provider from '../_routes/login-apps/[provider]/route';
 import * as route_login_apps from '../_routes/login-apps/route';
@@ -151,6 +155,10 @@ export const V1_ROUTES: readonly V1Route[] = [
   { segments: ['learnings', '[step]', 'rules'], handlers: route_learnings__$step__rules },
   { segments: ['learnings'], handlers: route_learnings },
   { segments: ['lists'], handlers: route_lists },
+  { segments: ['live-chats', '[id]', 'end'], handlers: route_live_chats__$id__end },
+  { segments: ['live-chats', '[id]', 'messages'], handlers: route_live_chats__$id__messages },
+  { segments: ['live-chats', '[id]'], handlers: route_live_chats__$id },
+  { segments: ['live-chats'], handlers: route_live_chats },
   { segments: ['live'], handlers: route_live },
   { segments: ['login-apps', '[provider]'], handlers: route_login_apps__$provider },
   { segments: ['login-apps'], handlers: route_login_apps },

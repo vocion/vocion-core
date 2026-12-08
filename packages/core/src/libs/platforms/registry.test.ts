@@ -510,7 +510,18 @@ describe('connector platforms', () => {
     // the secret authenticates.
     const secrecy = Object.fromEntries(getPlatform('zendesk').fields.map(f => [f.name, f.secret]));
 
-    expect(secrecy).toEqual({ subdomain: false, clientId: false, clientSecret: true });
+    expect(secrecy).toEqual({
+      subdomain: false,
+      clientId: false,
+      clientSecret: true,
+      // Live chat's Conversations API key: ids shown, secrets hidden, all optional.
+      conversationsAppId: false,
+      conversationsKeyId: false,
+      conversationsKeySecret: true,
+      conversationsWebhookSecret: true,
+    });
+    expect(() => validatePlatformCredential('zendesk', { subdomain: 'acme', clientId: 'vocion', clientSecret: 'fixture-secret-0001', conversationsAppId: '../apps' }))
+      .toThrow(/Conversations API app ID/);
     expect(getPlatform('zendesk').connectorSlugs).toEqual(['zendesk']);
     expect(credentialsAreShareable('zendesk')).toBe(true);
     expect(holdsManyCredentials('zendesk')).toBe(false);

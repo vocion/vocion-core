@@ -20,6 +20,7 @@ import { page, userEvent } from 'vitest/browser';
 const list = vi.fn();
 const listPlatforms = vi.fn();
 const revealPlatformKey = vi.fn();
+const createPlatformKey = vi.fn();
 
 vi.mock('@/libs/Orpc', () => ({
   client: {
@@ -28,7 +29,7 @@ vi.mock('@/libs/Orpc', () => ({
       listPlatforms: () => listPlatforms(),
       revealPlatformKey: (input: { tokenId: string }) => revealPlatformKey(input),
       create: vi.fn(),
-      createPlatformKey: vi.fn(),
+      createPlatformKey: (input: unknown) => createPlatformKey(input),
       revoke: vi.fn(),
     },
   },
@@ -41,6 +42,7 @@ beforeEach(() => {
   list.mockReset();
   listPlatforms.mockReset();
   revealPlatformKey.mockReset();
+  createPlatformKey.mockReset();
 });
 
 const VOCION_PLATFORM = {
@@ -234,6 +236,57 @@ describe('saving a second credential for a platform', () => {
 
     await expect.element(page.getByText(/Saving replaces it/)).not.toBeInTheDocument();
     await expect.element(page.getByRole('button', { name: 'Save key' })).toBeVisible();
+  });
+
+  it('does not demand an optional field, and marks it optional with its help', async () => {
+    const zendesk = {
+      ...STRAPI_PLATFORM,
+      id: 'zendesk',
+      label: 'Zendesk',
+      fields: [
+        { name: 'subdomain', label: 'Subdomain', shapeHint: 'is acme', secret: false },
+        { name: 'conversationsKeySecret', label: 'Conversations API key secret', shapeHint: 'is a secret', secret: true, optional: true, help: 'Live chat only.' },
+      ],
+    };
+    list.mockResolvedValue([]);
+    listPlatforms.mockResolvedValue([VOCION_PLATFORM, OPENAI_PLATFORM, STRAPI_PLATFORM, zendesk]);
+    render(<ApiTokensPanel />);
+    await userEvent.click(page.getByRole('button', { name: 'Add credential' }));
+    await userEvent.selectOptions(page.getByLabelText('Platform'), 'zendesk');
+
+    await expect.element(page.getByLabelText('Subdomain')).toBeRequired();
+    await expect.element(page.getByLabelText('Conversations API key secret (optional)')).not.toBeRequired();
+    await expect.element(page.getByText('Live chat only.')).toBeVisible();
+  });
+
+  it('leaves out an optional field typed in and then cleared, or holding only spaces, rather than sending a blank the server refuses', async () => {
+    const zendesk = {
+      ...STRAPI_PLATFORM,
+      id: 'zendesk',
+      label: 'Zendesk',
+      fields: [
+        { name: 'subdomain', label: 'Subdomain', shapeHint: 'is acme', secret: false },
+        { name: 'conversationsKeyId', label: 'Conversations API key ID', shapeHint: 'is a key id', secret: false, optional: true, help: 'Live chat only.' },
+        { name: 'conversationsAppId', label: 'Conversations API app ID', shapeHint: 'is an app id', secret: false, optional: true },
+      ],
+    };
+    list.mockResolvedValue([]);
+    listPlatforms.mockResolvedValue([VOCION_PLATFORM, OPENAI_PLATFORM, STRAPI_PLATFORM, zendesk]);
+    createPlatformKey.mockResolvedValue({ id: 'new' });
+    render(<ApiTokensPanel />);
+    await userEvent.click(page.getByRole('button', { name: 'Add credential' }));
+    await userEvent.selectOptions(page.getByLabelText('Platform'), 'zendesk');
+    await userEvent.fill(page.getByLabelText('Name'), 'Northwind Zendesk');
+    await userEvent.fill(page.getByLabelText('Subdomain'), 'northwind');
+    await userEvent.fill(page.getByLabelText('Conversations API key ID (optional)'), 'x');
+    await userEvent.clear(page.getByLabelText('Conversations API key ID (optional)'));
+    await userEvent.fill(page.getByLabelText('Conversations API app ID (optional)'), '   ');
+
+    await userEvent.click(page.getByRole('button', { name: 'Save key' }));
+
+    await vi.waitFor(() => expect(createPlatformKey).toHaveBeenCalledTimes(1));
+
+    expect(createPlatformKey.mock.calls[0]![0]).toEqual({ name: 'Northwind Zendesk', platform: 'zendesk', values: { subdomain: 'northwind' } });
   });
 
   it('says the name is how connector credentials are told apart', async () => {

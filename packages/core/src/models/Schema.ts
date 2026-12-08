@@ -6213,3 +6213,132 @@ export const ticketHandoffSchema = pgTable(
     index('ticket_handoff_ticket_idx').on(table.orgId, table.sourceSlug, table.ticketId),
   ],
 );
+
+/**
+ * One live chat between an end user and a support rep, carried by a conversation
+ * on a live chat provider (`libs/liveChat/`, Zendesk first) and run by
+ * `services/liveChat/`. The id is ours: a caller holds it, reads state and
+ * messages by it, and the provider only sees it as conversation metadata. Every
+ * read is scoped by `(org_id, caller_id)`, so holding another person's id reads
+ * nothing.
+ *
+ * `state` is `waiting` (a rep was asked for and none has answered yet),
+ * `connected` (a rep has answered), `ended` (the user, a timeout or the rep's
+ * side finished it) or `failed` (it could not be opened, with `last_error`). It is
+ * stored, so a page refresh finds the same chat still waiting. One caller has at
+ * most one open chat per workspace (`live_chat_open_caller_uq`), so a double click
+ * cannot open two tickets, and `idempotency_key` makes a retried start return the
+ * chat it already made.
+ *
+ * Both timeouts are copied onto the row when the chat starts, so the sweep ends
+ * every overdue chat in one statement, and a YAML change applies only to chats
+ * opened after it: a connected chat ends `idle_minutes` after `last_activity_at`
+ * (the last message either way), a waiting one `waiting_minutes` after
+ * `created_at` (ended reason `no_rep`).
+ */
+export const liveChatSchema = pgTable(
+  'live_chat',
+  {
+    id: serial('id').primaryKey(),
+    orgId: text('org_id').notNull(),
+    /** The end user, by the calling app's own id. */
+    callerId: text('caller_id').notNull(),
+    /** Sent by the caller with `start`; a repeat returns the chat it already opened. */
+    idempotencyKey: text('idempotency_key').notNull(),
+    /** The connector kind of the provider that carries the chat, like `zendesk` (`libs/liveChat/registry.ts`). */
+    provider: text('provider').notNull(),
+    /** The source the chat was opened through, so closing it uses that source's credential and settings. */
+    sourceSlug: text('source_slug').notNull(),
+    /** `waiting`, `connected`, `ended` or `failed`. */
+    state: text('state').default('waiting').notNull(),
+    /**
+     * Why it ended: `user`, `idle` (connected and quiet past `idle_minutes`),
+     * `no_rep` (no rep answered within `waiting_minutes`) or `rep` (the rep's
+     * side closed it). Null while open or failed.
+     */
+    endedReason: text('ended_reason'),
+    /** The provider's id for the end user, when the provider has users. */
+    providerUserId: text('provider_user_id'),
+    /** The provider's conversation, once created. */
+    providerConversationId: text('provider_conversation_id'),
+    /**
+     * When the provider finished opening the chat for reps (for Zendesk, control
+     * reached Agent Workspace), so the chat takes messages. Null while the start is
+     * still talking to the provider: a message sent then could reach an automated
+     * responder instead of a rep.
+     */
+    providerOpenedAt: timestamp('provider_opened_at', { mode: 'date' }),
+    /** When a rep first replied, the moment the chat went from `waiting` to `connected`. */
+    firstRepReplyAt: timestamp('first_rep_reply_at', { mode: 'date' }),
+    /** The source's `liveChat.idleMinutes` when the chat started. */
+    idleMinutes: integer('idle_minutes').notNull(),
+    /** The source's `liveChat.waitingMinutes` when the chat started. */
+    waitingMinutes: integer('waiting_minutes').notNull(),
+    /** Why the last attempt failed, when it did. Cleared on success. */
+    lastError: text('last_error'),
+    /** The last message either way; the idle timeout counts from here. */
+    lastActivityAt: timestamp('last_activity_at', { mode: 'date' }).defaultNow().notNull(),
+    createdAt: timestamp('created_at', { mode: 'date' }).defaultNow().notNull(),
+    /** Also when a close on the provider was last tried, which spaces the sweep's retries. */
+    updatedAt: timestamp('updated_at', { mode: 'date' }).defaultNow().notNull(),
+    endedAt: timestamp('ended_at', { mode: 'date' }),
+    /**
+     * When the conversation's close on the provider was settled, with how in
+     * `provider_close_outcome`. Null on an ended or failed chat with a
+     * conversation means the close still has to happen: the sweep retries it,
+     * so a rep is not left answering a chat the user left.
+     */
+    providerClosedAt: timestamp('provider_closed_at', { mode: 'date' }),
+    /**
+     * How the close on the provider settled, kept apart from `ended_reason` (why
+     * our chat ended): `closed` (the provider closed it, or the rep's side did),
+     * `already_gone` (the provider no longer had it), `refused` (the provider
+     * refused in a way it would repeat, so a rep may still hold it) or
+     * `gave_up` (still failing seven days after the chat ended). The last two
+     * are the ones to alert on.
+     */
+    providerCloseOutcome: text('provider_close_outcome'),
+  },
+  table => [
+    uniqueIndex('live_chat_open_caller_uq').on(table.orgId, table.callerId).where(sql`${table.state} in ('waiting', 'connected')`),
+    uniqueIndex('live_chat_idempotency_uq').on(table.orgId, table.callerId, table.idempotencyKey),
+    index('live_chat_conversation_idx').on(table.providerConversationId),
+    // The sweep's three reads (`services/liveChat/sweep.ts`): idle connected
+    // chats, overdue waiting chats, and closes still to make.
+    index('live_chat_connected_activity_idx').on(table.lastActivityAt).where(sql`${table.state} = 'connected'`),
+    index('live_chat_waiting_created_idx').on(table.createdAt).where(sql`${table.state} = 'waiting'`),
+    index('live_chat_unclosed_idx').on(table.updatedAt).where(sql`${table.state} in ('ended', 'failed') and ${table.providerClosedAt} is null and ${table.providerConversationId} is not null`),
+  ],
+);
+
+/**
+ * One message in a live chat, in either direction, in the order the client reads
+ * it (`id` is the cursor). A user message is written `pending` before it is sent,
+ * then `sent` with the provider's message id, or `failed` with the reason. A rep
+ * message arrives by webhook as `received`. The unique key on `(chat_id,
+ * provider_message_id)` is what makes a webhook the provider delivers twice, or
+ * two at once, insert one row: the database decides, not a check in the app.
+ */
+export const liveChatMessageSchema = pgTable(
+  'live_chat_message',
+  {
+    id: serial('id').primaryKey(),
+    chatId: integer('chat_id')
+      .notNull()
+      .references(() => liveChatSchema.id, { onDelete: 'cascade' }),
+    /** `user` or `rep`. */
+    direction: text('direction').notNull(),
+    body: text('body').notNull(),
+    /** `pending`, `sent` or `failed` for a user message; `received` for a rep's. */
+    status: text('status').notNull(),
+    providerMessageId: text('provider_message_id'),
+    lastError: text('last_error'),
+    createdAt: timestamp('created_at', { mode: 'date' }).defaultNow().notNull(),
+  },
+  table => [
+    uniqueIndex('live_chat_message_provider_uq').on(table.chatId, table.providerMessageId).where(sql`${table.providerMessageId} is not null`),
+    index('live_chat_message_chat_idx').on(table.chatId, table.id),
+    // The sweep's read for sends cut off mid-way; only pending rows, so it stays tiny.
+    index('live_chat_message_pending_idx').on(table.createdAt).where(sql`${table.status} = 'pending'`),
+  ],
+);

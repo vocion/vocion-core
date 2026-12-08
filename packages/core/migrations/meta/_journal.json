@@ -1534,6 +1534,13 @@
       "when": 1796100000000,
       "tag": "0237_remove_software_factory",
       "breakpoints": true
+    },
+    {
+      "idx": 238,
+      "version": "7",
+      "when": 1796790000000,
+      "tag": "0238_live_chat",
+      "breakpoints": true
     }
   ]
 }
