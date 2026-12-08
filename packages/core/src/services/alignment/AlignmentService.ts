@@ -21,7 +21,7 @@
  */
 
 import type { ActionSignal } from '@/services/ReviewService';
-import { and, eq, gte, sql } from 'drizzle-orm';
+import { and, eq, gte, isNotNull, sql } from 'drizzle-orm';
 import { policyKeyForRun } from '@/libs/actions/policyKey';
 import { decisionOutcome, parseSuggestedDecision } from '@/libs/actions/suggestedDecision';
 import { db } from '@/libs/DB';
@@ -392,6 +392,46 @@ export async function scoresByKey(orgId: string, window: AlignmentWindow = '30d'
     .where(and(eq(decisionAlignmentSchema.orgId, orgId), since ? gte(decisionAlignmentSchema.decidedAt, since) : undefined))
     .groupBy(decisionAlignmentSchema.subjectKey);
   return new Map(rows.map(r => [r.subjectKey, toScore(r, window)]));
+}
+
+/** One agent's agreement on its action recommendations, over a span of days. */
+export type AgentActionAgreement = {
+  /** Decisions on actions where the agent stated a recommendation. */
+  n: number;
+  /** Of those, how many the person decided the way the agent advised. */
+  agreed: number;
+  /** agreed / n, or null when `n` is 0. Null, never 0 — 0 would read as "always wrong". */
+  agreementRate: number | null;
+};
+
+/**
+ * Agreement per agent on ACTION decisions over the last `days` days of
+ * `decided_at` — the decision record's answer for surfaces windowed in days
+ * rather than by {@link AlignmentWindow}, such as the adoption dashboard's 7,
+ * 30 and 90. Same `n` and `agreed` as every other reader here, so a row with
+ * no recommendation or an implicit one stays outside the rate. Rows with no
+ * agent are left out: there is nobody to attribute them to.
+ * @param orgId - Whose decisions.
+ * @param days - How far back from `now`, in days.
+ * @param now - The window's end.
+ */
+export async function actionAgreementByAgent(orgId: string, days: number, now: Date = new Date()): Promise<Map<string, AgentActionAgreement>> {
+  const since = new Date(now.getTime() - days * 86_400_000);
+  const rows = await db
+    .select({ agentSlug: decisionAlignmentSchema.agentSlug, n: aggregate.n, agreed: aggregate.agreed })
+    .from(decisionAlignmentSchema)
+    .where(and(
+      eq(decisionAlignmentSchema.orgId, orgId),
+      eq(decisionAlignmentSchema.subjectKind, 'action'),
+      isNotNull(decisionAlignmentSchema.agentSlug),
+      gte(decisionAlignmentSchema.decidedAt, since),
+    ))
+    .groupBy(decisionAlignmentSchema.agentSlug);
+  return new Map(rows.map((r) => {
+    const n = Number(r.n);
+    const agreed = Number(r.agreed);
+    return [r.agentSlug!, { n, agreed, agreementRate: n > 0 ? agreed / n : null }];
+  }));
 }
 
 /**

@@ -18,7 +18,7 @@ const { actionRunSchema, askSchema, autonomyPolicySchema, decisionAlignmentSchem
 const { registerAction } = await import('@/libs/actions/registry');
 const { decide } = await import('@/services/ReviewService');
 const { decideAsk, upsertAsk } = await import('@/services/AskService');
-const { agentKeyOf, recordDecision, REINFORCE_EVERY, scoreFor, scoresByAgentAndKey } = await import('@/services/alignment/AlignmentService');
+const { actionAgreementByAgent, agentKeyOf, recordDecision, REINFORCE_EVERY, scoreFor, scoresByAgentAndKey } = await import('@/services/alignment/AlignmentService');
 const { enqueue } = await import('@/services/FeedbackWorkerService');
 const { eq } = await import('drizzle-orm');
 
@@ -244,6 +244,50 @@ describe('scores', () => {
     expect(byAgent.get(agentKeyOf('closer', 'hubspot.update'))).toMatchObject({ n: 3 });
     expect(byAgent.get(agentKeyOf('other-agent', 'hubspot.update'))).toMatchObject({ n: 1, agreementRate: 0 });
     expect(await scoreFor({ orgId: ORG, subjectKey: 'nothing.yet' })).toMatchObject({ n: 0, agreementRate: null });
+  });
+
+  it('reads action agreement per agent over any number of days, with the same exclusions', async () => {
+    const now = new Date('2026-09-15T12:00:00Z');
+    const daysAgo = (d: number) => new Date(now.getTime() - d * 86_400_000);
+    let subjectId = 0;
+    const put = (opts: { agreed?: boolean; at: Date; agentSlug?: string | null; recommended?: string | null; implicit?: boolean; subjectKind?: 'action' | 'ask'; orgId?: string }) => recordDecision({
+      orgId: opts.orgId ?? ORG,
+      subjectKind: opts.subjectKind ?? 'action',
+      subjectKey: opts.subjectKind === 'ask' ? 'ruling' : 'hubspot.update',
+      subjectId: ++subjectId,
+      agentSlug: opts.agentSlug === undefined ? 'closer' : opts.agentSlug,
+      decision: opts.agreed === false ? 'rejected' : 'approved',
+      recommended: opts.recommended === undefined ? 'approve' : opts.recommended,
+      implicit: opts.implicit,
+      outcome: opts.agreed === false ? 'reject' : 'approve',
+      at: opts.at,
+    });
+    await put({ at: daysAgo(1) });
+    await put({ agreed: false, at: daysAgo(5) });
+    await put({ at: daysAgo(20) });
+    await put({ agreed: false, at: daysAgo(80) });
+    await put({ at: daysAgo(120) });
+    // Outside the rate or outside the reader: no recommendation, an implicit
+    // one, an ask, no agent, another org.
+    await put({ at: daysAgo(1), recommended: null });
+    await put({ agreed: false, at: daysAgo(1), implicit: true });
+    await put({ agreed: false, at: daysAgo(1), subjectKind: 'ask' });
+    await put({ agreed: false, at: daysAgo(1), agentSlug: null });
+    await put({ agreed: false, at: daysAgo(1), orgId: 'org_alignment_elsewhere' });
+    await put({ agreed: false, at: daysAgo(2), agentSlug: 'other-agent' });
+
+    const week = await actionAgreementByAgent(ORG, 7, now);
+    const month = await actionAgreementByAgent(ORG, 30, now);
+    const quarter = await actionAgreementByAgent(ORG, 90, now);
+
+    expect(week.get('closer')).toEqual({ n: 2, agreed: 1, agreementRate: 0.5 });
+    expect(month.get('closer')).toMatchObject({ n: 3, agreed: 2 });
+    expect(quarter.get('closer')).toEqual({ n: 4, agreed: 2, agreementRate: 0.5 });
+    expect(week.get('other-agent')).toEqual({ n: 1, agreed: 0, agreementRate: 0 });
+    expect([...week.keys()].sort()).toEqual(['closer', 'other-agent']);
+    // The same numbers the windowed reader gives for the one kind.
+    expect(await scoreFor({ orgId: ORG, subjectKey: 'hubspot.update', agentSlug: 'closer', window: '7d', now })).toMatchObject({ n: 2, agreed: 1 });
+    expect(await actionAgreementByAgent('org_nobody', 30, now)).toEqual(new Map());
   });
 
   it('is idempotent on a re-decided subject', async () => {
