@@ -7,12 +7,11 @@
  * (average confidence). Alongside them sit the plain usage numbers the
  * Adoption page computes, over the same range.
  *
- * Why agreement comes from the alignment ledger and not from the Adoption
- * page's own agreement matrix: `decision_alignment` stores `agreed` and
- * `confidence` on the same row, so both numbers describe exactly the same
- * decisions. The Adoption matrix is read out of the activity event log, a
- * separate pipeline — pairing it with a confidence average from the ledger
- * would let two numbers on one row quietly disagree about what was counted.
+ * Why agreement comes from the alignment ledger: `decision_alignment` stores
+ * `agreed` and `confidence` on the same row, so both numbers describe exactly
+ * the same decisions. The Adoption page reads its per-agent agreement from the
+ * same ledger (`AlignmentService.actionAgreementByAgent`); the activity event
+ * log is a separate pipeline and is never used for agreement.
  *
  * Why rows start from the agent list: the usage query groups over activity
  * events, so an agent nobody has used yet has no row there at all. A client
