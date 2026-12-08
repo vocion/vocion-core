@@ -2,7 +2,9 @@
  * A Zendesk OAuth client, end to end against the real app: the credential form
  * asks for the three values a client credentials grant needs and masks only
  * the secret, a value that could point the server at another host is refused
- * before anything is stored, a saved client never shows its secret again, a
+ * before anything is stored, a saved client never shows its secret again, the
+ * four live chat fields (a Conversations API key and the webhook secret) are
+ * optional with both secrets masked and never shown once saved, a
  * Zendesk source is added with no settings, and Test connection answers an
  * unusable subdomain with a sentence rather than a call.
  *
@@ -27,12 +29,21 @@ const ADMIN = {
 };
 
 const CREDENTIAL_NAME = 'Zendesk Credential Co support';
+const LIVE_CHAT_CREDENTIAL_NAME = 'Zendesk Credential Co live chat';
 
 /** Fixture values only: no Zendesk account has this client. */
 const CLIENT = {
   subdomain: 'acme',
   clientId: 'vocion-e2e-client',
   clientSecret: 'zd-fixture-secret-not-real-7f3a',
+};
+
+/** Fixture values only: no Zendesk account has this Conversations API key or webhook. */
+const LIVE_CHAT = {
+  appId: 'app_e2e0001',
+  keyId: 'key_e2e0001',
+  keySecret: 'zd-conversations-fixture-not-real-91c2',
+  webhookSecret: 'zd-webhook-fixture-not-real-4d8e',
 };
 
 /** Make this spec's admin and workspace, or keep the ones an earlier run made. */
@@ -67,8 +78,11 @@ function createBootstrapAdmin(): void {
   }
 }
 
-/** Revoke the client an earlier run of this spec saved, so "Save key" is offered again. */
-function revokeEarlierRunsClient(): void {
+/**
+ * Revoke a client an earlier run of this spec saved, so "Save key" is offered again.
+ * @param name - The credential's name.
+ */
+function revokeEarlierRunsClient(name: string): void {
   execFileSync(
     'npx',
     [
@@ -81,7 +95,7 @@ function revokeEarlierRunsClient(): void {
       '--platform',
       'zendesk',
       '--name',
-      CREDENTIAL_NAME,
+      name,
     ],
     { stdio: ['ignore', 'inherit', 'pipe'] },
   );
@@ -130,7 +144,8 @@ test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(() => {
   createBootstrapAdmin();
-  revokeEarlierRunsClient();
+  revokeEarlierRunsClient(CREDENTIAL_NAME);
+  revokeEarlierRunsClient(LIVE_CHAT_CREDENTIAL_NAME);
 });
 
 test.beforeEach(async ({ page }) => {
@@ -161,7 +176,7 @@ test.describe('a Zendesk OAuth client', () => {
     await page.getByLabel('Client secret').fill(CLIENT.clientSecret);
     await page.getByRole('button', { name: 'Save key' }).click();
 
-    await expect(page.getByText(/does not look like a valid Subdomain/)).toBeVisible();
+    await expect(page.getByRole('main').getByText(/does not look like a valid Subdomain/)).toBeVisible();
     await expect(page.getByRole('row', { name: /Elsewhere/ })).toHaveCount(0);
   });
 
@@ -184,6 +199,56 @@ test.describe('a Zendesk OAuth client', () => {
 
     await expect(page.getByRole('row', { name: new RegExp(CREDENTIAL_NAME) })).toContainText('…7f3a');
     await expect(page.locator('body')).not.toContainText(CLIENT.clientSecret);
+  });
+});
+
+test.describe('a Zendesk credential for live chat', () => {
+  test('asks for a Conversations API key and the webhook secret as optional fields, with only the two secrets masked', async ({ page }) => {
+    await openZendeskForm(page);
+
+    await expect(page.getByLabel('Conversations API app ID')).toHaveAttribute('type', 'text');
+    await expect(page.getByLabel('Conversations API key ID')).toHaveAttribute('type', 'text');
+    await expect(page.getByLabel('Conversations API key secret')).toHaveAttribute('type', 'password');
+    await expect(page.getByLabel('Conversations webhook secret')).toHaveAttribute('type', 'password');
+  });
+
+  test('is saved with the live chat key and webhook secret, and neither secret is shown again', async ({ page }) => {
+    await openZendeskForm(page);
+    await page.getByLabel('Name').fill(LIVE_CHAT_CREDENTIAL_NAME);
+    await page.getByLabel('Subdomain').fill(CLIENT.subdomain);
+    await page.getByLabel('Client ID').fill(CLIENT.clientId);
+    await page.getByLabel('Client secret').fill(CLIENT.clientSecret);
+    await page.getByLabel('Conversations API app ID').fill(LIVE_CHAT.appId);
+    await page.getByLabel('Conversations API key ID').fill(LIVE_CHAT.keyId);
+    await page.getByLabel('Conversations API key secret').fill(LIVE_CHAT.keySecret);
+    await page.getByLabel('Conversations webhook secret').fill(LIVE_CHAT.webhookSecret);
+    // A workspace holds one Zendesk key, so after the OAuth client above this saves as a replacement, which asks first.
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByRole('button', { name: /^(Save|Replace) key$/ }).click();
+
+    const row = page.getByRole('row', { name: new RegExp(LIVE_CHAT_CREDENTIAL_NAME) });
+
+    await expect(row).toContainText('Active');
+
+    await page.reload();
+
+    await expect(page.getByRole('row', { name: new RegExp(LIVE_CHAT_CREDENTIAL_NAME) })).toContainText('Active');
+    await expect(page.locator('body')).not.toContainText(LIVE_CHAT.keySecret);
+    await expect(page.locator('body')).not.toContainText(LIVE_CHAT.webhookSecret);
+  });
+
+  test('is refused when the app ID could not be a Conversations app, before anything is stored', async ({ page }) => {
+    await openZendeskForm(page);
+    await page.getByLabel('Name').fill('Bad app id');
+    await page.getByLabel('Subdomain').fill(CLIENT.subdomain);
+    await page.getByLabel('Client ID').fill(CLIENT.clientId);
+    await page.getByLabel('Client secret').fill(CLIENT.clientSecret);
+    await page.getByLabel('Conversations API app ID').fill('app 0001/../x');
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByRole('button', { name: /^(Save|Replace) key$/ }).click();
+
+    await expect(page.getByRole('main').getByText(/does not look like a valid Conversations API app ID/)).toBeVisible();
+    await expect(page.getByRole('row', { name: /Bad app id/ })).toHaveCount(0);
   });
 });
 

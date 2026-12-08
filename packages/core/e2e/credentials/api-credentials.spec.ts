@@ -294,7 +294,8 @@ test.describe('validation refuses a key of the wrong shape', () => {
     await page.getByLabel('OpenAI key').fill('hello');
     await page.getByRole('button', { name: 'Save key' }).click();
 
-    await expect(page.getByText(/does not look like a valid OpenAI key/)).toBeVisible();
+    // Scoped to the page: under `next dev` the error overlay repeats the message.
+    await expect(page.getByRole('main').getByText(/does not look like a valid OpenAI key/)).toBeVisible();
     await expect(page.getByRole('cell', { name: 'Bad OpenAI' })).toHaveCount(0);
   });
 
@@ -304,7 +305,7 @@ test.describe('validation refuses a key of the wrong shape', () => {
     await page.getByLabel('Anthropic key').fill(KEYS.openai);
     await page.getByRole('button', { name: 'Save key' }).click();
 
-    await expect(page.getByText(/does not look like a valid Anthropic key/)).toBeVisible();
+    await expect(page.getByRole('main').getByText(/does not look like a valid Anthropic key/)).toBeVisible();
   });
 
   test('rejects a too-short Azure key', async ({ page }) => {
@@ -313,7 +314,7 @@ test.describe('validation refuses a key of the wrong shape', () => {
     await page.getByLabel('Azure OpenAI key').fill('a'.repeat(31));
     await page.getByRole('button', { name: 'Save key' }).click();
 
-    await expect(page.getByText(/does not look like a valid Azure OpenAI key/)).toBeVisible();
+    await expect(page.getByRole('main').getByText(/does not look like a valid Azure OpenAI key/)).toBeVisible();
   });
 
   test('names the offending half of an AWS pair', async ({ page }) => {
@@ -323,7 +324,7 @@ test.describe('validation refuses a key of the wrong shape', () => {
     await page.getByLabel('Secret access key').fill(KEYS.awsSecret);
     await page.getByRole('button', { name: 'Save key' }).click();
 
-    await expect(page.getByText(/does not look like a valid Access key ID/)).toBeVisible();
+    await expect(page.getByRole('main').getByText(/does not look like a valid Access key ID/)).toBeVisible();
   });
 
   test('never echoes the pasted secret back in the error', async ({ page }) => {
@@ -332,7 +333,7 @@ test.describe('validation refuses a key of the wrong shape', () => {
     await page.getByLabel('Azure OpenAI key').fill('sk-ant-super-secret-value');
     await page.getByRole('button', { name: 'Save key' }).click();
 
-    await expect(page.getByText(/does not look like a valid Azure OpenAI key/)).toBeVisible();
+    await expect(page.getByRole('main').getByText(/does not look like a valid Azure OpenAI key/)).toBeVisible();
     await expect(page.locator('body')).not.toContainText('sk-ant-super-secret-value');
   });
 

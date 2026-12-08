@@ -528,8 +528,10 @@ credential stays in the workspace, and the password stays in your file.
 
 An app can hand one of its end users to a human rep for a live chat. The rep
 answers in Zendesk Agent Workspace; the end user never sees Zendesk, and the
-rep never signs in to Vocion. The design and its decisions are in
-`docs/design/zendesk-live-chat.md`; the code is `services/liveChat/liveChat.ts`.
+rep never signs in to Vocion. Zendesk is the first live chat provider; the
+design, which is not tied to Zendesk, is in `docs/design/live-chat.md`, and
+the code is `services/liveChat/` with Zendesk's part in
+`libs/liveChat/zendesk.ts`.
 
 ### Turning it on
 
@@ -539,9 +541,10 @@ rep never signs in to Vocion. The design and its decisions are in
    ([Zendesk](https://support.zendesk.com/hc/en-us/articles/8357757925402)).
    This key is separate from the OAuth client above: the Conversations API
    takes it as HTTP Basic auth, not an OAuth token.
-2. **Save it on the Zendesk credential.** On Connectors, the Zendesk
+2. **Save it on the Zendesk credential.** On API credentials, the Zendesk
    credential has four optional live chat fields: Conversations API app ID,
-   key ID, key secret, and webhook secret.
+   key ID, key secret, and webhook secret. A Zendesk credential without them
+   still saves; live chat then answers `LIVE_CHAT_NOT_CONFIGURED`.
 3. **A webhook.** In the same Admin Center page, add a webhook pointing at
    `https://<your Vocion host>/api/webhooks/live-chat/<workspace id>/<source slug>`
    with the `conversation:message` and `switchboard:releaseControl` triggers.
@@ -557,12 +560,18 @@ rep never signs in to Vocion. The design and its decisions are in
    config:
      liveChat:
        enabled: true
-       idleMinutes: 15 # optional; 5 to 1440, default 15
+       idleMinutes: 15 # optional; 5 to 1440. A connected chat with no message either way this long ends.
+       waitingMinutes: 60 # optional; 5 to 1440. A chat no rep has answered this long after it started ends.
+       concurrency: 5 # optional; 1 to 25. How many closes the sweep sends this source at once.
        retry: # optional; each field has a default in code
          maxAttempts: 3 # 1 to 5
-         baseDelayMs: 500 # first backoff's ceiling
-         maxDelayMs: 4000 # no single wait is longer; a 429 asking for longer is reported, not waited out
+         baseDelayMs: 500 # first backoff's ceiling, 50 to 10000
+         maxDelayMs: 4000 # no single wait is longer, 100 to 30000; a 429 asking for longer is reported, not waited out
    ```
+
+   A block that does not parse (a misspelt field, a value out of range) reads
+   as off, so a broken setting never opens chats. A chat keeps the two windows
+   it was opened with: changing them affects new chats only.
 
 ### The API
 
@@ -573,44 +582,63 @@ can only be read by the caller who started it.
 
 | Call | What it does |
 |---|---|
-| `POST /api/v1/live-chats` `{ caller, idempotencyKey, message? }` | Opens a chat, or returns the one this person already has open, or the one this key made. 201 for new, 200 for existing. `message` is posted only on a new chat; on a 200, send it with `/messages`. 409 `LIVE_CHAT_OFF` or `LIVE_CHAT_NOT_CONFIGURED` when the workspace cannot open one; 502 `ZENDESK_REFUSED` or 503 `ZENDESK_UNAVAILABLE` when Zendesk did not, with the failed chat's id in `details.chatId`. A key keeps its chat even when the start failed, so try again with a new `idempotencyKey`. |
-| `GET /api/v1/live-chats/:id?callerId=&after=` | State and messages after the cursor, in the order they were stored (sort by `id`, not by `createdAt`). Poll this. 404 `CHAT_NOT_FOUND` for a chat this caller did not start. The cursor waits on a message still sending, so a read can repeat a message with its final status: replace messages by `id`. While one is sending, every read starts from it; the sweep marks a message stuck sending for five minutes failed. |
-| `POST /api/v1/live-chats/:id/messages` `{ callerId, text }` | Sends the person's message. 409 `CHAT_NOT_READY` until the chat has reached Agent Workspace; 502 `MESSAGE_NOT_SENT` with the stored message when Zendesk did not take it. |
-| `POST /api/v1/live-chats/:id/end` `{ callerId }` | Ends it and lets Zendesk's side go. |
+| `POST /api/v1/live-chats` `{ caller, idempotencyKey, message? }` | Opens a chat, or returns the one this person already has open, or the one this key made. 201 for new, 200 for existing. `message` is posted only on a new chat; on a 200, send it with `/messages`. 409 `LIVE_CHAT_OFF` or `LIVE_CHAT_NOT_CONFIGURED` when the workspace cannot open one, or `START_IN_PROGRESS` when another start for the same person was being made at that moment (try again); 502 `PROVIDER_REFUSED` or 503 `PROVIDER_UNAVAILABLE` when the support desk did not, with the failed chat's id in `details.chatId`. A key keeps its chat even when the start failed, so try again with a new `idempotencyKey`. |
+| `GET /api/v1/live-chats/:id?callerId=&after=` | State and messages after the cursor, in the order they were stored (sort by `id`, not by `createdAt`). Poll this: it is the only way the app learns a chat ended. 404 `CHAT_NOT_FOUND` for a chat this caller did not start. The cursor waits on a message still sending, so a read can repeat a message with its final status: replace messages by `id`. While one is sending, every read starts from it; the sweep marks a message stuck sending for five minutes failed. |
+| `POST /api/v1/live-chats/:id/messages` `{ callerId, text }` | Sends the person's message. 409 `CHAT_NOT_READY` until the chat has reached Agent Workspace, 409 `CHAT_CLOSED` once it ended, 409 `LIVE_CHAT_NOT_CONFIGURED` when the source's credential no longer has what live chat needs; 404 `CHAT_NOT_FOUND` for a chat this caller did not start; 502 `MESSAGE_NOT_SENT` with the stored message when the support desk did not take it. |
+| `POST /api/v1/live-chats/:id/end` `{ callerId }` | Ends it and asks Zendesk to close the conversation (`releaseControl`; see Limits below). 404 `CHAT_NOT_FOUND` for a chat this caller did not start. |
 
-A chat is `waiting` until a rep's first reply, then `connected`, then `ended`
-(`endedReason` `user`, `idle` or `rep`), or `failed` if it could not be opened.
-A rep's closing reply that arrives up to ten minutes after Zendesk's side let
-the chat go is still shown. Errors are fixed sentences; Zendesk's own words
-go to the server log only.
+A chat is `waiting` until a rep's first reply, then `connected`, then `ended`,
+or `failed` if it could not be opened. `endedReason` says why it ended: `user`
+(the app ended it), `idle` (connected, no message for `idleMinutes`), `no_rep`
+(no rep answered within `waitingMinutes`) or `rep` (Zendesk sent
+`switchboard:releaseControl`, which a rep closing the chat is expected to
+send; see Limits below). The first rep reply's time is stored (`first_rep_reply_at`), so
+reports can measure how long people waited. To count every chat no rep
+answered, count `ended` chats with `first_rep_reply_at` empty, whatever their
+`endedReason`: `no_rep` is only the ones the waiting timeout ended, a person
+who gives up first ends theirs as `user`, and a rep can close one (`rep`)
+without replying. Count `failed` chats on their own line: they never reached
+a rep, so a desk outage shows there and not as unanswered. A chat the rep closed (`rep`) has
+`provider_close_outcome` `closed` without Vocion calling Zendesk, because the
+release came from Zendesk's side. A rep's reply that arrives up to
+ten minutes after the rep closed the chat is still shown. Errors are fixed
+sentences; Zendesk's own words go to the server log only.
 
 ### What runs on its own
 
+The webhook does the rep's side: a rep reply is stored (once, however often
+Zendesk delivers it) and connects a waiting chat, and `switchboard:releaseControl`
+ends the chat as `rep`. Every event in a delivery is applied; a delivery of
+more than 100 events is logged with its size (`live chat webhook: large
+delivery`). Vocion never reads chats back from Zendesk, so a delivery that never
+arrives is not recovered: a reply it carried is not shown, and a chat it
+would have ended ends by the sweep instead.
+
 The `live-chat.sweep` job runs every two minutes on every deployment. It:
 
-- ends chats with no message either way for `idleMinutes`, checked again as
-  it ends one, so a message sent mid-run keeps the chat open;
-- fails a start that has not reached Agent Workspace after five minutes, or
-  after as long as its calls could take under a larger `retry`, and lets its
-  conversation go;
-- reads each open chat back from Zendesk, from a minute after control reached
-  Agent Workspace, to pick up a rep reply a webhook lost, and ends a chat
-  whose conversation Zendesk no longer hands to anyone (as when its ticket
-  closes);
-- retries letting go of an ended or failed chat whose release failed, every
-  ten minutes, giving up seven days after the chat ended;
+- ends connected chats idle past their own `idleMinutes`, and waiting chats no
+  rep answered within their own `waitingMinutes` (`no_rep`);
+- fails a start that has not reached Agent Workspace after 13 minutes (the
+  longest Zendesk's four start calls can take under the most patient `retry`
+  the YAML allows), and closes the conversation it made;
+- closes on Zendesk every chat that ended or failed and is not closed there
+  yet, the ones it just ended included, in the same run;
 - marks failed a message a crash left sending for five minutes.
 
-A chat that ends while its start is still talking to Zendesk is let go again
-once control reaches Agent Workspace. With no chat open the sweep is two
-indexed reads and two indexed updates.
+Closing is the only call the sweep makes to Zendesk. It stays bounded when
+Zendesk is slow or down, and when thousands of chats end at once:
 
-When Zendesk is slow or down the sweep stays bounded: one runs at a time, it
-starts no new Zendesk work after 90 seconds, and a source that fails to answer
-or refuses the key (401, 403) is left alone for the rest of that run. A chat
-whose conversation Zendesk no longer has (404) is ended. Idle chats still end; their release
-waits for a later run. Chats are visited oldest-visited first, so the ones a
-run did not reach go first next time.
+- one sweep runs at a time (a Postgres advisory lock);
+- at most `concurrency` closes go to one source at once (5 by default) and 25
+  across all sources;
+- it starts no new close after 90 seconds; the rest wait for the next run;
+- a source that does not answer, rate limits (429), fails (5xx) or refuses the
+  key (401, 403) gets no more closes that run;
+- a failed close is tried again every ten minutes, and given up
+  (`provider_close_outcome` `gave_up`) seven days after the chat ended;
+- a 404 (`already_gone`) or a 2xx, even one whose body cannot be read, counts
+  as closed; any other 4xx except a timeout (408) is one Zendesk would repeat,
+  so it is recorded as `refused` and not tried again.
 
 ### Limits
 
@@ -618,14 +646,21 @@ run did not reach go first next time.
   after it left, or got a 5xx is marked failed with "may or may not have
   reached the rep", not retried. A message is retried only on a 429 or a
   connection that never opened; calls that are safe to repeat (finding the
-  user, passing and releasing control, reads) are also retried when a
-  connection drops.
+  user, passing and releasing control) are also retried when a connection
+  drops.
 - Rep replies that are not plain text (an image, a file) are not shown yet.
 - The Conversations API calls go only to `https://<subdomain>.zendesk.com/sc/v2/apps/<app id>/`,
   checked after the path is resolved, with redirects refused.
 - The webhook is held to the same per-address limit as `/api/v1` (2,400 a
-  minute) before the secret is checked.
+  minute) before the secret is checked, and refuses a body over 1 MB.
 - Chats and their messages are kept; nothing purges them yet.
+- Two Zendesk behaviors are coded to its documentation and not yet confirmed
+  on a live account: whether Vocion's `releaseControl` closes or solves a human
+  rep's ticket (Zendesk documents that for AI agent tickets only), and whether
+  a rep solving or closing a ticket sends `switchboard:releaseControl` to the
+  webhook. Until they are, `/end` may leave the ticket open for the rep, and a
+  chat a rep closes may end by the timeouts instead. The full list is in
+  `docs/design/live-chat.md`, "Not verified yet".
 
 ### Checking it, turning it off, rolling it back
 
@@ -635,23 +670,30 @@ run did not reach go first next time.
   should print the `*/2 * * * *` schedule. The script prints which of the two
   it used. A schedule that fails to apply is only logged, as
   `could not apply the "live-chat-sweep" schedule`.
-- Worth an alert: `live chat sweep finished with errors` again and again over
-  half an hour. A failing release is tried again only every ten minutes, so
-  its warning does not show on every two-minute run. Its per-chat lines say
-  why: `live chat release on Zendesk skipped` means the source has no usable
-  Conversations API key (fix the credential), and `live chat release on
-  Zendesk failed` quotes Zendesk's answer (a 401 or 403 means the key; a 5xx
-  or no answer means Zendesk). `live chat release on Zendesk given up`, after
-  seven days of failures or at once when Zendesk refuses the release outright,
-  means a rep may still hold that conversation: close its ticket in Zendesk.
+- Each run that did anything logs one line, `live chat sweep`, with what it
+  ended, how many closes it owed and made, how long they took
+  (`closeMedianMs`, `closeLongestMs`), how many Zendesk rate limited
+  (`rateLimited`) and how many it left for the next run (`closesDeferred`).
+  A `closesDeferred` that stays high run after run means closes are falling
+  behind.
+- Worth an alert: `live chat sweep finished with close failures` again and
+  again over half an hour. The per-chat lines say why: `live chat closes
+  skipped: the source has no usable credential` means the Conversations API
+  key is missing or wrong on the credential (fix it there), and `live chat
+  close on the provider failed; the sweep will retry` quotes Zendesk's answer
+  (a 401 or 403 means the key; a 5xx or no answer means Zendesk). `live chat
+  close refused by the provider` and `live chat closes on the provider given
+  up after seven days` mean a rep may still hold that conversation: close its
+  ticket in Zendesk.
 - Also worth an alert: `live chat webhook refused` again and again means the
-  webhook secret saved on the credential does not match the one Zendesk
-  sends; save Zendesk's again. Until then rep replies reach the app only when
-  the sweep reads them, so chats still work, more slowly, and nothing else
-  shows it. `live chat webhook could not be checked` means the credential
-  could not be read, and Zendesk is answered 503.
+  delivery was answered 401: the webhook secret saved on the credential does
+  not match the one Zendesk sends, or the source's credential is missing or
+  cannot be read. Save Zendesk's secret again, or fix the credential. Until
+  then no rep reply reaches the app, and a waiting chat ends as `no_rep`.
+  `live chat webhook could not be checked` means something else failed while
+  checking it (the database, for one), and Zendesk is answered 503.
 - `liveChat.enabled: false` stops new chats. Open ones still end, by the
-  person, the rep or the idle sweep.
+  person, the rep or the sweep, and are still closed on Zendesk.
 - Before reverting this feature's code, run
   `npm run durable:schedule -- remove live-chat-sweep`. The schedule is kept
   in the durable store, and a build without the `live-chat.sweep` job fails

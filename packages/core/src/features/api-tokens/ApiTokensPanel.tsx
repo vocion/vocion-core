@@ -100,6 +100,10 @@ type PlatformField = {
   shapeHint: string;
   /** A non-secret field (an AWS access key id) is shown back in full. */
   secret: boolean;
+  /** A credential is complete without it, like Zendesk's live chat key: the form must not demand it. */
+  optional?: boolean;
+  /** One line saying what the field is for, when the registry has one. */
+  help?: string | null;
 };
 
 /** The platform selected by default, and the only one Vocion mints itself. */
@@ -136,6 +140,33 @@ function tokenState(token: TokenSummary): TokenState {
  */
 function liveKeyFor(tokens: TokenSummary[], platformId: string): TokenSummary | undefined {
   return tokens.find(token => token.platform === platformId && tokenState(token) === 'active');
+}
+
+/**
+ * The field values worth sending: a field left blank, or typed in and then
+ * cleared, is left out, so an optional field the person did not fill reads as
+ * not given rather than as an empty value the server refuses.
+ * @param values - What the form holds, by field name.
+ */
+function filledValuesOf(values: Record<string, string>): Record<string, string> {
+  const filled: Record<string, string> = {};
+  for (const [name, value] of Object.entries(values)) {
+    if (value.trim() !== '') {
+      filled[name] = value;
+    }
+  }
+  return filled;
+}
+
+/**
+ * The ids of the lines that describe a field's input (its help, when it has
+ * one, then its expected shape), so a screen reader reads them with it.
+ * @param field - The field.
+ */
+function fieldDescriptionIdsOf(field: PlatformField): string {
+  const ids = field.help ? [`platform-field-${field.name}-help`] : [];
+  ids.push(`platform-field-${field.name}-shape`);
+  return ids.join(' ');
 }
 
 /**
@@ -641,7 +672,7 @@ export function ApiTokensPanel() {
         setFresh({ id: created.id, token: created.token, name: created.name });
       } else {
         // No expiry: the platform that issued the key owns its lifetime.
-        await client.apiTokens.createPlatformKey({ name, platform: platformId, values: fieldValues });
+        await client.apiTokens.createPlatformKey({ name, platform: platformId, values: filledValuesOf(fieldValues) });
       }
       resetForm();
       await refresh();
@@ -896,7 +927,16 @@ export function ApiTokensPanel() {
 
               {(selectedPlatform?.fields ?? []).map(field => (
                 <div key={field.name} className="space-y-2">
-                  <Label htmlFor={`platform-field-${field.name}`}>{field.label}</Label>
+                  <Label htmlFor={`platform-field-${field.name}`}>
+                    {field.label}
+                    {field.optional
+                      // The space is in the text, not a margin, so a screen reader hears "secret (optional)".
+                      ? <span className="font-normal text-muted-foreground"> (optional)</span>
+                      : null}
+                  </Label>
+                  {field.help
+                    ? <p id={`platform-field-${field.name}-help`} className="text-xs text-muted-foreground">{field.help}</p>
+                    : null}
                   <Input
                     id={`platform-field-${field.name}`}
                     type={field.secret ? 'password' : 'text'}
@@ -905,9 +945,10 @@ export function ApiTokensPanel() {
                     placeholder={field.secret ? 'Paste the value' : field.shapeHint}
                     autoComplete="off"
                     spellCheck={false}
-                    required
+                    required={!field.optional}
+                    aria-describedby={fieldDescriptionIdsOf(field)}
                   />
-                  <p className="text-xs text-muted-foreground">
+                  <p id={`platform-field-${field.name}-shape`} className="text-xs text-muted-foreground">
                     {field.secret
                       ? `Expected shape: ${field.shapeHint}. Stored encrypted — after saving, only the last four characters are ever shown.`
                       : `Expected shape: ${field.shapeHint}. Not a secret, so this one stays readable.`}

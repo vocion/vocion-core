@@ -1,0 +1,164 @@
+/**
+ * What every part of live chat shares: the chat row and its states, the errors
+ * callers see, ending a chat, and what a log line may say about a failure.
+ * The parts are `liveChat.ts` (start, send, end, read), `webhook.ts` (rep
+ * replies and the rep closing a chat), `sweep.ts` (timeouts and closes still to
+ * make) and `close.ts` (closing a conversation on its provider). The design is
+ * in `docs/design/live-chat.md`.
+ */
+import type { LiveChatFailure, LiveChatHttpDeps } from '@/libs/liveChat/types';
+import { and, eq, inArray } from 'drizzle-orm';
+import { db } from '@/libs/DB';
+import { liveChatSchema } from '@/models/Schema';
+
+export type LiveChatState = 'waiting' | 'connected' | 'ended' | 'failed';
+/** Why a chat ended: the user ended it, it went quiet (`idle`), no rep answered in time (`no_rep`), or the rep's side closed it. */
+export type LiveChatEndedReason = 'user' | 'idle' | 'no_rep' | 'rep';
+/** How a close on the provider settled (`live_chat.provider_close_outcome`). */
+export type ProviderCloseOutcome = 'closed' | 'already_gone' | 'refused' | 'gave_up';
+
+/** The states a chat is still open in. */
+export const OPEN_STATES = ['waiting', 'connected'] as const;
+/** The states a chat may still need its conversation closed in. */
+export const CLOSED_STATES = ['ended', 'failed'] as const;
+
+export type ChatRow = typeof liveChatSchema.$inferSelect;
+
+/** The network and clocks, injected in tests. */
+export type LiveChatDeps = {
+  /** The network a provider's calls use. */
+  http?: LiveChatHttpDeps;
+  /** The time stamped on rows and measured against windows. */
+  now?: () => Date;
+  /** Milliseconds for the sweep's time budget and its close timings; `Date.now` by default. */
+  wallClock?: () => number;
+};
+
+export type LiveChatErrorCode
+  /** The workspace has no live chat source with `liveChat.enabled`. */
+  = | 'LIVE_CHAT_OFF'
+  /** Live chat is on but the source's credential lacks what its provider needs. */
+    | 'LIVE_CHAT_NOT_CONFIGURED'
+  /** No chat with this id for this caller in this workspace. */
+    | 'CHAT_NOT_FOUND'
+  /** The chat has ended or failed. */
+    | 'CHAT_CLOSED'
+  /** Another start for the same person was being made at the same moment; the provider was not called. Try again. */
+    | 'START_IN_PROGRESS'
+  /** The chat is still being opened on the provider. */
+    | 'CHAT_NOT_READY'
+  /** The support desk could not be reached, timed out, failed or rate limited. */
+    | 'PROVIDER_UNAVAILABLE'
+  /** The support desk refused the call. */
+    | 'PROVIDER_REFUSED';
+
+/** A live chat failure, with a sentence a person can read and the chat it concerns, when there is one. */
+export class LiveChatError extends Error {
+  readonly code: LiveChatErrorCode;
+  readonly chatId: number | null;
+  constructor(code: LiveChatErrorCode, message: string, chatId: number | null = null) {
+    super(message);
+    this.name = 'LiveChatError';
+    this.code = code;
+    this.chatId = chatId;
+  }
+}
+
+/** The HTTP status each failure answers with on `/api/v1/live-chats`. */
+const HTTP_STATUS_BY_CODE: Record<LiveChatErrorCode, number> = {
+  LIVE_CHAT_OFF: 409,
+  LIVE_CHAT_NOT_CONFIGURED: 409,
+  CHAT_NOT_FOUND: 404,
+  CHAT_CLOSED: 409,
+  CHAT_NOT_READY: 409,
+  START_IN_PROGRESS: 409,
+  PROVIDER_UNAVAILABLE: 503,
+  PROVIDER_REFUSED: 502,
+};
+
+/**
+ * The HTTP status for a live chat failure.
+ * @param code - The failure.
+ */
+export function liveChatHttpStatus(code: LiveChatErrorCode): number {
+  return HTTP_STATUS_BY_CODE[code];
+}
+
+/**
+ * End an open chat, or do nothing if it is not open. Returns the ended row, or
+ * null when another path ended it first.
+ * @param chatId - The chat.
+ * @param reason - Why.
+ * @param now - The time to stamp.
+ * @param closedOnProvider - Set when the provider's side is already closed, so the sweep has nothing left to close.
+ */
+export async function endChat(chatId: number, reason: LiveChatEndedReason, now: Date, closedOnProvider?: ProviderCloseOutcome): Promise<ChatRow | null> {
+  const [ended] = await db.update(liveChatSchema)
+    .set({
+      state: 'ended',
+      endedReason: reason,
+      endedAt: now,
+      updatedAt: now,
+      ...(closedOnProvider ? { providerClosedAt: now, providerCloseOutcome: closedOnProvider } : {}),
+    })
+    .where(and(eq(liveChatSchema.id, chatId), inArray(liveChatSchema.state, [...OPEN_STATES])))
+    .returning();
+  return ended ?? null;
+}
+
+/**
+ * A chat by id, unscoped: only for rows this module already holds.
+ * @param chatId - Our chat id.
+ */
+export async function chatById(chatId: number): Promise<ChatRow | null> {
+  const [chat] = await db.select().from(liveChatSchema).where(eq(liveChatSchema.id, chatId)).limit(1);
+  return chat ?? null;
+}
+
+/**
+ * Whether a state is open.
+ * @param state - The stored state.
+ */
+export function isOpen(state: string): boolean {
+  return (OPEN_STATES as readonly string[]).includes(state);
+}
+
+/**
+ * Now, from the injected clock when there is one.
+ * @param deps - Injected for tests.
+ */
+export function nowOf(deps: LiveChatDeps): Date {
+  return deps.now ? deps.now() : new Date();
+}
+
+/**
+ * What a log line says about a failure. A provider's own words come from its
+ * `failureOf` (with secrets blanked out); this module's errors are written for
+ * a person. Anything else, a database error above all, can carry a query's
+ * parameters, which hold people's messages and ids, so only its name and code
+ * are kept.
+ * @param err - What was thrown.
+ * @param failure - The provider's reading of it, when a provider call threw it.
+ */
+export function liveChatLogDetail(err: unknown, failure?: LiveChatFailure): string {
+  if (failure?.logDetail) {
+    return failure.logDetail;
+  }
+  if (err instanceof LiveChatError) {
+    return err.message;
+  }
+  if (!(err instanceof Error)) {
+    return 'a non-Error value was thrown';
+  }
+  const code = codeFieldOf(err) ?? codeFieldOf(err.cause);
+  return code ? `${err.name} (${code})` : err.name;
+}
+
+/**
+ * An error's `code`, like a Postgres SQLSTATE or a Node errno name.
+ * @param value - An error, or its cause.
+ */
+function codeFieldOf(value: unknown): string | null {
+  const code = (value as { code?: unknown } | null | undefined)?.code;
+  return typeof code === 'string' || typeof code === 'number' ? String(code) : null;
+}

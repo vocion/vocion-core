@@ -1,16 +1,21 @@
 import { NextResponse } from 'next/server';
-import { getLiveChat, LiveChatError, liveChatHttpStatus, MAX_LIVE_CHAT_ID, MAX_LIVE_CHAT_PAGE } from '@/services/liveChat/liveChat';
+import { LiveChatError, liveChatHttpStatus } from '@/services/liveChat/chats';
+import { getLiveChat, MAX_LIVE_CHAT_ID, MAX_LIVE_CHAT_PAGE } from '@/services/liveChat/liveChat';
 import { authApi, isErrorResponse, jsonError, readIdParam } from '../../_shared';
 
 /**
  * GET /api/v1/live-chats/[id]?callerId=…&after=…
  *
  * A live chat's state and its messages, in the order they were stored (by
- * `id`; a rep reply the sweep recovers late keeps Zendesk's time in
- * `createdAt`, so sort by `id`, not by time): what the app polls while
- * the person waits for, then talks to, a rep. `state` is `waiting` (no rep has
- * answered yet), `connected`, `ended` (with `endedReason` `user`, `idle` or
- * `rep`) or `failed` (with `error`). Pass the `cursor` from one read as `after`
+ * `id`; a rep reply keeps the support desk's own time in `createdAt`, so sort
+ * by `id`, not by time): what the app polls while the person waits for, then
+ * talks to, a rep. Polling is the only way the app learns a rep replied or the
+ * chat ended; nothing calls it back. `state` is `waiting` (no rep has answered
+ * yet), `connected` (a rep has), `ended` or `failed` (with `error`).
+ * `endedReason` says why a chat ended: `user` (the person ended it), `idle`
+ * (connected, and no message either way for the source's `liveChat.idleMinutes`,
+ * 15 by default), `no_rep` (no rep answered within `liveChat.waitingMinutes`,
+ * 60 by default) or `rep` (the rep closed it). Pass the `cursor` from one read as `after`
  * on the next to get only newer messages. The cursor never moves past a message
  * still `pending`, so a read can repeat a message already seen, with its final
  * status: replace it by `id`. A chat belongs to the person who

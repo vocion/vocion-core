@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { endLiveChat, LiveChatError, liveChatHttpStatus } from '@/services/liveChat/liveChat';
+import { LiveChatError, liveChatHttpStatus } from '@/services/liveChat/chats';
+import { endLiveChat } from '@/services/liveChat/liveChat';
 import { authApi, isErrorResponse, jsonError, readIdParam, readJsonBody } from '../../../_shared';
 
 const EndBody = z.object({ callerId: z.string().trim().min(1).max(200) });
@@ -9,8 +10,11 @@ const EndBody = z.object({ callerId: z.string().trim().min(1).max(200) });
  * POST /api/v1/live-chats/[id]/end  { callerId }
  *
  * The person ends the chat, whether a rep has answered yet or not. The chat
- * ends at once, and the Zendesk side is let go so no rep goes on answering
- * it; if Zendesk cannot be reached for that, the live chat sweep retries it.
+ * ends at once (`endedReason: user`), and Vocion asks the support desk to close
+ * its conversation so no rep goes on answering it (Zendesk: `releaseControl`;
+ * whether that closes a human rep's ticket is not verified yet, see
+ * `docs/design/live-chat.md`); if the desk cannot be reached for that, the live
+ * chat sweep retries the close.
  * Ending a chat that has already ended changes nothing. Answers `{ chat }`.
  * A chat this caller did not start, or an id that names no chat, answers 404
  * `CHAT_NOT_FOUND`; a missing `callerId`, 400 `VALIDATION_FAILED`.

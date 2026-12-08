@@ -1,0 +1,77 @@
+#!/usr/bin/env tsx
+/**
+ * Seed the live chat e2e: one workspace with a Zendesk source that has live
+ * chat on, its credential stored through the real vault (a fictional
+ * Conversations API key and webhook secret), and an API token. Earlier runs'
+ * workspace is removed first, so every run starts with no chats.
+ *
+ * Prints one JSON line on stdout, `{ orgId, token }`; everything else goes to
+ * stderr.
+ *
+ * The credential is encrypted here and decrypted by the server, so both must
+ * use the same `VOCION_CREDENTIAL_VAULT_KEY`; the spec passes the key
+ * playwright.config.ts gives the server.
+ *
+ * Run by e2e/live-chat/live-chat-api.spec.ts; on its own:
+ *   npx dotenv -c -- npx tsx e2e/live-chat/support/seed-live-chat-fixtures.ts
+ */
+import process from 'node:process';
+import { eq } from 'drizzle-orm';
+import { db } from '@/libs/DB';
+import { knowledgeSourceSchema, liveChatSchema, projectSchema, tenantAccountSchema } from '@/models/Schema';
+import { issueToken } from '@/services/ApiTokenService';
+import { storeCredentialForSource } from '@/services/SourceCredentialService';
+import 'dotenv/config';
+
+const ACCOUNT_SLUG = 'e2e-live-chat';
+const PROJECT_SLUG = 'e2e-live-chat';
+
+/** Fixture values only: no Zendesk account has this key or webhook. Matches WEBHOOK_SECRET in the spec. */
+const CREDENTIAL = {
+  subdomain: 'acme',
+  clientId: 'vocion-e2e-live-chat',
+  clientSecret: 'zd-fixture-secret-not-real-e2e1',
+  conversationsAppId: 'app_e2e0002',
+  conversationsKeyId: 'key_e2e0002',
+  conversationsKeySecret: 'zd-conversations-fixture-not-real-e2e2',
+  conversationsWebhookSecret: 'zd-webhook-fixture-not-real-e2e3',
+};
+
+/** Remove the workspace an earlier run made, chats and all. */
+async function removeEarlierRun(): Promise<void> {
+  const [existing] = await db.select({ id: projectSchema.id }).from(projectSchema).where(eq(projectSchema.slug, PROJECT_SLUG)).limit(1);
+  if (existing) {
+    await db.delete(liveChatSchema).where(eq(liveChatSchema.orgId, existing.id));
+    await db.delete(knowledgeSourceSchema).where(eq(knowledgeSourceSchema.orgId, existing.id));
+    await db.delete(projectSchema).where(eq(projectSchema.id, existing.id));
+  }
+  await db.delete(tenantAccountSchema).where(eq(tenantAccountSchema.slug, ACCOUNT_SLUG));
+}
+
+/** Make the workspace and its Zendesk source, and store the source's credential. */
+async function createWorkspace(): Promise<string> {
+  const stamp = Date.now();
+  const accountId = `acct-e2e-live-chat-${stamp}`;
+  const orgId = `proj-e2e-live-chat-${stamp}`;
+  await db.insert(tenantAccountSchema).values({ id: accountId, name: 'E2E Live Chat', slug: ACCOUNT_SLUG });
+  await db.insert(projectSchema).values({ id: orgId, accountId, slug: PROJECT_SLUG, name: 'E2E Live Chat' });
+  await db.insert(knowledgeSourceSchema).values({ orgId, slug: 'zendesk', kind: 'zendesk', configJson: { liveChat: { enabled: true } } });
+  await storeCredentialForSource({ orgId, sourceSlug: 'zendesk', raw: CREDENTIAL, displayName: 'E2E live chat Zendesk' });
+  return orgId;
+}
+
+async function main(): Promise<void> {
+  await removeEarlierRun();
+  const orgId = await createWorkspace();
+  console.error(`[seed-live-chat-fixtures] workspace ${orgId}`);
+  const token = await issueToken({ orgId, name: 'e2e live chat', role: 'admin', createdBy: 'e2e-seed-live-chat-fixtures' });
+  // process.stdout.write, not console.log: the repo's lint allows only console.warn/error, and both write to stderr.
+  process.stdout.write(`${JSON.stringify({ orgId, token: token.token })}\n`);
+}
+
+main()
+  .then(() => process.exit(0))
+  .catch((err) => {
+    console.error('[seed-live-chat-fixtures] failed:', err instanceof Error ? err.stack ?? err.message : err);
+    process.exit(1);
+  });

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { LiveChatError, liveChatHttpStatus, MAX_LIVE_CHAT_MESSAGE_CHARS, sendLiveChatMessage } from '@/services/liveChat/liveChat';
+import { LiveChatError, liveChatHttpStatus } from '@/services/liveChat/chats';
+import { MAX_LIVE_CHAT_MESSAGE_CHARS, NOT_SENT_SENTENCE, sendLiveChatMessage } from '@/services/liveChat/liveChat';
 import { authApi, isErrorResponse, jsonError, readIdParam, readJsonBody } from '../../../_shared';
 
 const SendBody = z.object({
@@ -13,13 +14,13 @@ const SendBody = z.object({
  *
  * Send the person's message to the rep. The message is stored before it is
  * sent, so it is in the next read either way. Answers 201 with `{ message }`
- * when Zendesk took it. When Zendesk did not, answers 502 `MESSAGE_NOT_SENT`
+ * when the support desk took it. When it did not, answers 502 `MESSAGE_NOT_SENT`
  * with the stored message (`status: failed` and its `error`) in
  * `details.message`; a send that timed out is not retried, because the rep
  * would see it twice, so its error says it may still have arrived. A chat that
- * has ended answers 409 `CHAT_CLOSED`; one still being handed to Agent
- * Workspace answers 409 `CHAT_NOT_READY` (try again in a moment); one whose
- * source has lost its Conversations API key answers 409
+ * has ended answers 409 `CHAT_CLOSED`; one still being opened for reps
+ * answers 409 `CHAT_NOT_READY` (try again in a moment); one whose source's
+ * credential no longer has what live chat needs answers 409
  * `LIVE_CHAT_NOT_CONFIGURED`. A chat this caller did not start, or an id that
  * names no chat, answers 404 `CHAT_NOT_FOUND`; a bad body, 400
  * `VALIDATION_FAILED`.
@@ -48,7 +49,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   try {
     const message = await sendLiveChatMessage({ orgId: caller.orgId, callerId: parsed.data.callerId, chatId: id, text: parsed.data.text });
     if (message.status === 'failed') {
-      return jsonError('MESSAGE_NOT_SENT', message.error ?? 'Zendesk did not take the message.', 502, { message });
+      return jsonError('MESSAGE_NOT_SENT', message.error ?? NOT_SENT_SENTENCE, 502, { message });
     }
     return NextResponse.json({ message }, { status: 201 });
   } catch (err) {

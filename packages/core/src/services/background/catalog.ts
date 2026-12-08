@@ -247,11 +247,11 @@ defineJob<import('@/services/inbox/handBack').HandBackInput>(JOB.askHandBack, as
   return runHandBack(input);
 }, { retry: { attempts: 2, intervalSeconds: 30, backoff: 2 } });
 
-// Live chat with a human rep (`services/liveChat/liveChat.ts`): ends idle chats, fails starts that
-// never finished, recovers rep replies a webhook lost, and retries letting Zendesk's side go.
+// Live chat with a human rep (`services/liveChat/sweep.ts`): ends idle and unanswered chats in bulk,
+// fails starts that never finished, and closes ended chats on their provider. Never polls a provider.
 // Not retried: every change is a conditional update, and the next tick is two minutes away.
 defineJob(JOB.liveChatSweep, async () => {
-  const { runLiveChatSweep } = await import('@/services/liveChat/liveChat');
+  const { runLiveChatSweep } = await import('@/services/liveChat/sweep');
   return runLiveChatSweep();
 });
 

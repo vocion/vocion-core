@@ -16,9 +16,9 @@ import type { SourceConnector, SourceContext } from './types';
 import type { ZendeskCredentials, ZendeskDeps, ZendeskScope } from '@/libs/zendesk/client';
 import type { IngestDoc } from '@/services/IngestionService';
 import { z } from 'zod';
+import { liveChatSettingsSchema } from '@/libs/liveChat/settings';
 import { getZendeskToken, zendeskCredentialsFrom, ZendeskError, zendeskRequest } from '@/libs/zendesk/client';
 import { zendeskHelpCenterSettingsSchema } from '@/libs/zendesk/helpCenterSettings';
-import { zendeskLiveChatSettingsSchema } from '@/libs/zendesk/liveChatSettings';
 import { zendeskTicketSettingsSchema } from '@/libs/zendesk/ticketSettings';
 import { InspectInputError } from './inspect';
 
@@ -32,8 +32,8 @@ export const zendeskConfigSchema = z.object({
   helpCenter: zendeskHelpCenterSettingsSchema.optional(),
   /** How a hand-off ticket is tagged and titled (`libs/zendesk/ticketSettings.ts`). Without it, `zendesk.create_ticket` refuses to run. */
   tickets: zendeskTicketSettingsSchema.optional(),
-  /** Live chat with a human rep (`libs/zendesk/liveChatSettings.ts`). Without it, or with `enabled: false`, a start is refused. */
-  liveChat: zendeskLiveChatSettingsSchema.optional(),
+  /** Live chat with a human rep (`libs/liveChat/settings.ts`, provider `libs/liveChat/zendesk.ts`). Without it, or with `enabled: false`, a start is refused. */
+  liveChat: liveChatSettingsSchema.optional(),
 });
 
 /** What Test connection asks for: enough to read which user the client acts as. */

@@ -1,7 +1,9 @@
 /**
  * Zendesk Conversations API client (Sunshine Conversations v2) — the calls a
  * live chat makes: find or make the end user, open their conversation, hand it
- * to Agent Workspace, post their messages, read it back, and let it go.
+ * to Agent Workspace, post their messages, and let it go. The live chat
+ * provider in `libs/liveChat/zendesk.ts` is the only caller; it puts these
+ * calls behind the provider interface the rest of Vocion uses.
  *
  * Why a second client beside `client.ts`: the Conversations API does not take
  * the OAuth token the Support API does. It authenticates with an app-scoped API
@@ -14,7 +16,7 @@
  * Conversations API, which shows the App ID, Key ID and secret once
  * (support.zendesk.com/hc/en-us/articles/8357757925402).
  *
- * Retries, decided for AG-3688 (`docs/design/zendesk-live-chat.md`):
+ * Retries, decided for AG-3688 (`docs/design/live-chat.md`):
  *   - Only a 429 and a connection error are retried, with exponential backoff
  *     and full jitter. A 429's Retry-After wins when Zendesk sends one, unless
  *     it asks for longer than `maxDelayMs`: then the 429 is reported rather
@@ -26,7 +28,7 @@
  *     that was refused, or a name that did not resolve, never left this
  *     machine, so those are retried for every request.
  *   - The policy has defaults here; a source's `liveChat.retry` settings can
- *     override them (`liveChatSettings.ts`).
+ *     override them (`libs/liveChat/settings.ts`).
  *
  * Every call goes to `https://{subdomain}.zendesk.com/sc/v2/apps/{appId}/` and
  * nowhere else: the subdomain is one DNS label (`normalizeZendeskSubdomain`),
@@ -69,7 +71,16 @@ export type ConversationsDeps = {
   sleep?: (ms: number) => Promise<void>;
   /** A number in [0, 1), for jitter. */
   random?: () => number;
+  /** When given, counts every 429 answer, the ones retried inside a call included. */
+  rateLimits?: RateLimitTally;
 };
+
+/**
+ * A running count of 429 answers. A 429 that a retry gets past never reaches
+ * the caller as an error, so this is the only place it can be counted; the
+ * live chat sweep reads it to tune its concurrency caps.
+ */
+export type RateLimitTally = { answered: number };
 
 /** One call, by its path under the app. */
 type ConversationsRequest = {
@@ -216,6 +227,9 @@ export async function conversationsRequest(
         null,
         !neverSent,
       );
+    }
+    if (response.status === 429 && deps.rateLimits) {
+      deps.rateLimits.answered += 1;
     }
     const askedWaitMs = response.status === 429 ? retryAfterMs(response.headers) : null;
     if (response.status === 429 && !isLastAttempt && (askedWaitMs === null || askedWaitMs <= retry.maxDelayMs)) {
@@ -497,7 +511,7 @@ export async function passControl(
  * Workspace. Clearing it twice leaves it cleared, so this is replay-safe.
  * Whether this also solves the Agent Workspace ticket is not documented for
  * human-agent tickets and must be checked on a real account
- * (`docs/design/zendesk-live-chat.md`, Not verified yet).
+ * (`docs/design/live-chat.md`, Not verified yet).
  * @param credentials - The key.
  * @param conversationId - The conversation.
  * @param metadata - Carried on the `switchboard:releaseControl` webhook.
@@ -597,93 +611,9 @@ export function messageFrom(raw: unknown): ConversationsMessage | null {
  * anything our own integration posts, and automated business messages from
  * other sources. The `source.type` value is the switchboard integration's name
  * as Zendesk documents it; that Agent Workspace replies carry exactly this
- * value is listed for the spike in `docs/design/zendesk-live-chat.md`.
+ * value is listed for the spike in `docs/design/live-chat.md`.
  * @param message - The message.
  */
 export function isRepReply(message: ConversationsMessage): boolean {
   return message.authorType === 'business' && message.sourceType === AGENT_WORKSPACE_SWITCHBOARD && message.text !== null;
-}
-
-/**
- * The conversation's latest messages, oldest first, for the reconcile sweep.
- * Reads one page; the sweep runs often enough that a lost webhook's message is
- * still on it.
- * @param credentials - The key.
- * @param conversationId - The conversation.
- * @param deps - Injected for tests.
- * @param retry - The retry policy.
- */
-export async function listRecentMessages(
-  credentials: ConversationsCredentials,
-  conversationId: string,
-  deps?: ConversationsDeps,
-  retry?: ConversationsRetryPolicy,
-): Promise<ConversationsMessage[]> {
-  const answer = await conversationsRequest(credentials, {
-    path: `/conversations/${encodeURIComponent(conversationId)}/messages`,
-    method: 'GET',
-    replaySafe: true,
-  }, deps, retry);
-  const raw = Array.isArray(answer.messages) ? answer.messages : [];
-  const messages: ConversationsMessage[] = [];
-  for (const item of raw) {
-    const message = messageFrom(item);
-    if (message) {
-      messages.push(message);
-    }
-  }
-  return messages;
-}
-
-/** Who holds a conversation: nobody, or a switchboard integration (named, when Zendesk names it). */
-export type SwitchboardHolder = { kind: 'none' } | { kind: 'held'; name: string | null };
-
-/**
- * Who holds the conversation now. `none` only when Zendesk's answer carries the
- * conversation and its `activeSwitchboardIntegration` is null or absent, as
- * when control was released (Zendesk releases it from Agent Workspace when the
- * ticket closes: see the switchboard guide). An integration present but
- * unnamed is still a holder. An answer with no conversation at all throws,
- * because an empty or unexpected body must never read as "nobody holds it".
- * @param credentials - The key.
- * @param conversationId - The conversation.
- * @param deps - Injected for tests.
- * @param retry - The retry policy.
- */
-export async function switchboardHolderOf(
-  credentials: ConversationsCredentials,
-  conversationId: string,
-  deps?: ConversationsDeps,
-  retry?: ConversationsRetryPolicy,
-): Promise<SwitchboardHolder> {
-  const answer = await conversationsRequest(credentials, {
-    path: `/conversations/${encodeURIComponent(conversationId)}`,
-    method: 'GET',
-    replaySafe: true,
-  }, deps, retry);
-  const conversation = answer.conversation;
-  if (typeof conversation !== 'object' || conversation === null) {
-    throw new ConversationsError('Zendesk answered GET /conversations/{id} with no conversation.', null);
-  }
-  const active = (conversation as Record<string, unknown>).activeSwitchboardIntegration;
-  if (active === null || active === undefined) {
-    return { kind: 'none' };
-  }
-  return { kind: 'held', name: switchboardNameOf(active) };
-}
-
-/**
- * A switchboard integration's name (or, failing that, its integration type), or
- * null when it carries neither.
- * @param raw - The `activeSwitchboardIntegration` object.
- */
-export function switchboardNameOf(raw: unknown): string | null {
-  if (typeof raw !== 'object' || raw === null) {
-    return null;
-  }
-  const integration = raw as Record<string, unknown>;
-  if (typeof integration.name === 'string' && integration.name) {
-    return integration.name;
-  }
-  return typeof integration.integrationType === 'string' && integration.integrationType ? integration.integrationType : null;
 }

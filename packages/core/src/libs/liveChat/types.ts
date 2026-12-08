@@ -1,0 +1,166 @@
+/**
+ * The contract a live chat provider fills, so Vocion can carry a chat between
+ * an app's end user and a human rep on any support desk. Zendesk is the first
+ * provider (`./zendesk.ts`); the registry (`./registry.ts`) finds one by the
+ * connector kind of the source the chat runs through, the same key the source
+ * connectors use (`libs/sources/registry.ts`).
+ *
+ * The split of work, decided for AG-3688 (`docs/design/live-chat.md`):
+ *
+ * - Vocion owns the chat: its row, its state, its messages, both timeouts, and
+ *   the retries. A provider owns only the calls to its desk and the reading of
+ *   its webhook. Nothing in `services/liveChat/` names a provider.
+ * - The sweep never asks a provider about an open chat. Rep replies and a rep
+ *   closing the chat arrive by webhook; idle and waiting timeouts are measured
+ *   from our own rows. The one outbound call the sweep makes is closing the
+ *   conversation, once per ended chat.
+ * - A provider sorts its own failures (`failureOf`), because only it knows what
+ *   its statuses mean. Vocion acts on the sorted answer and never inspects a
+ *   provider's error type.
+ */
+
+/** How many times to try a call, and how long to wait between tries. */
+export type LiveChatRetryPolicy = {
+  /** Tries in all, the first included. 1 means never retry. */
+  maxAttempts: number;
+  /** The first backoff's ceiling, doubled for each try after it. */
+  baseDelayMs: number;
+  /** No single wait is longer than this. */
+  maxDelayMs: number;
+};
+
+/** The network, the wait and the dice a provider's HTTP calls use, injected in tests. */
+export type LiveChatHttpDeps = {
+  fetch?: (url: string, init: RequestInit) => Promise<Response>;
+  sleep?: (ms: number) => Promise<void>;
+  /** A number in [0, 1), for jitter. */
+  random?: () => number;
+};
+
+/**
+ * What a failed close on the provider means for its chat.
+ *
+ * - `closed`: the provider did it after all (for example a 2xx whose body could not be read).
+ * - `already_gone`: the provider no longer has the conversation (a 404), so there is nothing to close.
+ * - `refused`: the provider refused in a way it would repeat, so trying again every ten minutes for a week would change nothing.
+ * - `try_again`: worth another try on a later sweep.
+ * - `source_failing`: like `try_again`, and every other call to this source would fail the same way this run (no answer, a 401, 403, 429 or 5xx), so the sweep stops calling it until the next run.
+ */
+export type LiveChatCloseFailure = 'closed' | 'already_gone' | 'refused' | 'try_again' | 'source_failing';
+
+/** A provider's reading of anything one of its calls threw. */
+export type LiveChatFailure = {
+  /** What it means when the call was a close. */
+  close: LiveChatCloseFailure;
+  /** The provider answered and said no, so retrying the same call will not help. A start uses it to pick the sentence it stores. */
+  refused: boolean;
+  /** The request may have reached the provider and done its work although no answer came back. A message send uses it so a person is never told a message that arrived was not sent. */
+  mayHaveSent: boolean;
+  /**
+   * What a log line may say about it: the provider's own words with secrets
+   * blanked out, or null when the error is not the provider's (a database error
+   * can carry a person's message in its parameters, so those are described by
+   * the caller from their name and code only).
+   */
+  logDetail: string | null;
+};
+
+/** The end user a chat is opened for. */
+export type LiveChatPerson = {
+  /** Stable per workspace and person, so a second chat finds the same user on the provider. */
+  externalId: string;
+  name?: string;
+  email?: string;
+};
+
+/**
+ * Told about each id as soon as the provider hands it out during a start, so
+ * a start cut off half way (a crash, a deploy) still leaves the conversation
+ * findable, and the sweep can close it.
+ */
+export type LiveChatStartProgress = {
+  userCreated: (providerUserId: string) => Promise<void>;
+  conversationCreated: (providerConversationId: string) => Promise<void>;
+};
+
+/** One conversation to close, with what the provider may show the rep about why. */
+export type LiveChatCloseRequest = {
+  conversationId: string;
+  /** Our chat id, as text, for the provider's metadata. */
+  chatId: string;
+  /** Our `ended_reason`, or the chat's state when it failed before ending. */
+  reason: string;
+};
+
+/** One request's answer from a bulk close. */
+export type LiveChatBulkCloseResult = { conversationId: string; ok: true } | { conversationId: string; ok: false; error: unknown };
+
+/**
+ * A provider's calls, bound to one source's credential and retry policy. Made by
+ * {@link LiveChatProvider.connect} for each use and never cached across
+ * workspaces, so one workspace's key is never used for another's chat.
+ */
+export type LiveChatConnection = {
+  /**
+   * Open a chat for reps: whatever the provider needs (a user, a conversation,
+   * handing it to its human agents), reporting each id through `progress` as it
+   * is made. Resolves only once a message sent next would reach a rep.
+   */
+  start: (input: { chatId: string; person: LiveChatPerson }, progress: LiveChatStartProgress) => Promise<void>;
+  /** Post the end user's message. Never retried once it may have left: a rep would read it twice. Resolves with the provider's id for it. */
+  sendUserMessage: (input: { conversationId: string; userId: string | null; text: string }) => Promise<{ id: string }>;
+  /** Close one conversation on the provider. Safe to call twice. */
+  close: (request: LiveChatCloseRequest) => Promise<void>;
+  /**
+   * Close several conversations in one call, when the provider has a bulk
+   * endpoint, resolving with one result per request. Leave it out when the
+   * provider has none (Zendesk does not): the sweep then calls `close` in
+   * parallel, within the concurrency caps.
+   */
+  closeMany?: (requests: LiveChatCloseRequest[]) => Promise<LiveChatBulkCloseResult[]>;
+  /**
+   * How many times the provider has answered this connection's calls with a
+   * 429 (rate limited), the ones retried inside a call included. The sweep
+   * adds it up across a run's sources and logs it, so the concurrency caps can
+   * be set from real numbers.
+   */
+  rateLimitedAnswers: () => number;
+};
+
+/** A typed event read from a provider's webhook delivery. */
+export type LiveChatWebhookEvent
+  /** A human rep wrote in the conversation. Messages from the end user, bots and our own integration are never this. */
+  = | { type: 'rep_replied'; conversationId: string; message: { id: string; text: string; receivedAt: string | null } }
+  /** The rep's side closed the conversation. */
+    | { type: 'rep_closed'; conversationId: string };
+
+/** A live chat provider. Register one in `./registry.ts`. */
+export type LiveChatProvider = {
+  /** The connector kind of the sources it runs through, like `zendesk`. */
+  kind: string;
+  /** Parallel closes per source when the source's YAML does not set `liveChat.concurrency`. */
+  defaultConcurrency: number;
+  /** The retry policy when the source's YAML does not set `liveChat.retry`. */
+  defaultRetry: LiveChatRetryPolicy;
+  /** The most requests one `closeMany` call takes; unused when the connection has no `closeMany`. */
+  maxPerBulkClose: number;
+  /**
+   * The longest a start can take under the most patient retry policy the YAML
+   * allows. A chat still not opened this long after it was made was cut off
+   * mid-start, and the sweep fails it; the value is the same for every source
+   * of the provider, so that check stays one statement.
+   */
+  longestStartMs: number;
+  /**
+   * The connection for one source, from its decrypted credential document, or
+   * the sentence a workspace admin reads when the credential lacks what live
+   * chat needs.
+   */
+  connect: (credential: Record<string, unknown> | undefined, retry: LiveChatRetryPolicy, deps: LiveChatHttpDeps) => { ok: true; connection: LiveChatConnection } | { ok: false; message: string };
+  /** Whether a webhook delivery carries the secret stored on the credential, compared in constant time. A credential with no secret accepts nothing. */
+  webhookSecretMatches: (credential: Record<string, unknown> | undefined, headers: Headers) => boolean;
+  /** The events in a delivery that change a chat, in order, and how many events it carried in all. */
+  webhookEvents: (body: unknown) => { events: LiveChatWebhookEvent[]; received: number };
+  /** Sort anything a call threw. */
+  failureOf: (err: unknown) => LiveChatFailure;
+};

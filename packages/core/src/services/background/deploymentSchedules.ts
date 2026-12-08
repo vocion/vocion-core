@@ -36,10 +36,11 @@ import { JOB } from './catalog';
  *     and the resume of runs parked on questions that are now answered.
  *   - Personal rhythm sweep, every five minutes: each person's morning brief
  *     and evening wrap that are due, at their own local times.
- *   - Live chat sweep, every two minutes: ends live chats idle past their
- *     source's window and reconciles open ones with Zendesk. Two indexed reads
- *     and two indexed updates when no chat is open, so it runs everywhere rather than
- *     only where a workspace turned live chat on.
+ *   - Live chat sweep, every two minutes: ends live chats past their idle
+ *     or waiting window, fails starts and messages a crash cut off, and closes
+ *     ended chats on their provider. It never asks a provider about an open
+ *     chat: a few indexed bulk statements when nothing is due, so it runs
+ *     everywhere rather than only where a workspace turned live chat on.
  *   - Usage review roll-up, 15:00 UTC daily, only where an extension names the
  *     deployment's operator (`usageReview` in `libs/extensions.ts`): every
  *     workspace's daily usage review, gathered for the operator, by then

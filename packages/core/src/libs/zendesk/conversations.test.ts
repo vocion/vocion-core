@@ -17,7 +17,6 @@ import {
   messageFrom,
   passControl,
   postUserMessage,
-  switchboardHolderOf,
 } from './conversations';
 import { FakeZendesk } from './fakeZendesk';
 
@@ -208,27 +207,6 @@ describe('findOrCreateUser', () => {
 
     expect(user).toEqual({ id: 'user_9', externalId: 'vocion:org_1:doc 7' });
     expect(fake.sentTo(getPath)).toHaveLength(1);
-  });
-});
-
-describe('switchboardHolderOf', () => {
-  it('tells "nobody holds it" from a holder it cannot name, and refuses an answer with no conversation', async () => {
-    const path = `${APP}/conversations/conv_1`;
-    const fake = new FakeZendesk({ [path]: [
-      { status: 200, body: { conversation: { id: 'conv_1', activeSwitchboardIntegration: null } } },
-      { status: 200, body: { conversation: { id: 'conv_1', activeSwitchboardIntegration: { id: 'sbi_1' } } } },
-      { status: 200, body: { conversation: { id: 'conv_1', activeSwitchboardIntegration: { id: 'sbi_2', name: 'zd:agentWorkspace' } } } },
-      { status: 200, body: {} },
-    ] });
-    const deps = depsFor(fake);
-
-    const none = await switchboardHolderOf(KEY, 'conv_1', deps, RETRY);
-    const unnamed = await switchboardHolderOf(KEY, 'conv_1', deps, RETRY);
-    const named = await switchboardHolderOf(KEY, 'conv_1', deps, RETRY);
-    const empty = await switchboardHolderOf(KEY, 'conv_1', deps, RETRY).catch(err => err);
-
-    expect([none, unnamed, named]).toEqual([{ kind: 'none' }, { kind: 'held', name: null }, { kind: 'held', name: 'zd:agentWorkspace' }]);
-    expect(empty).toBeInstanceOf(ConversationsError);
   });
 });
 

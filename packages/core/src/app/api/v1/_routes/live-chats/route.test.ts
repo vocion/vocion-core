@@ -139,7 +139,7 @@ describe('/api/v1/live-chats', () => {
     const ended = await END(api('POST', `/api/v1/live-chats/${chat.chatId}/end`, { callerId: CALLER.id }), params({ id: String(chat.chatId) }));
 
     expect((await ended.json()).chat).toMatchObject({ state: 'ended', endedReason: 'user' });
-    expect(await db.select({ state: liveChatSchema.state, released: liveChatSchema.zendeskReleasedAt }).from(liveChatSchema).where(eq(liveChatSchema.id, chat.chatId))).toEqual([{ state: 'ended', released: expect.any(Date) }]);
+    expect(await db.select({ state: liveChatSchema.state, closed: liveChatSchema.providerClosedAt, outcome: liveChatSchema.providerCloseOutcome }).from(liveChatSchema).where(eq(liveChatSchema.id, chat.chatId))).toEqual([{ state: 'ended', closed: expect.any(Date), outcome: 'closed' }]);
   });
 
   it('answers a second tap with the open chat and 200, not a new one', async () => {
@@ -182,7 +182,7 @@ describe('/api/v1/live-chats', () => {
     warn.mockRestore();
   });
 
-  it('refuses an empty message and one over 4000 characters, and answers 409 on an ended chat and 502 when Zendesk does not take one', async () => {
+  it('refuses an empty message and one over 4000 characters, and answers 409 on an ended chat and 502 when the support desk does not take one', async () => {
     const orgId = await workspace();
     const { chat } = await (await START(api('POST', '/api/v1/live-chats', { caller: CALLER, idempotencyKey: 'tap-1' }))).json();
     const send = (text: string) => SEND(api('POST', `/api/v1/live-chats/${chat.chatId}/messages`, { callerId: CALLER.id, text }), params({ id: String(chat.chatId) }));
@@ -196,8 +196,36 @@ describe('/api/v1/live-chats', () => {
     const closed = await send('Hello?');
 
     expect([empty.status, tooLong.status, longest.status, refused.status, closed.status]).toEqual([400, 400, 201, 502, 409]);
-    expect(await refused.json()).toMatchObject({ error: { code: 'MESSAGE_NOT_SENT', details: { message: { status: 'failed', error: 'Zendesk did not take this message.' } } } });
+    expect(await refused.json()).toMatchObject({ error: { code: 'MESSAGE_NOT_SENT', details: { message: { status: 'failed', error: 'The support desk did not take this message. Try sending it again.' } } } });
     expect(await db.select().from(liveChatSchema).where(eq(liveChatSchema.orgId, orgId))).toHaveLength(1);
+  });
+
+  it('answers 401 to a delivery for a source whose kind has no live chat, even one holding a matching secret', async () => {
+    const orgId = await workspace();
+    await db.insert(knowledgeSourceSchema).values({ orgId, slug: 'site', kind: 'web', configJson: { liveChat: { enabled: true } } });
+    credentialBags.set(`${orgId}/site`, { conversationsWebhookSecret: WEBHOOK_SECRET });
+
+    const answer = await WEBHOOK(repDelivery(WEBHOOK_SECRET, 'Hi'), params({ project: orgId, source: 'site' }));
+
+    expect(answer.status).toBe(401);
+  });
+
+  it('applies every event of a delivery past 100, the last included, and logs its size', async () => {
+    const orgId = await workspace();
+    const { chat } = await (await START(api('POST', '/api/v1/live-chats', { caller: CALLER, idempotencyKey: 'tap-1' }))).json();
+    const others = Array.from({ length: 119 }, (_, n) => ({ type: 'switchboard:releaseControl', payload: { conversation: { id: `conv_other_${n}` } } }));
+    const reply = JSON.parse(await repDelivery(WEBHOOK_SECRET, 'Last one in').text()).events[0];
+    const large = new Request('https://vocion.test/api/webhooks/live-chat/x/zendesk', { method: 'POST', headers: { 'x-api-key': WEBHOOK_SECRET }, body: JSON.stringify({ events: [...others, reply] }) });
+    const info = vi.spyOn(logger, 'info');
+
+    const answer = await WEBHOOK(large, params({ project: orgId, source: 'zendesk' }));
+    const read = await (await READ(api('GET', `/api/v1/live-chats/${chat.chatId}?callerId=${CALLER.id}`), params({ id: String(chat.chatId) }))).json();
+
+    expect(await answer.json()).toEqual({ ok: true, events: 120, applied: 1 });
+    expect(read.chat.messages.map((m: { body: string }) => m.body)).toContain('Last one in');
+    expect(info).toHaveBeenCalledWith('live chat webhook: large delivery', expect.objectContaining({ orgId, events: 120, applied: 1 }));
+
+    info.mockRestore();
   });
 
   it('answers 400 to a webhook delivery that is not JSON', async () => {
@@ -207,6 +235,17 @@ describe('/api/v1/live-chats', () => {
     const answer = await WEBHOOK(notJson, params({ project: orgId, source: 'zendesk' }));
 
     expect(answer.status).toBe(400);
+  });
+
+  it('measures a delivery that declares no size in bytes, not characters: 1.2 MB of two-byte letters is refused, 0.8 MB is taken', async () => {
+    const orgId = await workspace();
+    const overLimit = new Request('https://vocion.test/api/webhooks/live-chat/x/zendesk', { method: 'POST', headers: { 'x-api-key': WEBHOOK_SECRET }, body: JSON.stringify({ pad: 'é'.repeat(600_000) }) });
+    const underLimit = new Request('https://vocion.test/api/webhooks/live-chat/x/zendesk', { method: 'POST', headers: { 'x-api-key': WEBHOOK_SECRET }, body: JSON.stringify({ pad: 'é'.repeat(400_000) }) });
+
+    const refused = await WEBHOOK(overLimit, params({ project: orgId, source: 'zendesk' }));
+    const taken = await WEBHOOK(underLimit, params({ project: orgId, source: 'zendesk' }));
+
+    expect([overLimit.headers.get('content-length'), refused.status, taken.status]).toEqual([null, 413, 200]);
   });
 
   it('answers 404 to a chat read with another person\'s callerId', async () => {

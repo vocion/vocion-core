@@ -2042,7 +2042,7 @@ const PLATFORMS: readonly CredentialPlatform[] = [
     toolProvider: null,
     keyPattern: null,
     keyShapeHint: 'a Zendesk subdomain plus an OAuth client\'s ID and secret',
-    helpText: 'A Confidential OAuth client, made by a Zendesk admin in Admin Center → Apps and integrations → APIs → OAuth clients. Copy the secret when it is shown: Zendesk shows it in full only once. The client\'s tokens act as the admin who made it. Test connection asks for users:read only.',
+    helpText: 'A Confidential OAuth client, made by a Zendesk admin in Admin Center → Apps and integrations → APIs → OAuth clients. Copy the secret when it is shown: Zendesk shows it in full only once. The client\'s tokens act as the admin who made it. Test connection asks for users:read only. The four Conversations fields are for live chat and can be added later, but saving this credential again replaces all of it, so keep the client secret to hand.',
     fields: [
       {
         name: 'subdomain',
@@ -2077,7 +2077,7 @@ const PLATFORMS: readonly CredentialPlatform[] = [
         shapeHint: 'is the App ID shown in Admin Center → Apps and integrations → APIs → Conversations API',
         secret: false,
         optional: true,
-        help: 'Live chat only. Admin Center → Apps and integrations → APIs → Conversations API.',
+        help: 'Live chat only. Find it on the Conversations API page, where the key and the webhook are made too.',
       },
       {
         name: 'conversationsKeyId',
@@ -2086,7 +2086,7 @@ const PLATFORMS: readonly CredentialPlatform[] = [
         shapeHint: 'is the Key ID shown when the Conversations API key was made',
         secret: false,
         optional: true,
-        help: 'Live chat only. Shown beside the App ID when the key is made.',
+        help: 'Live chat only. Zendesk shows it with the key secret when the key is made.',
       },
       {
         name: 'conversationsKeySecret',
@@ -2104,7 +2104,7 @@ const PLATFORMS: readonly CredentialPlatform[] = [
         shapeHint: 'is the secret Zendesk showed for the live chat webhook',
         secret: true,
         optional: true,
-        help: 'Live chat only. The secret of the webhook that points at this workspace\'s live chat URL; Zendesk sends it as X-API-Key.',
+        help: 'Live chat only. The secret Zendesk shows for the webhook you point at https://<your Vocion host>/api/webhooks/live-chat/<workspace id>/<source slug>. The Zendesk guide\'s "Live chat with a rep" section has the steps.',
       },
     ],
   },
