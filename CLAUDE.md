@@ -419,8 +419,15 @@ from crossing over afterwards by the `api_token_platform_immutable_tg` trigger
   call out with it. How many an org may hold is the descriptor's
   `credentialsPerOrg`. An LLM platform, `aws` and `custom` hold one live key,
   enforced by a partial unique index, and saving a second revokes the first in
-  the same transaction. A connector platform holds as many as the workspace
-  wants, told apart by `name`, each connector naming the one it uses.
+  the same transaction. A connector platform holds one live credential or
+  several, also per `credentialsPerOrg` (most hold one; Strapi, Jira, Google,
+  Slack and a few others hold several, told apart by `name`), and each source
+  names the one it uses by row id. So a connector credential with fields to
+  paste, one-live ones included, is edited in place by id
+  (`rotatePlatformCredential`, `editsCredentialsInPlace`): only the fields sent
+  change, an empty one clears that field, and the row id stays. Model keys,
+  `aws`, tool providers that are not connectors and login apps are never
+  edited: saving one replaces the row.
 
 `src/libs/platforms/registry.ts` is the only list of platforms. Adding one is a
 descriptor there — nothing in the service, router or UI enumerates them.

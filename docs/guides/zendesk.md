@@ -544,13 +544,20 @@ the code is `services/liveChat/` with Zendesk's part in
 2. **Save it on the Zendesk credential.** On API credentials, the Zendesk
    credential has four optional live chat fields: Conversations API app ID,
    key ID, key secret, and webhook secret. A Zendesk credential without them
-   still saves; live chat then answers `LIVE_CHAT_NOT_CONFIGURED`.
+   still saves; live chat then answers `LIVE_CHAT_NOT_CONFIGURED`. To add them
+   to a credential you already have, choose Edit on its row under API
+   credentials, or Edit this credential in the source's credential dialog.
+   Edit shows the stored values (opening it is logged as a reveal, like
+   Show). Fill in the new fields and leave the rest as they are, so the OAuth
+   client secret is not asked for again; empty an optional field to clear
+   it. Only the fields you changed are saved. The credential keeps its id, so
+   a source using it needs no change of its own.
 3. **A webhook.** In the same Admin Center page, add a webhook pointing at
    `https://<your Vocion host>/api/webhooks/live-chat/<workspace id>/<source slug>`
    with the `conversation:message` and `switchboard:releaseControl` triggers.
    Zendesk shows the webhook's secret and sends it as `X-API-Key` on every
-   delivery; save it as the credential's webhook secret. A delivery with any
-   other key is refused with a 401.
+   delivery; add it as the credential's webhook secret with Edit, as in step
+   2. A delivery with any other key is refused with a 401.
 4. **The switch**, in the workspace's source file:
 
    ```yaml
@@ -688,8 +695,10 @@ Zendesk is slow or down, and when thousands of chats end at once:
 - Also worth an alert: `live chat webhook refused` again and again means the
   delivery was answered 401: the webhook secret saved on the credential does
   not match the one Zendesk sends, or the source's credential is missing or
-  cannot be read. Save Zendesk's secret again, or fix the credential. Until
-  then no rep reply reaches the app, and a waiting chat ends as `no_rep`.
+  cannot be read. Edit the Zendesk credential and correct the webhook secret
+  (Edit keeps the credential the source names; adding a new Zendesk
+  credential would replace it), or fix the source's credential. Until then no
+  rep reply reaches the app, and a waiting chat ends as `no_rep`.
   `live chat webhook could not be checked` means something else failed while
   checking it (the database, for one), and Zendesk is answered 503.
 - `liveChat.enabled: false` stops new chats. Open ones still end, by the

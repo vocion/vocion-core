@@ -41,7 +41,7 @@ import process from 'node:process';
 import { and, desc, eq, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { buildCredentialVault } from '@/libs/crypto/credentialVault';
 import { db } from '@/libs/DB';
-import { DEFAULT_PLATFORM_ID, getPlatform, hintField, holdsManyCredentials, isCredentialPlatformId, keyHint, validatePlatformCredential } from '@/libs/platforms/registry';
+import { CredentialValidationError, DEFAULT_PLATFORM_ID, editsCredentialsInPlace, getPlatform, hintField, holdsManyCredentials, isCredentialPlatformId, keyHint, validatePlatformCredential } from '@/libs/platforms/registry';
 import { apiTokenSchema } from '@/models/Schema';
 import { normalizeWorkspaceRole } from '@/services/authz';
 
@@ -400,18 +400,24 @@ export async function insertSealedPlatformKey(tx: DbTransaction, input: {
  *
  * What a second save means depends on the platform's `credentialsPerOrg`:
  *
- *   - `one-live` (every LLM platform, `aws`, `custom`). Only one live key per
+ *   - `one-live` (every LLM platform, `aws`, `custom`, and most connector
+ *     platforms, such as Zendesk and Sentry). Only one live key per
  *     platform per org is allowed, enforced by
  *     `api_token_org_platform_live_idx`, so this revokes whatever key the
  *     platform currently holds before inserting the new one. That makes "save
  *     a key" and "rotate a key" the same action from the outside, which is
  *     what the person pasting a replacement expects.
- *   - `many` (the connector platforms). Saving adds another live credential
- *     alongside the ones already there, told apart by `name`. Nothing is
+ *   - `many` (some connector platforms, such as Strapi, Jira and Slack).
+ *     Saving adds another live credential alongside the ones already there,
+ *     told apart by `name`. Nothing is
  *     revoked, because a connector install may be pointing at any of them and
  *     "add a second Strapi token" is a different intention from "replace this
  *     one". Replacing one in place is {@link rotatePlatformCredential}, which
  *     keeps the row id so installs pointing at it need no edit.
+ *
+ * A one-live connector platform (Zendesk, Sentry) is edited in place too,
+ * through {@link rotatePlatformCredential}: a source names its row by id, and a
+ * save here would revoke that row out from under it.
  *
  * The plaintext never reaches the database and is never returned.
  * @param input - The credential to store.
@@ -733,6 +739,12 @@ export type PlatformCredentialSummary = {
   keyHint: string | null;
   createdAt: Date;
   expiresAt: Date | null;
+  /**
+   * `login` for a provider login's tokens, `paste` for a key a person typed.
+   * The credential dialog offers Edit and Show only on a pasted one: a login's
+   * tokens are the provider's and are renewed by logging in again.
+   */
+  obtainedVia: 'paste' | 'login';
 };
 
 /**
@@ -762,6 +774,7 @@ export async function listPlatformCredentials(
       keyHint: apiTokenSchema.keyHint,
       createdAt: apiTokenSchema.createdAt,
       expiresAt: apiTokenSchema.expiresAt,
+      obtainedVia: apiTokenSchema.obtainedVia,
     })
     .from(apiTokenSchema)
     .where(and(
@@ -887,43 +900,188 @@ async function stampLastUsed(orgId: string, tokenId: string): Promise<void> {
     ));
 }
 
-/** The answer to rotating one named credential. */
+/** The answer to editing one named credential. */
 export type RotatedCredential
   = | { status: 'ok'; keyHint: string }
     | { status: 'not-found' }
-  /** The credential was retired; rotating it would quietly bring it back. */
+  /** The credential was retired; editing it would quietly bring it back. */
     | { status: 'revoked' };
 
 /**
- * Replace the values of one stored credential, keeping its row id.
+ * How many times an edit reads, merges and writes before giving up because
+ * another save to the same credential keeps landing in between. Two admins
+ * saving one credential in the same instant is rare; three tries settle it.
+ */
+const CREDENTIAL_EDIT_ATTEMPTS = 3;
+
+/**
+ * Lay the fields an admin changed over the fields a credential already holds.
  *
- * This is rotation for the platforms an org may hold several credentials for.
- * The id has to survive, because `source_install.api_token_id` points at it:
- * rotating in place is what makes the next sync use the new key with no
- * connector-side edit, which is the whole reason a connector stopped keeping
- * its own copy.
+ * The edit forms open with the stored values filled in and send only the
+ * fields whose value the admin changed. So each field in `edits` is one of two
+ * things:
+ * - a non-empty value, which replaces the stored one;
+ * - an empty string (after trimming), which means the admin emptied the field,
+ *   so the field is removed from the document. Validation afterwards refuses
+ *   the edit if that field is required.
  *
- * Only for `credentialsPerOrg: 'many'` platforms. A `one-live` platform rotates
- * through {@link storePlatformKey}, which revokes the old row and inserts a new
- * one — nothing points at those rows by id, and the revoked row is a better
- * audit trail than an overwritten one. Calling this for such a platform is a
- * bug, so it throws rather than quietly doing the other thing.
+ * A field left out of `edits` keeps its stored value. That is what lets two
+ * admins edit different fields of one credential at the same time without
+ * either undoing the other, and what lets an admin add Zendesk's four live chat
+ * fields without pasting the OAuth client secret again.
+ *
+ * There is no rule for fields that depend on each other: the field that was
+ * changed changes, and nothing else.
+ *
+ * Only string values are carried over. A credential document is always a flat
+ * map of strings when it was pasted, and anything else is not something the
+ * platform's fields could validate.
+ * @param stored - The decrypted document the credential holds now.
+ * @param edits - The changed fields, keyed by field name. Empty means clear.
+ */
+export function mergeCredentialEdit(
+  stored: Record<string, unknown>,
+  edits: CredentialValues,
+): CredentialValues {
+  const merged: CredentialValues = {};
+  for (const [name, value] of Object.entries(stored)) {
+    if (typeof value === 'string') {
+      merged[name] = value;
+    }
+  }
+  for (const [name, value] of Object.entries(edits)) {
+    if (value.trim() === '') {
+      delete merged[name];
+    } else {
+      merged[name] = value;
+    }
+  }
+  return merged;
+}
+
+/**
+ * Refuse an edit naming a field the platform does not have.
+ *
+ * Without this a misspelt field name would merge in, be dropped by validation
+ * and report success, so the admin would believe a value changed when none did.
+ * @param platformId - The credential's platform.
+ * @param edits - What the admin typed, keyed by field name.
+ */
+function refuseUnknownEditFields(platformId: CredentialPlatformId, edits: CredentialValues): void {
+  const platform = getPlatform(platformId);
+  const known = new Set(platform.fields.map(field => field.name));
+  for (const name of Object.keys(edits)) {
+    if (!known.has(name)) {
+      throw new CredentialValidationError(`${platform.label} credentials have no field called "${name}".`);
+    }
+  }
+}
+
+/**
+ * Change some fields of one stored credential, keeping every other field and
+ * the row id.
+ *
+ * This is how a connector credential is edited (and rotated), whether its
+ * platform holds one live credential (Zendesk) or several (Strapi). The id has
+ * to survive, because `knowledge_source.api_token_id` points at it: editing in
+ * place is what makes the next sync use the new value with no connector-side
+ * edit.
+ *
+ * Only the fields named in `values` change: a non-empty value replaces the
+ * stored one and an empty one clears it; see {@link mergeCredentialEdit}. The
+ * merged document is validated as a whole, because a credential has to be
+ * complete after the edit, not just the fields that changed. Clearing a
+ * required field is refused here, with nothing written.
+ *
+ * `expectedPlatform` is for a caller that already knows which platform the
+ * credential must be, such as a source's dialog editing the credential it is
+ * about to link. A row of any other platform is refused before anything is
+ * decrypted or written, so a crafted request cannot edit some other
+ * platform's credential and only fail afterwards.
+ *
+ * Two saves at once cannot lose each other's fields. The write only lands if
+ * the row still holds the ciphertext this edit read (its nonce, which is fresh
+ * on every encryption, is the version), and on a miss the edit reads again and
+ * merges onto the newer document, up to {@link CREDENTIAL_EDIT_ATTEMPTS} times.
+ * Out of tries it throws, and the caller reports a generic failure.
+ *
+ * `alsoInTransaction` is for a write that must land with the edit or not at
+ * all: a source's dialog links the source to the credential it just edited, so
+ * a link that fails rolls the edit back and the stored values stay as they
+ * were. It runs after the edit's write, in the same transaction, and anything
+ * it throws undoes both and reaches the caller.
+ *
+ * Only for connector platforms with fields to paste
+ * (`editsCredentialsInPlace`). Every other platform (model keys, AWS, tool
+ * providers that are not connectors, login apps) rotates through
+ * {@link storePlatformKey}, which revokes the old row and inserts a new one —
+ * nothing points at those rows by id, and the revoked row is a better audit
+ * trail than an overwritten one. Calling this for such a platform is a bug, so
+ * it throws rather than quietly doing the other thing.
  *
  * The plaintext never reaches the database and is never returned.
- * @param input - The rotation to perform.
+ * @param input - The edit to make.
  * @param input.orgId - The org the credential belongs to.
  * @param input.tokenId - The credential row to rewrite.
- * @param input.values - Every field of the new credential, keyed by field name.
+ * @param input.values - The fields to change, keyed by field name. A field left
+ * out keeps its stored value; an empty one is cleared.
+ * @param input.expectedPlatform - The platform the credential must be. Omit
+ * when any connector platform will do (the API credentials screen, which
+ * edits the row it lists).
  * @param input.expiresAt - New expiry, or null to clear it. Omit to leave it alone.
+ * @param input.alsoInTransaction - A write to make in the edit's transaction,
+ * after the edit, so that it failing undoes the edit. Omit when there is none.
  */
 export async function rotatePlatformCredential(input: {
   orgId: string;
   tokenId: string;
   values: CredentialValues;
+  expectedPlatform?: CredentialPlatformId;
   expiresAt?: Date | null;
+  alsoInTransaction?: (tx: DbTransaction) => Promise<void>;
 }): Promise<RotatedCredential> {
+  for (let attempt = 1; attempt <= CREDENTIAL_EDIT_ATTEMPTS; attempt += 1) {
+    const outcome = await editCredentialOnce(input);
+    if (outcome !== 'changed-underneath') {
+      return outcome;
+    }
+  }
+  throw new Error(
+    `Credential ${input.tokenId} changed under ${CREDENTIAL_EDIT_ATTEMPTS} edits in a row, so this edit was not saved.`,
+  );
+}
+
+/**
+ * One read, merge and conditional write of {@link rotatePlatformCredential}.
+ *
+ * Answers `'changed-underneath'` when the row no longer holds the ciphertext
+ * it read, or was revoked or deleted in between, so the caller reads again.
+ * @param input - As {@link rotatePlatformCredential}.
+ * @param input.orgId - The org the credential belongs to.
+ * @param input.tokenId - The credential row to rewrite.
+ * @param input.values - The fields to change. Left out keeps, empty clears.
+ * @param input.expectedPlatform - The platform the row must be, if the caller knows it.
+ * @param input.expiresAt - New expiry, null to clear, undefined to leave alone.
+ * @param input.alsoInTransaction - A write that lands with the edit or undoes it.
+ */
+async function editCredentialOnce(input: {
+  orgId: string;
+  tokenId: string;
+  values: CredentialValues;
+  expectedPlatform?: CredentialPlatformId;
+  expiresAt?: Date | null;
+  alsoInTransaction?: (tx: DbTransaction) => Promise<void>;
+}): Promise<RotatedCredential | 'changed-underneath'> {
   const [row] = await db
-    .select({ platform: apiTokenSchema.platform, revokedAt: apiTokenSchema.revokedAt })
+    .select({
+      platform: apiTokenSchema.platform,
+      revokedAt: apiTokenSchema.revokedAt,
+      dekId: apiTokenSchema.dekId,
+      ciphertext: apiTokenSchema.ciphertext,
+      nonce: apiTokenSchema.nonce,
+      authTag: apiTokenSchema.authTag,
+      obtainedVia: apiTokenSchema.obtainedVia,
+    })
     .from(apiTokenSchema)
     .where(and(
       eq(apiTokenSchema.orgId, input.orgId),
@@ -934,21 +1092,51 @@ export async function rotatePlatformCredential(input: {
   if (!row) {
     return { status: 'not-found' };
   }
-  if (!isCredentialPlatformId(row.platform) || !holdsManyCredentials(row.platform)) {
+  if (input.expectedPlatform !== undefined && row.platform !== input.expectedPlatform) {
+    // Checked before anything else, the platform guard below included: a
+    // request naming another platform's row is a bad request, answered as
+    // one, and nothing of that row is decrypted or written.
+    throw new CredentialValidationError(
+      `That credential is not a ${getPlatform(input.expectedPlatform).label} credential, so it cannot be edited here.`,
+    );
+  }
+  if (!isCredentialPlatformId(row.platform) || !editsCredentialsInPlace(row.platform)) {
     throw new Error(
-      `rotatePlatformCredential is only for platforms an org may hold several credentials for; ${row.platform} holds one. Use storePlatformKey.`,
+      `rotatePlatformCredential is only for connector platforms, whose rows sources name by id; ${row.platform} is not one. Use storePlatformKey.`,
     );
   }
   if (row.revokedAt) {
     return { status: 'revoked' };
   }
+  if (row.obtainedVia === 'login') {
+    // A login holds the provider's tokens, not the platform's fields. Merging
+    // typed fields onto it would keep only those fields and drop the tokens,
+    // breaking the login while the row still says it is one.
+    throw new CredentialValidationError(
+      `This ${getPlatform(row.platform).label} credential is a login, not a pasted key, so it has no fields to edit. Log in again on the Connectors page to renew it.`,
+    );
+  }
+  if (!row.ciphertext || !row.nonce || !row.authTag || row.dekId === null) {
+    // `api_token_shape_ck` makes this unreachable for a supplied key, so it is
+    // a row written around the schema. There is nothing to merge onto, and
+    // guessing the missing fields would be worse than saying it is not there.
+    console.error('[ApiTokenService.rotatePlatformCredential] supplied row has no ciphertext', {
+      tokenId: input.tokenId,
+      platform: row.platform,
+    });
+    return { status: 'not-found' };
+  }
+
+  refuseUnknownEditFields(row.platform, input.values);
 
   const platform = getPlatform(row.platform);
+  const vault = buildCredentialVault();
+  const plaintext = await vault.decrypt(input.orgId, row.ciphertext, row.nonce, row.authTag, row.dekId);
+  const stored = JSON.parse(plaintext.toString('utf8')) as Record<string, unknown>;
   // Throws with a message written for the person filling the form, and never
   // echoes a value back.
-  const values = validatePlatformCredential(row.platform, input.values);
+  const values = validatePlatformCredential(row.platform, mergeCredentialEdit(stored, input.values));
 
-  const vault = buildCredentialVault();
   const { ciphertext, nonce, authTag, dekId } = await vault.encrypt(
     input.orgId,
     Buffer.from(JSON.stringify(values), 'utf8'),
@@ -956,22 +1144,75 @@ export async function rotatePlatformCredential(input: {
   const hintOf = hintField(platform);
   const hint = hintOf ? keyHint(values[hintOf.name] ?? '') : '…';
 
-  await db
+  // The vault reads and writes through its own connection, so everything it
+  // does happens above; the transaction holds only the write and whatever
+  // must land with it.
+  const readNonce = row.nonce;
+  const landed = await db.transaction(tx => writeCredentialEdit(tx, {
+    orgId: input.orgId,
+    tokenId: input.tokenId,
+    readNonce,
+    sealed: { dekId, ciphertext, nonce, authTag, keyHint: hint },
+    expiresAt: input.expiresAt,
+    alsoInTransaction: input.alsoInTransaction,
+  }));
+  if (!landed) {
+    return 'changed-underneath';
+  }
+  return { status: 'ok', keyHint: hint };
+}
+
+/**
+ * The conditional write of one credential edit, then the caller's write that
+ * must land with it, both in `tx`.
+ *
+ * Answers false, having written nothing and run nothing else, when the row no
+ * longer holds the nonce the edit read or was revoked since, so the caller
+ * reads again. Anything `alsoInTransaction` throws propagates, and the
+ * transaction it is in rolls the edit back.
+ * @param tx - The transaction to write in.
+ * @param edit - The sealed edit.
+ * @param edit.orgId - The org the credential belongs to.
+ * @param edit.tokenId - The credential row to rewrite.
+ * @param edit.readNonce - The nonce the edit read, which must still be stored.
+ * @param edit.sealed - The re-encrypted document and its key hint.
+ * @param edit.sealed.dekId
+ * @param edit.sealed.ciphertext
+ * @param edit.sealed.nonce
+ * @param edit.sealed.authTag
+ * @param edit.sealed.keyHint
+ * @param edit.expiresAt - New expiry, null to clear, undefined to leave alone.
+ * @param edit.alsoInTransaction - A write that lands with the edit or undoes it.
+ */
+async function writeCredentialEdit(tx: DbTransaction, edit: {
+  orgId: string;
+  tokenId: string;
+  readNonce: string;
+  sealed: { dekId: number; ciphertext: string; nonce: string; authTag: string; keyHint: string };
+  expiresAt?: Date | null;
+  alsoInTransaction?: (tx: DbTransaction) => Promise<void>;
+}): Promise<boolean> {
+  const written = await tx
     .update(apiTokenSchema)
     .set({
-      dekId,
-      ciphertext,
-      nonce,
-      authTag,
-      keyHint: hint,
-      ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
+      ...edit.sealed,
+      ...(edit.expiresAt === undefined ? {} : { expiresAt: edit.expiresAt }),
     })
     .where(and(
-      eq(apiTokenSchema.orgId, input.orgId),
-      eq(apiTokenSchema.id, input.tokenId),
-    ));
-
-  return { status: 'ok', keyHint: hint };
+      eq(apiTokenSchema.orgId, edit.orgId),
+      eq(apiTokenSchema.id, edit.tokenId),
+      isNull(apiTokenSchema.revokedAt),
+      // The version check: another save since the read wrote a new nonce.
+      eq(apiTokenSchema.nonce, edit.readNonce),
+    ))
+    .returning({ id: apiTokenSchema.id });
+  if (written.length === 0) {
+    return false;
+  }
+  if (edit.alsoInTransaction) {
+    await edit.alsoInTransaction(tx);
+  }
+  return true;
 }
 
 /**

@@ -5,15 +5,19 @@
  * before anything is stored, a saved client never shows its secret again, the
  * four live chat fields (a Conversations API key and the webhook secret) are
  * optional with both secrets masked and never shown once saved, a
- * Zendesk source is added with no settings, and Test connection answers an
- * unusable subdomain with a sentence rather than a call.
+ * Zendesk source is added with no settings, Test connection answers an
+ * unusable subdomain with a sentence rather than a call, and editing a saved
+ * credential (on API credentials, or in a source's credential dialog) opens
+ * with the stored values filled in, saves only the fields changed, keeps the
+ * client secret, and clears an optional field that was emptied.
  *
  * Nothing here reaches Zendesk. A Test connection that passes needs a real
  * account, so that path is covered against a fake Zendesk in
  * `src/libs/sources/zendesk.test.ts` and the inspect route's own test.
  *
  * Self-seeding like the other credentials specs: it bootstraps its own admin
- * and workspace, and revokes the client a previous run saved.
+ * and workspace, and revokes the client a previous run saved, so it can be
+ * run again on the same database.
  * Run with: npx playwright test --project=credentials e2e/credentials/zendesk.spec.ts
  */
 import type { Locator, Page } from '@playwright/test';
@@ -30,6 +34,7 @@ const ADMIN = {
 
 const CREDENTIAL_NAME = 'Zendesk Credential Co support';
 const LIVE_CHAT_CREDENTIAL_NAME = 'Zendesk Credential Co live chat';
+const EDITED_CREDENTIAL_NAME = 'Zendesk Credential Co edited';
 
 /** Fixture values only: no Zendesk account has this client. */
 const CLIENT = {
@@ -146,6 +151,7 @@ test.beforeAll(() => {
   createBootstrapAdmin();
   revokeEarlierRunsClient(CREDENTIAL_NAME);
   revokeEarlierRunsClient(LIVE_CHAT_CREDENTIAL_NAME);
+  revokeEarlierRunsClient(EDITED_CREDENTIAL_NAME);
 });
 
 test.beforeEach(async ({ page }) => {
@@ -270,5 +276,110 @@ test.describe('a Zendesk source', () => {
 
     expect(tested.status()).toBe(400);
     await expect(tested.json()).resolves.toEqual({ error: expect.stringMatching(/before \.zendesk\.com.*Custom domains are not supported/) });
+  });
+});
+
+/** What the source credential route reports, read here for what it stored. */
+type SourceCredentialRead = {
+  credentials: Record<string, string> | null;
+  linkedCredentialId: string | null;
+  available: Array<{ id: string; name: string }>;
+};
+
+test.describe('editing a saved Zendesk credential', () => {
+  test('on API credentials opens with the stored values, adds a live chat field and keeps the client secret, which Zendesk shows only once', async ({ page }) => {
+    await openZendeskForm(page);
+    await page.getByLabel('Name').fill(EDITED_CREDENTIAL_NAME);
+    await page.getByLabel('Subdomain').fill(CLIENT.subdomain);
+    await page.getByLabel('Client ID').fill(CLIENT.clientId);
+    await page.getByLabel('Client secret', { exact: true }).fill(CLIENT.clientSecret);
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByRole('button', { name: /^(Save|Replace) key$/ }).click();
+
+    const row = page.getByRole('row', { name: new RegExp(EDITED_CREDENTIAL_NAME) });
+
+    await expect(row).toContainText('Active');
+
+    await row.getByRole('button', { name: `Edit ${EDITED_CREDENTIAL_NAME}` }).click();
+
+    // The stored values, read through the logged reveal; the secret masked.
+    await expect(page.getByLabel('Subdomain')).toHaveValue(CLIENT.subdomain);
+    await expect(page.getByLabel('Client secret', { exact: true })).toHaveValue(CLIENT.clientSecret);
+    await expect(page.getByLabel('Client secret', { exact: true })).toHaveAttribute('type', 'password');
+
+    await page.getByLabel('Conversations API app ID').fill(LIVE_CHAT.appId);
+    await page.getByRole('button', { name: 'Save changes' }).click();
+
+    await expect(page.getByText('Credential updated', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(0);
+
+    await row.getByRole('button', { name: 'Show key' }).click();
+
+    await expect(row).toContainText(`Client secret: ${CLIENT.clientSecret}`);
+    await expect(row).toContainText(`Conversations API app ID: ${LIVE_CHAT.appId}`);
+    await expect(row).toContainText(`Subdomain: ${CLIENT.subdomain}`);
+  });
+
+  test('in a source\'s credential dialog changes only the field typed in, on the row the source names', async ({ page }) => {
+    const added = await page.request.post('/rpc/sources', { data: { kind: 'zendesk', configJson: {} } });
+
+    expect(added.status()).toBe(200);
+
+    const sourceId = (await added.json() as { source: { id: number } }).source.id;
+    const listed = await (await page.request.get('/rpc/sources')).json() as { sources: Array<{ id: number; slug: string }> };
+    const slug = listed.sources.find(source => source.id === sourceId)?.slug;
+
+    expect(slug).toBeTruthy();
+
+    await page.goto('/dashboard/connectors');
+    const sourceRow = page.locator(`[data-connection="${slug}"]`);
+    await sourceRow.getByRole('button', { name: /^(Connect|Reconnect) Zendesk$/ }).click();
+
+    await expect(page.getByText('Connect Zendesk', { exact: true })).toBeVisible();
+
+    // The workspace's one live Zendesk credential is offered. Picked by hand:
+    // on a database an earlier run used, the source still names that run's
+    // revoked credential, so the dialog opens on "Add a new credential".
+    const offered = page.getByRole('radio', { name: new RegExp(EDITED_CREDENTIAL_NAME) });
+    await offered.check();
+
+    await expect(offered).toBeChecked();
+
+    await page.getByRole('button', { name: 'Edit this credential' }).click();
+
+    // Filled in with what the previous test stored.
+    await expect(page.getByLabel('Subdomain')).toHaveValue(CLIENT.subdomain);
+    await expect(page.getByLabel('Conversations API app ID')).toHaveValue(LIVE_CHAT.appId);
+
+    // One field changed, one optional field emptied, which clears it.
+    await page.getByLabel('Conversations API key ID').fill(LIVE_CHAT.keyId);
+    await page.getByLabel('Conversations API app ID').fill('');
+    await page.getByRole('button', { name: 'Save changes and connect' }).click();
+
+    await expect(page.getByText('Connect Zendesk', { exact: true })).toHaveCount(0);
+
+    // What was stored: the same row, still the only live one, holding the
+    // fields from before, the one just typed, and not the one emptied.
+    const read = await (await page.request.get(`/rpc/sources/${sourceId}/credentials`)).json() as SourceCredentialRead;
+    const editedRow = read.available.find(credential => credential.name === EDITED_CREDENTIAL_NAME);
+
+    expect(read.available).toHaveLength(1);
+    expect(read.linkedCredentialId).toBe(editedRow?.id);
+    expect(read.credentials).toEqual({
+      subdomain: CLIENT.subdomain,
+      clientId: CLIENT.clientId,
+      clientSecret: CLIENT.clientSecret,
+      conversationsKeyId: LIVE_CHAT.keyId,
+    });
+
+    // And on screen: the credential's row under API credentials shows the
+    // same thing. (A connected source offers no Connect to reopen the dialog.)
+    await page.goto('/dashboard/api-tokens');
+    const row = page.getByRole('row', { name: new RegExp(EDITED_CREDENTIAL_NAME) });
+    await row.getByRole('button', { name: 'Show key' }).click();
+
+    await expect(row).toContainText(`Conversations API key ID: ${LIVE_CHAT.keyId}`);
+    await expect(row).toContainText(`Client secret: ${CLIENT.clientSecret}`);
+    await expect(row).not.toContainText(LIVE_CHAT.appId);
   });
 });

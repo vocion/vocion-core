@@ -19,11 +19,15 @@
  * again when you are about to replace one, because the replacement takes
  * effect instantly and silently otherwise.
  *
- * **Connector credentials.** A Jira, Strapi, HubSpot or Granola key, which a
- * connector install points at instead of keeping its own copy. A workspace may
- * hold several of each, told apart by name — "Strapi — staging" and
- * "Strapi — prod" both live at once — so saving one here adds to the list
- * rather than replacing anything, and the panel says that instead.
+ * **Connector credentials.** A Jira, Strapi, Zendesk or Granola key, which a
+ * connector install points at instead of keeping its own copy. Most connector
+ * platforms hold one live credential, some hold several. On one that holds
+ * several, told apart by name ("Strapi — staging" and "Strapi — prod" both
+ * live at once), saving one here adds to the list rather than replacing
+ * anything, and the panel says that instead. On one that holds one, such as
+ * Zendesk, adding another replaces it and leaves the sources naming the old
+ * row on a revoked credential. Either way, a saved one is changed with Edit on
+ * its row, which keeps its id, so the sources naming it carry on.
  *
  * Every credential of either kind is masked in the table and only shown when an
  * admin clicks to see it, so the page can sit open without a secret on
@@ -35,10 +39,10 @@
  * revoked" brings the history back for the audit case.
  */
 
+import type { EditableCredentialField } from './StoredCredentialEdit';
 import type { TokenSummary } from '@/services/ApiTokenService';
-import { ORPCError } from '@orpc/client';
-import { AlertTriangle, Check, Copy, Eye, EyeOff, KeyRound, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { AlertTriangle, Check, Copy, Eye, EyeOff, KeyRound, Pencil, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { IntegrationLogo } from '@/components/patterns';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -52,9 +56,13 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { toast } from '@/components/ui/toast';
 import { client } from '@/libs/Orpc';
-import { API_ERROR_CODE } from '@/types/ApiError';
 import { withArticle } from '@/utils/withArticle';
+import { CopyValueButton, RevealedCredentialValues } from './CredentialReveal';
+import { messageTheRouteVouchedFor, revealStoredCredentialValues } from './revealCredential';
+import { focusIsWaitingForFields, StoredCredentialEditFields, StoredValuesStatus } from './StoredCredentialEdit';
+import { changedCredentialFields, useStoredCredentialValues } from './storedCredentialValues';
 
 /**
  * The expiry choices offered in the create form. A numeric value is a day
@@ -80,8 +88,9 @@ type PlatformOption = {
   keySource: 'minted' | 'supplied';
   /**
    * `one-live` — saving a second credential replaces the first, which the form
-   * has to warn about. `many` — a workspace holds as many as it wants, told
-   * apart by name; the connector platforms work this way, and so does `vocion`.
+   * has to warn about; most connector platforms (Zendesk, Sentry) work this
+   * way. `many` — a workspace holds as many as it wants, told apart by name;
+   * some connector platforms (Strapi, Jira) work this way, and so does `vocion`.
    */
   credentialsPerOrg: 'one-live' | 'many';
   keyShapeHint: string;
@@ -90,6 +99,8 @@ type PlatformOption = {
   redirectUrl?: string | null;
   /** A vendor login app (client ID and secret), whose replace or revoke ends the logins made with it. Absent from an older server. */
   loginApp?: boolean;
+  /** A connector credential, edited in place so the sources naming it keep working. Absent from an older server. */
+  editsInPlace?: boolean;
   fields: PlatformField[];
 };
 
@@ -284,6 +295,28 @@ function nameHelp(isMinted: boolean, loginApp: boolean): string {
 }
 
 /**
+ * The rest of the sentence warning that a Save replaces the platform's one
+ * live key, after "this one already has <hint>".
+ *
+ * A connector platform (Zendesk) gets the way out as well: its sources name
+ * the old row by id, so replacing it here leaves them on a revoked credential,
+ * and Edit on the row changes the fields in place instead. The way out is
+ * named only when the row has Edit: a login's row does not.
+ * @param platform - The platform picked in the add form.
+ * @param existing - The live row Save would replace.
+ */
+function replacementWarning(platform: PlatformOption | undefined, existing: TokenSummary): string {
+  if (platform?.loginApp) {
+    return ' on file. Saving replaces it, and logins made with the old app will need to log in again.';
+  }
+  if (platform?.editsInPlace) {
+    const stopsWorking = ' on file. Saving replaces it, and sources using the old one stop working until they are connected again.';
+    return isEditableCredential(existing, platform) ? `${stopsWorking} To change or add a field, use Edit on its row instead.` : stopsWorking;
+  }
+  return ' on file. Saving replaces it — the old key stops being used immediately.';
+}
+
+/**
  * Human-readable label for a token's state.
  * @param state - The classified state from {@link tokenState}.
  */
@@ -342,48 +375,6 @@ function FreshTokenNotice({ fresh, onDismiss }: { fresh: FreshToken; onDismiss: 
       </Button>
     </div>
   );
-}
-
-/**
- * The message a failed call is allowed to put on screen, or null when it has
- * none worth showing.
- *
- * The reveal route sends back exactly one kind of readable failure: a bad
- * request whose message it authored — the vault explaining that a credential
- * cannot be decrypted with the key this deployment holds. Every other refusal
- * it makes carries a flat sentence instead, and everything that never reached
- * the handler (a session that expired, a role check, a transport failure)
- * carries wording written for a log rather than for this row.
- *
- * Trusting the code rather than the presence of a message is what keeps the
- * second group off the page.
- * @param error - Whatever the call rejected with.
- */
-function messageTheRouteVouchedFor(error: unknown): string | null {
-  // No empty-message case to guard: an ORPCError given none falls back to its
-  // own code as the message, so there is nothing here that can render blank.
-  if (error instanceof ORPCError && error.code === API_ERROR_CODE.BAD_REQUEST) {
-    return error.message;
-  }
-  return null;
-}
-
-/**
- * The sentence to show when the server declines to reveal a credential.
- *
- * None of these is an error the admin caused, so each one says what is true of
- * that credential rather than apologising for a failure.
- * @param status - The refusal the reveal route returned.
- */
-function revealRefusalMessage(status: 'not-found' | 'minted'): string {
-  // `minted` is a defensive case rather than one a click normally reaches: the
-  // show button only renders for a row the list already said is revealable. It
-  // is still worth a real sentence, because a tab left open while the token was
-  // revoked and re-created elsewhere can get here.
-  if (status === 'minted') {
-    return 'Issued before tokens were stored encrypted — only a hash exists. Revoke it and create a new one to get a token you can read back.';
-  }
-  return 'This credential no longer exists. Reload the page.';
 }
 
 /**
@@ -492,83 +483,154 @@ function CredentialKeyCell({
 }
 
 /**
- * Copy one value to the clipboard, and say so for a moment afterwards.
+ * Whether a row offers Edit: a pasted connector credential that is not revoked.
  *
- * A revealed key is long, wrapped across several lines and made of characters
- * that are easy to mis-select by hand, so copying it is the normal way to move
- * it somewhere — reading it off the screen is the exception.
- * @param props - Component props.
- * @param props.value - The text to put on the clipboard.
- * @param props.label - What is being copied, for the button's accessible name.
+ * Sources name a connector credential by row id, so it has to change in place,
+ * whether its platform holds one (Zendesk) or several (Strapi). A model key's
+ * Save already replaces it, a login's tokens are the provider's and renew by
+ * logging in again, and a revoked row stays revoked.
+ * @param token - The credential row.
+ * @param platform - Its platform as the server described it; undefined for an
+ * unknown platform.
  */
-function CopyValueButton({ value, label }: { value: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-
-  const copy = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch (err) {
-      // Denied clipboard permission, or an insecure origin. Nothing was
-      // copied, so the button must not claim otherwise.
-      console.error('[ApiTokensPanel] could not copy to clipboard', err);
-    }
-  }, [value]);
-
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="h-5 shrink-0 px-1"
-      onClick={copy}
-      aria-label={copied ? `${label} copied` : `Copy ${label}`}
-    >
-      {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-    </Button>
-  );
+function isEditableCredential(token: TokenSummary, platform: PlatformOption | undefined): boolean {
+  return platform?.editsInPlace === true && token.obtainedVia !== 'login' && tokenState(token) !== 'revoked';
 }
 
 /**
- * The decrypted credential, once an admin has asked to see it.
- *
- * A single-secret platform prints its one value bare. A platform made of
- * several fields — AWS, with an access key id beside its secret — labels each
- * one, because an unlabelled pair of opaque strings is not something anyone can
- * paste into the right box. Either way every value carries its own copy button,
- * so a multi-field credential does not have to be picked apart by hand.
- * @param props - Component props.
- * @param props.fields - The platform's fields, in the order the form asks for them.
- * @param props.values - The decrypted values, keyed by field name.
+ * A platform's fields as the shared edit inputs take them.
+ * @param fields - The fields the server described.
  */
-function RevealedCredentialValues({
-  fields,
-  values,
-}: {
-  fields: PlatformField[];
-  values: Record<string, string>;
-}) {
-  if (fields.length <= 1) {
-    const soleValue = Object.values(values)[0] ?? '';
-    return (
-      <div className="flex items-start gap-1">
-        <span className="min-w-0 flex-1 break-all whitespace-normal text-foreground">{soleValue}</span>
-        <CopyValueButton value={soleValue} label="key" />
-      </div>
-    );
+function editableFieldsOf(fields: PlatformField[]): EditableCredentialField[] {
+  return fields.map(field => ({
+    name: field.name,
+    label: field.label,
+    secret: field.secret,
+    optional: field.optional === true,
+    help: field.help ?? undefined,
+  }));
+}
+
+/**
+ * Bring a freshly opened edit form into view, below a table that may be long.
+ * Optional-called because jsdom has no `scrollIntoView`.
+ * @param form - The form, once rendered.
+ */
+function scrollFormIntoView(form: HTMLFormElement | null): void {
+  form?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+}
+
+/**
+ * Put focus back on a row's Edit button once its edit form closes. The form
+ * held focus and is going away, and without this a keyboard user would start
+ * again from the top of the page. The row stays in the table while the form is
+ * open, so its button is there to take focus.
+ * @param tokenId - The credential whose form closed, or null when none was open.
+ */
+function focusRowEditButton(tokenId: string | null): void {
+  if (tokenId === null) {
+    return;
   }
+  document.querySelector<HTMLButtonElement>(`[data-edit-credential="${CSS.escape(tokenId)}"]`)?.focus();
+}
+
+/**
+ * The edit form for one connector credential, opened with the stored values
+ * filled in (see `StoredCredentialEdit.tsx`).
+ *
+ * Opening it reads the values through the logged reveal, so it counts as one
+ * reveal in the log. When the reveal fails the form shows why and offers no
+ * fields, since a form that does not know the stored values cannot tell a
+ * change from a clear. Save sends only the fields that changed and stays off
+ * until one has.
+ * @param props - Component props.
+ * @param props.token - The credential being edited.
+ * @param props.platform - Its platform, for the fields to offer.
+ * @param props.onSaved - Called after the server took the edit.
+ * @param props.onCancel - Called when the admin closes the form unsaved.
+ */
+function EditCredentialForm({ token, platform, onSaved, onCancel }: {
+  token: TokenSummary;
+  platform: PlatformOption;
+  onSaved: () => Promise<void>;
+  onCancel: () => void;
+}) {
+  const load = useStoredCredentialValues(token.id);
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const saveRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const loaded = load.status === 'ready' ? load.values : {};
+  const changed = changedCredentialFields(loaded, edits);
+  const nothingChanged = Object.keys(changed).length === 0;
+
+  useEffect(() => {
+    scrollFormIntoView(formRef.current);
+  }, []);
+  useEffect(() => {
+    // A refused save leaves the form open with the reason. Save was disabled
+    // while it ran, which dropped focus to the page: put it back on Save, so
+    // a keyboard user carries on from where they were.
+    if (!saving && error !== null) {
+      saveRef.current?.focus();
+    }
+  }, [saving, error]);
+  useEffect(() => {
+    // A refused load offers no fields and says to cancel. Focus is still on
+    // the row's Edit, above the table's later rows: take it to Cancel, unless
+    // the admin has moved on while it loaded.
+    if (load.status === 'refused' && focusIsWaitingForFields(document.activeElement)) {
+      cancelRef.current?.focus();
+    }
+  }, [load.status]);
+
+  // Declared in the component because it reads and sets this form's state,
+  // which has no module-level form.
+  const onSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    try {
+      await client.apiTokens.updatePlatformKey({ tokenId: token.id, values: changed });
+      toast.success('Credential updated');
+      await onSaved();
+    } catch (err) {
+      // Only the route's own bad-request sentences reach the form (a field
+      // that does not fit, a cleared required field, a revoked credential); a
+      // 403 or a transport failure carries wording written for a log.
+      console.error('[ApiTokensPanel] could not edit credential', err);
+      setError(messageTheRouteVouchedFor(err) ?? 'Could not save the credential.');
+    }
+    setSaving(false);
+  };
+
   return (
-    <>
-      {fields.map(field => (
-        <div key={field.name} className="flex items-start gap-1">
-          <span className="min-w-0 flex-1 break-all whitespace-normal text-foreground">
-            <span className="text-muted-foreground">{`${field.label}: `}</span>
-            {values[field.name] ?? ''}
-          </span>
-          <CopyValueButton value={values[field.name] ?? ''} label={field.label} />
-        </div>
-      ))}
-    </>
+    <form ref={formRef} onSubmit={onSubmit} className="space-y-4 rounded-md border p-4" aria-label={`Edit ${token.name}`}>
+      <p className="text-sm font-medium">{`Edit “${token.name}”`}</p>
+      <StoredValuesStatus load={load} />
+      {load.status === 'ready'
+        ? (
+            <StoredCredentialEditFields
+              idPrefix="edit-field"
+              fields={editableFieldsOf(platform.fields)}
+              loaded={load.values}
+              edits={edits}
+              onChange={(fieldName, value) => setEdits(current => ({ ...current, [fieldName]: value }))}
+            />
+          )
+        : null}
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <div className="flex gap-2">
+        <Button ref={saveRef} type="submit" size="sm" disabled={saving || load.status !== 'ready' || nothingChanged}>
+          {saving ? 'Saving…' : 'Save changes'}
+        </Button>
+        <Button ref={cancelRef} type="button" variant="ghost" size="sm" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
   );
 }
 
@@ -592,6 +654,8 @@ export function ApiTokensPanel() {
   const [customDate, setCustomDate] = useState('');
   const [creating, setCreating] = useState(false);
   const [fresh, setFresh] = useState<FreshToken | null>(null);
+  /** The connector credential whose edit form is open, or null. */
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   /** Decrypted keys the admin has asked to see, keyed by credential id. */
   const [revealedKeys, setRevealedKeys] = useState<Record<string, Record<string, string>>>({});
@@ -621,8 +685,10 @@ export function ApiTokensPanel() {
   }, [showRevoked]);
 
   useEffect(() => {
-    // False positive: every setState in refresh() runs after an await.
-
+    // False positive: every setState in refresh() runs after an await. The
+    // rule only started firing once `onReveal` lost its try/catch, which had
+    // kept the compiler from analysing this component at all.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh();
   }, [refresh]);
 
@@ -709,31 +775,55 @@ export function ApiTokensPanel() {
   const onReveal = async (token: TokenSummary) => {
     setRevealingId(token.id);
     setRevealErrors(previous => ({ ...previous, [token.id]: '' }));
-    try {
-      const result = await client.apiTokens.revealPlatformKey({ tokenId: token.id });
-      if (result.status === 'ok') {
-        setRevealedKeys(previous => ({ ...previous, [token.id]: result.values }));
-      } else {
-        setRevealErrors(previous => ({ ...previous, [token.id]: revealRefusalMessage(result.status) }));
-      }
-    } catch (err) {
-      // The route has already decided what this row is allowed to say: a vault
-      // failure it can explain arrives as a bad request carrying its own
-      // sentence, naming the cause and the fix, and anything else it refuses
-      // arrives as a flat "Could not read that key." Rewriting the message here
-      // would throw away the useful half of that work.
-      //
-      // Only that one code is trusted, though. A 401, a 403 or a failure that
-      // never reached the handler carries wording nobody wrote for this row,
-      // so those fall back rather than being echoed onto the page.
-      console.error('[ApiTokensPanel] could not reveal key', err);
-      setRevealErrors(previous => ({
-        ...previous,
-        [token.id]: messageTheRouteVouchedFor(err) ?? 'Could not read that key.',
-      }));
+    // The route has already decided what this row is allowed to say, and
+    // `revealStoredCredentialValues` keeps its sentence only when the route
+    // vouched for it (see `messageTheRouteVouchedFor`).
+    const outcome = await revealStoredCredentialValues(token.id);
+    if (outcome.status === 'ok') {
+      setRevealedKeys(previous => ({ ...previous, [token.id]: outcome.values }));
+    } else {
+      setRevealErrors(previous => ({ ...previous, [token.id]: outcome.message }));
     }
     setRevealingId(null);
   };
+
+  /**
+   * Open the edit form for one connector credential, in place of the add form,
+   * so only one form is ever open.
+   * @param token - The credential to edit.
+   */
+  const onEdit = (token: TokenSummary) => {
+    setShowCreate(false);
+    setEditingId(token.id);
+  };
+
+  /** Open the add form, closing an edit form, so only one form is ever open. */
+  const onAddCredential = () => {
+    setEditingId(null);
+    setShowCreate(true);
+  };
+
+  /**
+   * Reload, so the row shows its new masked hint, then close the edit form.
+   * In that order: the reload clears every revealed key, so a Show clicked
+   * after the form closed must not be wiped by a reload still on its way.
+   */
+  const onEditSaved = async () => {
+    const savedId = editingId;
+    await refresh();
+    setEditingId(null);
+    focusRowEditButton(savedId);
+  };
+
+  /** Close the edit form unsaved, handing focus back to the row it came from. */
+  const onEditCancelled = () => {
+    const cancelledId = editingId;
+    setEditingId(null);
+    focusRowEditButton(cancelledId);
+  };
+
+  const editingToken = editingId === null ? undefined : tokens.find(token => token.id === editingId);
+  const editingPlatform = editingToken ? platforms.find(platform => platform.id === editingToken.platform) : undefined;
 
   /**
    * Put a revealed credential back behind the dots.
@@ -827,7 +917,13 @@ export function ApiTokensPanel() {
                 </TableCell>
                 <TableCell className="whitespace-nowrap">{token.lastUsedAt ? formatDate(token.lastUsedAt) : 'Never used'}</TableCell>
                 <TableCell className="whitespace-nowrap">{formatDate(token.createdAt)}</TableCell>
-                <TableCell className="text-right">
+                <TableCell className="text-right whitespace-nowrap">
+                  {isEditableCredential(token, platforms.find(platform => platform.id === token.platform)) && (
+                    <Button variant="ghost" size="sm" onClick={() => onEdit(token)} aria-label={`Edit ${token.name}`} data-edit-credential={token.id} data-stored-edit-focus-holder="">
+                      <Pencil className="size-3.5" />
+                      Edit
+                    </Button>
+                  )}
                   {state !== 'revoked' && (
                     <Button variant="ghost" size="sm" onClick={() => onRevoke(token)}>
                       <Trash2 className="size-3.5" />
@@ -852,6 +948,18 @@ export function ApiTokensPanel() {
           )}
         </TableBody>
       </Table>
+
+      {editingToken && editingPlatform
+        ? (
+            <EditCredentialForm
+              key={editingToken.id}
+              token={editingToken}
+              platform={editingPlatform}
+              onSaved={onEditSaved}
+              onCancel={onEditCancelled}
+            />
+          )
+        : null}
 
       {showCreate
         ? (
@@ -902,9 +1010,7 @@ export function ApiTokensPanel() {
                     <span>
                       {`A workspace holds one ${selectedPlatform?.label} key at a time, and this one already has `}
                       <span className="font-mono">{existingKey.keyHint ?? 'a key'}</span>
-                      {selectedPlatform?.loginApp
-                        ? ' on file. Saving replaces it, and logins made with the old app will need to log in again.'
-                        : ' on file. Saving replaces it — the old key stops being used immediately.'}
+                      {replacementWarning(selectedPlatform, existingKey)}
                     </span>
                   </p>
                 )}
@@ -1015,7 +1121,7 @@ export function ApiTokensPanel() {
             </form>
           )
         : (
-            <Button size="sm" onClick={() => setShowCreate(true)}>
+            <Button size="sm" onClick={onAddCredential}>
               <KeyRound className="size-3.5" />
               Add credential
             </Button>

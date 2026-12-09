@@ -2042,7 +2042,7 @@ const PLATFORMS: readonly CredentialPlatform[] = [
     toolProvider: null,
     keyPattern: null,
     keyShapeHint: 'a Zendesk subdomain plus an OAuth client\'s ID and secret',
-    helpText: 'A Confidential OAuth client, made by a Zendesk admin in Admin Center → Apps and integrations → APIs → OAuth clients. Copy the secret when it is shown: Zendesk shows it in full only once. The client\'s tokens act as the admin who made it. Test connection asks for users:read only. The four Conversations fields are for live chat and can be added later, but saving this credential again replaces all of it, so keep the client secret to hand.',
+    helpText: 'A Confidential OAuth client, made by a Zendesk admin in Admin Center → Apps and integrations → APIs → OAuth clients. Copy the secret when it is shown: Zendesk shows it in full only once. The client\'s tokens act as the admin who made it. Test connection asks for users:read only. The four Conversations fields are for live chat and can be added later by editing this credential: Edit shows the stored values, so change what you need, empty an optional field to clear it, and the client secret is not asked for again.',
     fields: [
       {
         name: 'subdomain',
@@ -2409,6 +2409,27 @@ export const MANY_CREDENTIAL_PLATFORM_IDS: readonly CredentialPlatformId[]
  */
 export function holdsManyCredentials(id: CredentialPlatformId): boolean {
   return getPlatform(id).credentialsPerOrg === 'many';
+}
+
+/**
+ * Whether a credential on `id` is edited in place, keeping its row id.
+ *
+ * True for every connector platform with fields to paste, whatever its
+ * `credentialsPerOrg` (a login-only connector such as QuickBooks has nothing
+ * to edit): a source names the credential it uses by row id
+ * (`knowledge_source.api_token_id`), so an edit has to rewrite that row, or the
+ * source keeps reading the old one. Zendesk is `one-live` and still needs
+ * this, since adding its live chat fields is an edit of the row its source
+ * already names.
+ *
+ * False for the rest (model keys, AWS, tool providers that are not
+ * connectors, login apps): nothing points at those rows by id, so saving a
+ * new key replaces the old row, and the revoked row is the audit trail.
+ * @param id - The platform to ask about.
+ */
+export function editsCredentialsInPlace(id: CredentialPlatformId): boolean {
+  const platform = getPlatform(id);
+  return platform.keySource === 'supplied' && platform.connectorSlugs.length > 0 && platform.fields.length > 0;
 }
 
 /**

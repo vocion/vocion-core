@@ -60,6 +60,7 @@ const {
   credentialIdsInUse,
   credentialStatusForOrg,
   CredentialInUseError,
+  editCredentialAndLinkSource,
   getCredentialsForConnector,
   getCredentialsForSource,
   linkSourceToStoredCredential,
@@ -488,6 +489,64 @@ describe('a connector pointing at a stored credential', () => {
     })).rejects.toThrow(/strapi-staging connector already uses that credential/);
   });
 
+  it('edits a credential and points a connector at it in one go', async () => {
+    const sourceId = await makeConnector('strapi');
+    const credential = await storePlatformKey({
+      orgId: ORG,
+      name: 'Strapi — prod',
+      platform: 'strapi',
+      values: STRAPI,
+    });
+
+    const edited = await editCredentialAndLinkSource({
+      orgId: ORG,
+      sourceId,
+      connectorSlug: 'strapi',
+      apiTokenId: credential.id,
+      values: { token: 'strapi-token-edited' },
+      expectedPlatform: 'strapi',
+    });
+
+    expect(edited).toEqual({ status: 'ok', keyHint: expect.any(String) });
+    await expect(credentialsInUse(sourceId, 'strapi')).resolves.toEqual({
+      baseUrl: STRAPI.baseUrl,
+      token: 'strapi-token-edited',
+    });
+  });
+
+  it('undoes the edit when the link fails, so a refused save changed nothing', async () => {
+    // The dialog reports a failed link as a failed save. Editing first and
+    // linking separately would leave the new values stored behind that
+    // message, and change the key a connector nobody was looking at uses.
+    const staging = await makeConnector('strapi', 'strapi-staging');
+    const production = await makeConnector('strapi', 'strapi-production');
+    const credential = await storePlatformKey({
+      orgId: ORG,
+      name: 'Strapi — staging',
+      platform: 'strapi',
+      values: STRAPI,
+    });
+    await linkSourceToStoredCredential({ orgId: ORG, sourceId: staging, connectorSlug: 'strapi', apiTokenId: credential.id });
+
+    await expect(editCredentialAndLinkSource({
+      orgId: ORG,
+      sourceId: production,
+      connectorSlug: 'strapi',
+      apiTokenId: credential.id,
+      values: { token: 'strapi-token-edited' },
+      expectedPlatform: 'strapi',
+    })).rejects.toThrow(CredentialInUseError);
+
+    await expect(credentialsInUse(staging, 'strapi')).resolves.toEqual(STRAPI);
+
+    const [productionRow] = await db
+      .select({ apiTokenId: knowledgeSourceSchema.apiTokenId })
+      .from(knowledgeSourceSchema)
+      .where(eq(knowledgeSourceSchema.id, production));
+
+    expect(productionRow?.apiTokenId).toBeNull();
+  });
+
   it('lets a connector re-pick the credential it already uses', async () => {
     // Saving the form again without changing the pick must not read as two
     // connectors competing for one credential.
@@ -701,6 +760,38 @@ describe('the database rule behind it', () => {
 
     expect(refusal).not.toBeNull();
     expect((refusal as { cause?: { code?: string } })?.cause?.code ?? (refusal as { code?: string })?.code).toBe('23505');
+  });
+
+  it('undoes an edit whose link the index refuses inside the same transaction', async () => {
+    // The race this guards is two admins linking one exclusive credential at
+    // once: both pass the service's check, and the index refuses the second
+    // write, which aborts the transaction the edit is in. PGlite runs one
+    // connection, so the race is staged instead: production already names the
+    // credential without claiming it, written first so the check (which skips
+    // the asking connector) finds that row and passes, while staging holds it
+    // exclusively. Claiming it for production then trips the index.
+    const production = await makeConnector('strapi', 'strapi-production');
+    const staging = await makeConnector('strapi', 'strapi-staging');
+    const credential = await storePlatformKey({ orgId: ORG, name: 'Strapi — staging', platform: 'strapi', values: STRAPI });
+    await db
+      .update(knowledgeSourceSchema)
+      .set({ apiTokenId: credential.id, apiTokenExclusive: false })
+      .where(eq(knowledgeSourceSchema.id, production));
+    await db
+      .update(knowledgeSourceSchema)
+      .set({ apiTokenId: credential.id, apiTokenExclusive: true })
+      .where(eq(knowledgeSourceSchema.id, staging));
+
+    await expect(editCredentialAndLinkSource({
+      orgId: ORG,
+      sourceId: production,
+      connectorSlug: 'strapi',
+      apiTokenId: credential.id,
+      values: { token: 'strapi-token-edited' },
+      expectedPlatform: 'strapi',
+    })).rejects.toThrow('Another connector just claimed that credential.');
+
+    await expect(credentialsInUse(staging, 'strapi')).resolves.toEqual(STRAPI);
   });
 
   it('lets any number of connectors name no credential at all', async () => {

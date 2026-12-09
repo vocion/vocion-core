@@ -33,6 +33,8 @@
  */
 
 import type { DbTransaction } from '@/libs/DbTransaction';
+import type { CredentialPlatformId, CredentialValues } from '@/libs/platforms/registry';
+import type { RotatedCredential } from '@/services/ApiTokenService';
 import type { ConnectionScope } from '@/services/connect/connectionScope';
 import { Buffer } from 'node:buffer';
 import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
@@ -40,7 +42,7 @@ import { buildCredentialVault } from '@/libs/crypto/credentialVault';
 import { db } from '@/libs/DB';
 import { platformForConnectorSlug } from '@/libs/platforms/registry';
 import { apiTokenSchema, knowledgeSourceSchema, sourceCredentialSchema, sourceInstallSchema } from '@/models/Schema';
-import { resolveCredentialById } from '@/services/ApiTokenService';
+import { resolveCredentialById, rotatePlatformCredential } from '@/services/ApiTokenService';
 
 /** Decrypted connector credentials (e.g. `{ token, refreshToken, developerToken }`). */
 export type RawCredentials = Record<string, unknown>;
@@ -373,6 +375,47 @@ export async function linkSourceToStoredCredential(input: {
     return linkWithin(input.tx, input);
   }
   return db.transaction(tx => linkWithin(tx, input));
+}
+
+/**
+ * Edit a stored credential and point a connector at it, both or neither.
+ *
+ * A source's credential dialog does this when an admin changes fields of the
+ * credential they picked. The edit and the link share one transaction, so a
+ * link that fails (the credential revoked a moment ago, or another connector
+ * claiming it at the same instant) rolls the edit back: the stored values stay
+ * as they were, and the refusal the caller reports is true. Editing first and
+ * linking separately would leave the new values saved behind an error saying
+ * nothing was.
+ *
+ * Everything else is {@link rotatePlatformCredential}'s: only the fields sent
+ * change, an empty one clears, the merged document is validated, a credential
+ * of another platform than `expectedPlatform` is refused before it is read, and
+ * a concurrent edit is merged rather than lost.
+ * @param input - The edit and the connector to link.
+ * @param input.orgId - The org both belong to.
+ * @param input.sourceId - The `knowledge_source` row to point at the credential.
+ * @param input.connectorSlug - Which connector that row runs, e.g. `zendesk`.
+ * @param input.apiTokenId - The stored credential row to edit and link.
+ * @param input.values - The fields to change. Left out keeps, empty clears.
+ * @param input.expectedPlatform - The platform the credential must be: the
+ * connector's own.
+ */
+export async function editCredentialAndLinkSource(input: {
+  orgId: string;
+  sourceId: number;
+  connectorSlug: string;
+  apiTokenId: string;
+  values: CredentialValues;
+  expectedPlatform: CredentialPlatformId;
+}): Promise<RotatedCredential> {
+  return rotatePlatformCredential({
+    orgId: input.orgId,
+    tokenId: input.apiTokenId,
+    values: input.values,
+    expectedPlatform: input.expectedPlatform,
+    alsoInTransaction: tx => linkWithin(tx, input),
+  });
 }
 
 /**

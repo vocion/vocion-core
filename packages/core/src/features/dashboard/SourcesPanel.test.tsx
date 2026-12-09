@@ -15,12 +15,17 @@ function render(ui: React.ReactElement) {
 }
 
 const addConnector = vi.fn();
+const revealPlatformKey = vi.fn();
 vi.mock('@/libs/Orpc', () => ({
-  client: { connect: { addConnector: (...args: unknown[]) => addConnector(...args) } },
+  client: {
+    connect: { addConnector: (...args: unknown[]) => addConnector(...args) },
+    apiTokens: { revealPlatformKey: (...args: unknown[]) => revealPlatformKey(...args) },
+  },
   noStoreClient: { connect: { revealStoredCredential: vi.fn() } },
 }));
 
 beforeEach(() => {
+  revealPlatformKey.mockReset();
   addConnector.mockReset();
   addConnector.mockResolvedValue({ ok: true, sourceId: 1 });
 });
@@ -191,11 +196,13 @@ function stubSourcesApi(
     /** The stored credential the install points at, when it points at one. */
     linkedCredentialId?: string;
     /** Credentials the workspace already holds for this platform. */
-    available?: { id: string; name: string; keyHint: string | null; expiresAt: string | null }[];
+    available?: { id: string; name: string; keyHint: string | null; expiresAt: string | null; obtainedVia?: 'paste' | 'login' }[];
     /** The vendor-login option the credential read reports, when the connector has one. */
     connect?: Record<string, unknown>;
     /** The error a credential save answers with, when it is refused. */
     credentialRejection?: string;
+    /** Leave the field list out of the credential read, as a server that could not describe it does. */
+    omitFields?: boolean;
   } = {},
 ) {
   const posts: { url: string; body: Record<string, unknown> }[] = [];
@@ -238,10 +245,14 @@ function stubSourcesApi(
           platform: 'strapi',
           platformLabel: 'Strapi',
           helpText: 'A Strapi API token.',
-          fields: [
-            { name: 'baseUrl', label: 'Instance URL', shapeHint: 'starts with http:// or https://', secret: false },
-            { name: 'token', label: 'API token', shapeHint: 'is any non-empty token', secret: true },
-          ],
+          ...(options.omitFields
+            ? {}
+            : {
+                fields: [
+                  { name: 'baseUrl', label: 'Instance URL', shapeHint: 'starts with http:// or https://', secret: false },
+                  { name: 'token', label: 'API token', shapeHint: 'is any non-empty token', secret: true, help: 'Settings, then API Tokens, in the Strapi admin.' },
+                ],
+              }),
         }),
         { status: 200 },
       );
@@ -1203,7 +1214,7 @@ describe('connecting a connector to a stored credential', () => {
 
     await userEvent.fill(page.getByLabelText('Credential name'), 'Strapi — staging');
     await userEvent.fill(page.getByLabelText('Instance URL'), 'https://cms.staging.example');
-    await userEvent.fill(page.getByLabelText('API token'), 'staging-token');
+    await userEvent.fill(page.getByLabelText('API token', { exact: true }), 'staging-token');
     await page.getByRole('button', { name: 'Save credential' }).click();
 
     await vi.waitFor(() => expect(posts.filter(post => post.url === '/rpc/sources/1/credentials')).toHaveLength(1));
@@ -1226,7 +1237,377 @@ describe('connecting a connector to a stored credential', () => {
     await page.getByRole('button', { name: 'Connect Strapi', exact: true }).click();
 
     await expect.element(page.getByLabelText('Instance URL')).toHaveAttribute('type', 'text');
-    await expect.element(page.getByLabelText('API token')).toHaveAttribute('type', 'password');
+    await expect.element(page.getByLabelText('API token', { exact: true })).toHaveAttribute('type', 'password');
+  });
+});
+
+/** Two stored Strapi credentials the dialog can pick between. */
+const TWO_STORED = [
+  { id: 'cred_a', name: 'Strapi — prod', keyHint: '…aaaa', expiresAt: null, obtainedVia: 'paste' as const },
+  { id: 'cred_b', name: 'Strapi — staging', keyHint: '…bbbb', expiresAt: null, obtainedVia: 'paste' as const },
+];
+
+/** What the logged reveal answers for `cred_a`, the credential the dialog opens on. */
+const PROD_VALUES = { baseUrl: 'https://cms.example.com', token: 'prod-token-aaaa' };
+
+/**
+ * A promise held open until the test answers it, for a reveal whose timing the
+ * test controls.
+ */
+function heldAnswer(): { promise: Promise<unknown>; answer: (value: unknown) => void } {
+  let answer: (value: unknown) => void = () => {};
+  const promise = new Promise((resolve) => {
+    answer = resolve;
+  });
+  return { promise, answer };
+}
+
+/**
+ * Open the connect dialog on `cred_a` and click Edit this credential.
+ * @param options - Extra stub options.
+ * @param options.omitFields - Serve no field list, as a server that could not describe it.
+ */
+async function openEdit(options: { omitFields?: boolean } = {}) {
+  const posts = stubSourcesApi(CONNECTORS, [enumerated(['events'])], {
+    sources: [{ ...sourceRow(null), credentialConnected: false }],
+    available: TWO_STORED,
+    ...options,
+  });
+  renderPanel();
+  await page.getByRole('button', { name: 'Connect Strapi', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit this credential' }).click();
+  return posts;
+}
+
+/**
+ * The body of the one credential save the dialog made.
+ * @param posts - What the stub recorded.
+ */
+async function savedBody(posts: { url: string; body: Record<string, unknown> }[]) {
+  await vi.waitFor(() => expect(posts.filter(post => post.url === '/rpc/sources/1/credentials')).toHaveLength(1));
+  return posts.find(post => post.url === '/rpc/sources/1/credentials')?.body;
+}
+
+describe('editing the picked credential in the connect dialog', () => {
+  it('opens the edit with the stored values filled in, read through the logged reveal, secrets masked', async () => {
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: PROD_VALUES });
+    await openEdit();
+
+    expect(revealPlatformKey).toHaveBeenCalledWith({ tokenId: 'cred_a' });
+    await expect.element(page.getByLabelText('Instance URL')).toHaveValue('https://cms.example.com');
+    await expect.element(page.getByLabelText('API token', { exact: true })).toHaveValue('prod-token-aaaa');
+    await expect.element(page.getByLabelText('API token', { exact: true })).toHaveAttribute('type', 'password');
+
+    // Strapi has no optional field, so there is nothing to say about clearing one.
+    await expect.element(page.getByText('These are the stored values. Change what you need.', { exact: true })).toBeVisible();
+    // The field's own help, the same as the API credentials screen shows.
+    await expect.element(page.getByLabelText('API token', { exact: true })).toHaveAccessibleDescription('Settings, then API Tokens, in the Strapi admin.');
+
+    await page.getByRole('button', { name: 'Show API token' }).click();
+
+    await expect.element(page.getByLabelText('API token', { exact: true })).toHaveAttribute('type', 'text');
+  });
+
+  it('sends only the field that changed, and says the save also connects', async () => {
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: PROD_VALUES });
+    const posts = await openEdit();
+
+    await userEvent.fill(page.getByLabelText('API token', { exact: true }), 'rotated-token');
+    await page.getByRole('button', { name: 'Save changes and connect' }).click();
+
+    await expect(savedBody(posts)).resolves.toEqual({ apiTokenId: 'cred_a', credentials: { token: 'rotated-token' } });
+  });
+
+  it('sends an emptied field as empty, which is how the server knows to clear it', async () => {
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: PROD_VALUES });
+    const posts = await openEdit();
+
+    await userEvent.fill(page.getByLabelText('Instance URL'), '');
+    await page.getByRole('button', { name: 'Save changes and connect' }).click();
+
+    await expect(savedBody(posts)).resolves.toEqual({ apiTokenId: 'cred_a', credentials: { baseUrl: '' } });
+  });
+
+  it('links without editing when a field was changed and put back as it was', async () => {
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: PROD_VALUES });
+    const posts = await openEdit();
+
+    await userEvent.fill(page.getByLabelText('API token', { exact: true }), 'something-else');
+    await userEvent.fill(page.getByLabelText('API token', { exact: true }), 'prod-token-aaaa');
+    await page.getByRole('button', { name: 'Use this credential' }).click();
+
+    await expect(savedBody(posts)).resolves.toEqual({ apiTokenId: 'cred_a' });
+  });
+
+  it('Cancel edit closes the form, drops what was changed in it, and hands focus back to Edit', async () => {
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: PROD_VALUES });
+    const posts = await openEdit();
+
+    // The button that opened the edit is gone, so the first field takes focus.
+    await expect.element(page.getByLabelText('Instance URL')).toHaveFocus();
+
+    await userEvent.fill(page.getByLabelText('API token', { exact: true }), 'not-meant');
+    await page.getByRole('button', { name: 'Cancel edit' }).click();
+
+    await expect.element(page.getByRole('button', { name: 'Edit this credential' })).toHaveFocus();
+
+    // Opened again, it starts from what is stored, not from what was abandoned.
+    await page.getByRole('button', { name: 'Edit this credential' }).click();
+
+    await expect.element(page.getByLabelText('API token', { exact: true })).toHaveValue('prod-token-aaaa');
+
+    await page.getByRole('button', { name: 'Use this credential' }).click();
+
+    await expect(savedBody(posts)).resolves.toEqual({ apiTokenId: 'cred_a' });
+  });
+
+  it('says why and offers no fields when the stored values cannot be read', async () => {
+    // Without the stored values the form cannot tell a change from a clear,
+    // so it must not offer inputs that would send one.
+    revealPlatformKey.mockResolvedValue({ status: 'not-found' });
+    await openEdit();
+
+    await expect.element(page.getByRole('alert')).toHaveTextContent('This credential no longer exists. Reload the page.');
+    // That sentence has its own next step: a retry would get the same answer.
+    await expect.element(page.getByRole('alert')).not.toHaveTextContent('Cancel the edit, then open it again to retry.');
+    expect(page.getByLabelText('API token', { exact: true }).elements()).toHaveLength(0);
+    // Save stays enabled here (the picked credential can still be linked
+    // as it is), and only a refused save moves focus to it.
+    await expect.element(page.getByRole('button', { name: 'Use this credential' })).toBeEnabled();
+    await expect.element(page.getByRole('button', { name: 'Use this credential' })).not.toHaveFocus();
+    // The Edit button that had focus is gone and no field came: Cancel edit,
+    // the one way out, holds focus rather than the page.
+    await expect.element(page.getByRole('button', { name: 'Cancel edit' })).toHaveFocus();
+  });
+
+  it('offers a retry in the dialog when the stored values could not be read for no stated reason', async () => {
+    revealPlatformKey.mockRejectedValue(new TypeError('Failed to fetch'));
+    await openEdit();
+
+    await expect.element(page.getByRole('alert')).toHaveTextContent('Could not read that key.');
+    await expect.element(page.getByRole('alert')).toHaveTextContent('Cancel the edit, then open it again to retry.');
+  });
+
+  it('shows why the server refused the edit and puts focus back on Save', async () => {
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: PROD_VALUES });
+    stubSourcesApi(CONNECTORS, [enumerated(['events'])], {
+      sources: [{ ...sourceRow(null), credentialConnected: false }],
+      available: TWO_STORED,
+      credentialRejection: 'Enter the API token.',
+    });
+    renderPanel();
+    await page.getByRole('button', { name: 'Connect Strapi', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit this credential' }).click();
+    await userEvent.fill(page.getByLabelText('API token', { exact: true }), '');
+    await page.getByRole('button', { name: 'Save changes and connect' }).click();
+
+    await expect.element(page.getByRole('alert')).toHaveTextContent('Enter the API token.');
+    await expect.element(page.getByRole('button', { name: 'Save changes and connect' })).toHaveFocus();
+
+    // The refusal named the edit; once the edit is dropped, so is the refusal.
+    await page.getByRole('button', { name: 'Cancel edit' }).click();
+
+    await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('drops a refused save\'s sentence when another credential is picked', async () => {
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: PROD_VALUES });
+    stubSourcesApi(CONNECTORS, [enumerated(['events'])], {
+      sources: [{ ...sourceRow(null), credentialConnected: false }],
+      available: TWO_STORED,
+      credentialRejection: 'Enter the API token.',
+    });
+    renderPanel();
+    await page.getByRole('button', { name: 'Connect Strapi', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit this credential' }).click();
+    await userEvent.fill(page.getByLabelText('API token', { exact: true }), '');
+    await page.getByRole('button', { name: 'Save changes and connect' }).click();
+
+    await expect.element(page.getByRole('alert')).toHaveTextContent('Enter the API token.');
+
+    await page.getByRole('radio', { name: /Strapi — staging/ }).click();
+
+    await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('keeps focus on Show values while the values load', async () => {
+    let answer: (value: unknown) => void = () => {};
+    revealPlatformKey.mockReturnValueOnce(new Promise((resolve) => {
+      answer = resolve;
+    }));
+    stubSourcesApi(CONNECTORS, [enumerated(['events'])], {
+      sources: [{ ...sourceRow(null), credentialConnected: false }],
+      available: TWO_STORED,
+    });
+    renderPanel();
+    await page.getByRole('button', { name: 'Connect Strapi', exact: true }).click();
+    await page.getByRole('button', { name: 'Show values' }).click();
+
+    // A disabled button would drop the keyboard user's focus to the page.
+    const busy = page.getByRole('button', { name: 'Showing values…' });
+
+    await expect.element(busy).toHaveAttribute('aria-disabled', 'true');
+    await expect.element(busy).toHaveFocus();
+
+    // A second click while the first is on its way reads (and logs) nothing
+    // more. Dispatched on the element itself: the test driver will not click
+    // a control marked aria-disabled, though a person still can.
+    (busy.element() as HTMLButtonElement).click();
+
+    expect(revealPlatformKey).toHaveBeenCalledTimes(1);
+
+    answer({ status: 'ok', values: PROD_VALUES });
+
+    await expect.element(page.getByRole('button', { name: 'Hide values' })).toHaveFocus();
+    await expect.element(page.getByRole('button', { name: 'Hide values' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('says the credential was updated when the dialog saves an edit', async () => {
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: PROD_VALUES });
+    stubSourcesApi(CONNECTORS, [enumerated(['events'])], {
+      sources: [{ ...sourceRow(null), credentialConnected: false }],
+      available: TWO_STORED,
+    });
+    render(
+      <>
+        <SourcesPanel />
+        <Toaster />
+      </>,
+    );
+    await page.getByRole('button', { name: 'Connect Strapi', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit this credential' }).click();
+    await userEvent.fill(page.getByLabelText('API token', { exact: true }), 'prod-token-cccc');
+    await page.getByRole('button', { name: 'Save changes and connect' }).click();
+
+    await expect.element(page.getByText('Credential updated')).toBeVisible();
+  });
+
+  it('keeps a refused link on screen after Cancel edit, since the next Save links the same credential', async () => {
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: PROD_VALUES });
+    stubSourcesApi(CONNECTORS, [enumerated(['events'])], {
+      sources: [{ ...sourceRow(null), credentialConnected: false }],
+      available: TWO_STORED,
+      credentialRejection: 'The strapi-staging connector already uses that credential.',
+    });
+    renderPanel();
+    await page.getByRole('button', { name: 'Connect Strapi', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit this credential' }).click();
+
+    await expect.element(page.getByLabelText('API token', { exact: true })).toBeVisible();
+
+    // Nothing changed, so Save only links.
+    await page.getByRole('button', { name: 'Use this credential' }).click();
+
+    await expect.element(page.getByRole('alert')).toHaveTextContent('already uses that credential');
+
+    await page.getByRole('button', { name: 'Cancel edit' }).click();
+
+    await expect.element(page.getByRole('alert')).toHaveTextContent('already uses that credential');
+  });
+
+  it('reads the stored values afresh when the edit opens again, never showing the last ones while it loads', async () => {
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: PROD_VALUES });
+    await openEdit();
+
+    await expect.element(page.getByLabelText('API token', { exact: true })).toHaveValue('prod-token-aaaa');
+
+    await page.getByRole('button', { name: 'Cancel edit' }).click();
+    const second = heldAnswer();
+    revealPlatformKey.mockReturnValueOnce(second.promise);
+
+    await page.getByRole('button', { name: 'Edit this credential' }).click();
+
+    await expect.element(page.getByText('Loading the stored values…')).toBeVisible();
+    expect(page.getByLabelText('API token', { exact: true }).elements()).toHaveLength(0);
+
+    second.answer({ status: 'ok', values: { ...PROD_VALUES, token: 'prod-token-rotated' } });
+
+    await expect.element(page.getByLabelText('API token', { exact: true })).toHaveValue('prod-token-rotated');
+    expect(revealPlatformKey).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores stored values that arrive after their edit was closed', async () => {
+    // Values read for an edit that is gone must not stand in for the next
+    // edit's, which may be of a credential changed in between.
+    const first = heldAnswer();
+    revealPlatformKey.mockReturnValueOnce(first.promise);
+    await openEdit();
+    await page.getByRole('button', { name: 'Cancel edit' }).click();
+    first.answer({ status: 'ok', values: PROD_VALUES });
+    revealPlatformKey.mockReturnValueOnce(heldAnswer().promise);
+
+    await page.getByRole('button', { name: 'Edit this credential' }).click();
+
+    await expect.element(page.getByText('Loading the stored values…')).toBeVisible();
+    expect(page.getByLabelText('API token', { exact: true }).elements()).toHaveLength(0);
+  });
+
+  it('offers neither Edit nor Show when the field list did not load, since the fallback names are not the platform\'s', async () => {
+    stubSourcesApi(CONNECTORS, [enumerated(['events'])], {
+      sources: [{ ...sourceRow(null), credentialConnected: false }],
+      available: TWO_STORED,
+      omitFields: true,
+    });
+    renderPanel();
+
+    await page.getByRole('button', { name: 'Connect Strapi', exact: true }).click();
+
+    await expect.element(page.getByRole('button', { name: 'Use this credential' })).toBeVisible();
+    expect(page.getByRole('button', { name: 'Edit this credential' }).elements()).toHaveLength(0);
+    expect(page.getByRole('button', { name: 'Show values' }).elements()).toHaveLength(0);
+  });
+
+  it('never sends a value typed against one credential as an edit of another', async () => {
+    const posts = stubSourcesApi(CONNECTORS, [enumerated(['events'])], {
+      sources: [{ ...sourceRow(null), credentialConnected: false }],
+      available: TWO_STORED,
+    });
+    renderPanel();
+
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: PROD_VALUES });
+    await page.getByRole('button', { name: 'Connect Strapi', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit this credential' }).click();
+    await userEvent.fill(page.getByLabelText('API token', { exact: true }), 'meant-for-prod');
+    await page.getByRole('radio', { name: /Strapi — staging/ }).click();
+    await page.getByRole('button', { name: 'Use this credential' }).click();
+
+    await vi.waitFor(() => expect(posts.filter(post => post.url === '/rpc/sources/1/credentials')).toHaveLength(1));
+
+    expect(posts.find(post => post.url === '/rpc/sources/1/credentials')?.body).toEqual({ apiTokenId: 'cred_b' });
+  });
+
+  it('shows an admin the picked credential\'s values, labelled, through the logged reveal', async () => {
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: { baseUrl: 'https://cms.example.com', token: 'prod-token-aaaa' } });
+    stubSourcesApi(CONNECTORS, [enumerated(['events'])], {
+      sources: [{ ...sourceRow(null), credentialConnected: false }],
+      available: TWO_STORED,
+    });
+    renderPanel();
+
+    await page.getByRole('button', { name: 'Connect Strapi', exact: true }).click();
+    await page.getByRole('button', { name: 'Show values' }).click();
+
+    expect(revealPlatformKey).toHaveBeenCalledWith({ tokenId: 'cred_a' });
+    await expect.element(page.getByTestId('stored-credential-show')).toHaveTextContent('API token: prod-token-aaaa');
+
+    // Another pick starts hidden, never showing prod's values under staging's name.
+    await page.getByRole('radio', { name: /Strapi — staging/ }).click();
+
+    await expect.element(page.getByText('prod-token-aaaa')).not.toBeInTheDocument();
+  });
+
+  it('offers neither Edit nor Show on a login, whose tokens are the provider\'s', async () => {
+    stubSourcesApi(CONNECTORS, [enumerated(['events'])], {
+      sources: [{ ...sourceRow(null), credentialConnected: false }],
+      available: [{ id: 'cred_login', name: 'Strapi login', keyHint: 'login', expiresAt: null, obtainedVia: 'login' }],
+    });
+    renderPanel();
+
+    await page.getByRole('button', { name: 'Connect Strapi', exact: true }).click();
+
+    await expect.element(page.getByText(/This credential is a login/)).toBeVisible();
+    expect(page.getByRole('button', { name: 'Edit this credential' }).elements()).toHaveLength(0);
+    expect(page.getByRole('button', { name: 'Show values' }).elements()).toHaveLength(0);
   });
 });
 
