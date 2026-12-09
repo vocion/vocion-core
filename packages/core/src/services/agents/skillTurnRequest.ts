@@ -98,7 +98,7 @@ export function parseSkillTurnRequest(body: SkillTurnBody): { ok: true; request:
 }
 
 /** How a failed turn is answered: each maps to one status. */
-export type SkillTurnFailureKind = 'not_found' | 'answer_invalid' | 'timeout';
+export type SkillTurnFailureKind = 'not_found' | 'budget_exceeded' | 'answer_invalid' | 'timeout';
 
 /**
  * Sort a thrown error into a failure the caller can act on, or null for a
@@ -118,6 +118,8 @@ export function skillTurnFailureKind(error: unknown, ranPastTimeout: boolean): S
       case 'no_agent_mounts_skill':
       case 'skill_not_applied':
         return 'not_found';
+      case 'budget_exceeded':
+        return 'budget_exceeded';
       case 'answer_invalid':
       case 'no_convergence':
         return 'answer_invalid';

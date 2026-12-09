@@ -1,9 +1,10 @@
 /**
  * The line core appends to a turn a surface cut off at its time limit
- * (`ask_workspace`, `workspaceTurn.ts`), and the way to take it off again.
+ * (`ask_workspace`, `workspaceTurn.ts`), the way to take it off again, and the
+ * row written when the rest of a cut turn never comes.
  *
- * One definition for both directions, so a reader that strips the notice
- * (`turnReadback.ts`) can never drift from the writer that adds it.
+ * One definition for both directions, so a reader (`turnReadback.ts`) can
+ * never drift from the writer.
  */
 
 const NOTICE_HEAD = '_(cut off at the ';
@@ -44,4 +45,15 @@ export function withoutCutNotice(content: string): string {
   }
   const text = content.slice(0, head);
   return text.endsWith(SEPARATOR) ? text.slice(0, -SEPARATOR.length) : text;
+}
+
+/** How the row saying a cut turn's rest never came begins: no other row begins this way. */
+export const FAILED_AFTER_CUT_HEAD = '_(the turn failed after the cut: ';
+
+/**
+ * The `failed` row written when a turn already cut at its limit then throws.
+ * @param reason - What the run threw, in its own words.
+ */
+export function failedAfterCut(reason: string): string {
+  return `${FAILED_AFTER_CUT_HEAD}${reason})_`;
 }

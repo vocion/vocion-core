@@ -182,8 +182,11 @@ name a new one. A turn longer than `VOCION_CHAT_TURN_LIMIT_MS` (120s) returns wh
 with `truncated: true`; the rest lands in the conversation when the turn finishes. Read the whole
 turn back with `GET /api/v1/conversations/:conversationId/turns/:turnId`: `status` is `answering`
 until it ends, then `complete` or `failed`, and `reply` joins both halves without the cut-off notice.
-A turn that ends without adding any text after the cut writes no second row and keeps reading
-`answering`, so a caller polling it should stop on its own clock. `list_agents` is
+The two rows of a cut turn are not linked, so the rest is only paired with a turn when no other cut
+turn of the conversation could own it; when one could (two cut turns overlapping, or an earlier cut
+turn that never wrote its rest), the turn keeps reading `answering` rather than borrow another turn's
+text. A turn that ends without adding any text after the cut writes no second row and also keeps
+reading `answering`, so a caller polling it should stop on its own clock. `list_agents` is
 the roster the router chooses from — slug, name, `handles`, `initiative`, suggestions, `lead`.
 
 ### Deciding what waits on a person

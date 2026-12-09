@@ -44,7 +44,7 @@ import { withRunCost } from '@/services/budget/runCost';
 import { preflightCheck } from '@/services/BudgetService';
 import { autoProposeRecommendationDetailed } from '@/services/chat/autoPropose';
 import { scheduleConversationTitle } from '@/services/chat/conversationTitle';
-import { withCutNotice } from '@/services/chat/cutNotice';
+import { failedAfterCut, withCutNotice } from '@/services/chat/cutNotice';
 import { RunCollector } from '@/services/chat/runCollector';
 import { appendMessage, createConversation, getConversation, listMessages, toHistoryTurns } from '@/services/ConversationService';
 import { workspaceAddressById } from '@/services/ProjectService';
@@ -438,7 +438,7 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
         // The half already shown stays `truncated` and stays in history; this
         // row says the rest never came, and is kept out of history because
         // there is no answer in it to replay.
-        await appendMessage({ orgId, conversationId, role: 'assistant', content: `_(the turn failed after the cut: ${reason})_`, status: 'failed', statusReason: reason, agentSlug }).catch((error: unknown) => {
+        await appendMessage({ orgId, conversationId, role: 'assistant', content: failedAfterCut(reason), status: 'failed', statusReason: reason, agentSlug }).catch((error: unknown) => {
           console.warn('ask_workspace: could not write the turn-failed-after-the-cut row', { conversationId }, error);
         });
       });

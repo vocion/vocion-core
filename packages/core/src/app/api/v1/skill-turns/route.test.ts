@@ -16,7 +16,8 @@ vi.mock('@/libs/llm', () => ({ buildChatModelForOrg: vi.fn() }));
 
 const { db } = await import('@/libs/DB');
 const { eq } = await import('drizzle-orm');
-const { agentSchema } = await import('@/models/Schema');
+const { agentBudgetSchema, agentSchema } = await import('@/models/Schema');
+const { featureScopeSlug, ORG_SCOPE_SLUG } = await import('@/services/BudgetService');
 const { authenticateBearer } = await import('@/services/ApiTokenService');
 const { clerkAuth } = await import('@/libs/Auth');
 const { mountSkills } = await import('@/services/playbooks/mount');
@@ -89,6 +90,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   mockSession.mockResolvedValue({ userId: null, orgId: null, accountId: null, projectId: null, role: null, has: () => false } as never);
   await db.delete(agentSchema);
+  await db.delete(agentBudgetSchema);
   await db.insert(agentSchema).values([
     { orgId: ORG, slug: 'catalogue-lead', name: 'Catalogue lead', systemPrompt: 'x', skillSlugs: ['grade-items'] },
     { orgId: OTHER_ORG, slug: 'other-lead', name: 'Other lead', systemPrompt: 'x', skillSlugs: ['other-skill'] },
@@ -204,6 +206,31 @@ describe('POST /api/v1/skill-turns', () => {
 
     expect((await call(request({ skillSlug: 'other-skill' }))).status).toBe(404);
     expect((await call(request({ agentSlug: 'other-lead' }))).status).toBe(404);
+  });
+
+  it('402s a spent hard cap without a model call: the agent\'s, the skill-turn feature\'s and the workspace\'s', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    const model = scriptedModel([]);
+
+    for (const agentSlug of ['catalogue-lead', featureScopeSlug('skill.turn'), ORG_SCOPE_SLUG]) {
+      await db.delete(agentBudgetSchema);
+      await db.insert(agentBudgetSchema).values({ orgId: ORG, agentSlug, hardCentsLimit: 5, currentMicroCents: 5_000_000 });
+
+      const res = await call(request());
+
+      expect(res.status).toBe(402);
+      expect(await res.json()).toMatchObject({ error: { code: 'BUDGET_EXCEEDED', message: expect.stringContaining(agentSlug) } });
+    }
+
+    expect(model.invoke).not.toHaveBeenCalled();
+  });
+
+  it('runs when only another workspace\'s cap is spent', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    await db.insert(agentBudgetSchema).values({ orgId: OTHER_ORG, agentSlug: ORG_SCOPE_SLUG, hardCentsLimit: 5, currentMicroCents: 5_000_000 });
+    scriptedModel(['{"items":[]}']);
+
+    expect((await call(request())).status).toBe(200);
   });
 
   it('422s when the answer never satisfies the schema', async () => {
