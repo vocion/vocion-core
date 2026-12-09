@@ -1,0 +1,129 @@
+/**
+ * A skill turn asked for over HTTP (`POST /api/v1/skill-turns`): the body read
+ * into {@link runSkillTurn}'s options, and its failures sorted into the
+ * answers a caller can act on.
+ *
+ * No database read and no model call here, so the limits and the error
+ * mapping are unit-tested on their own and the route stays a thin caller.
+ *
+ * The caller states the answer's shape as JSON Schema, because a client in
+ * another language cannot hand over a zod type. It is converted with zod's own
+ * `fromJSONSchema`; a schema zod cannot represent is the caller's error (400),
+ * never a turn that runs and then validates against something else.
+ */
+
+import type { SkillTurnOptions } from './skillTurn';
+import { z } from 'zod';
+import { SkillTurnError } from './skillTurn';
+
+/** The bounds a request is held to. */
+const SKILL_TURN_LIMITS = {
+  taskChars: 8000,
+  contextBodyChars: 120_000,
+  outputInstructionChars: 4000,
+  maxAnswerRetries: 3,
+  minTimeoutMs: 1000,
+  maxTimeoutMs: 120_000,
+} as const;
+
+/** What the route hands the turn, less the org (the caller's) and the belt (always empty). */
+export type SkillTurnRequest = Pick<
+  SkillTurnOptions<unknown>,
+  'skillSlug' | 'agentSlug' | 'task' | 'context' | 'outputSchema' | 'outputInstruction' | 'maxAnswerRetries' | 'timeoutMs'
+>;
+
+/**
+ * A required string with something in it besides whitespace.
+ * @param max - The longest it may be.
+ */
+function nonBlank(max: number = Number.MAX_SAFE_INTEGER) {
+  return z.string().max(max).refine(value => value.trim().length > 0, 'must not be blank');
+}
+
+const bodySchema = z.object({
+  skillSlug: nonBlank(),
+  agentSlug: nonBlank().nullish(),
+  task: nonBlank(SKILL_TURN_LIMITS.taskChars),
+  context: z.array(z.object({ title: z.string(), body: z.string() }))
+    .refine(
+      blocks => blocks.reduce((sum, block) => sum + block.body.length, 0) <= SKILL_TURN_LIMITS.contextBodyChars,
+      `the context bodies together must be at most ${SKILL_TURN_LIMITS.contextBodyChars} characters`,
+    )
+    .nullish(),
+  outputSchema: z.record(z.string(), z.unknown())
+    .refine(schema => schema.type === 'object', 'must be a JSON Schema with "type": "object" at the root'),
+  outputInstruction: nonBlank(SKILL_TURN_LIMITS.outputInstructionChars),
+  maxAnswerRetries: z.number().int().min(0).max(SKILL_TURN_LIMITS.maxAnswerRetries).nullish(),
+  timeoutMs: z.number().int().min(SKILL_TURN_LIMITS.minTimeoutMs).max(SKILL_TURN_LIMITS.maxTimeoutMs).nullish(),
+});
+
+/** The body fields, as read off the request — the route names each one it reads. */
+export type SkillTurnBody = { [K in keyof z.input<typeof bodySchema>]-?: unknown };
+
+/**
+ * Validate a request body and convert its output schema.
+ * @param body - The fields the route read off the request.
+ * @returns The turn's options, or one sentence saying what is wrong.
+ */
+export function parseSkillTurnRequest(body: SkillTurnBody): { ok: true; request: SkillTurnRequest } | { ok: false; message: string } {
+  const parsed = bodySchema.safeParse(body);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      message: parsed.error.issues
+        .map(issue => (issue.path.length > 0 ? `${issue.path.join('.')}: ${issue.message}` : issue.message))
+        .join('; '),
+    };
+  }
+  const value = parsed.data;
+  let outputSchema: z.ZodType<unknown>;
+  try {
+    outputSchema = z.fromJSONSchema(value.outputSchema);
+  } catch (error) {
+    return { ok: false, message: `outputSchema: cannot be converted (${error instanceof Error ? error.message : String(error)})` };
+  }
+  return {
+    ok: true,
+    request: {
+      skillSlug: value.skillSlug.trim(),
+      ...(value.agentSlug ? { agentSlug: value.agentSlug.trim() } : {}),
+      task: value.task,
+      ...(value.context ? { context: value.context } : {}),
+      outputSchema,
+      outputInstruction: value.outputInstruction,
+      ...(value.maxAnswerRetries !== null && value.maxAnswerRetries !== undefined ? { maxAnswerRetries: value.maxAnswerRetries } : {}),
+      ...(value.timeoutMs !== null && value.timeoutMs !== undefined ? { timeoutMs: value.timeoutMs } : {}),
+    },
+  };
+}
+
+/** How a failed turn is answered: each maps to one status. */
+export type SkillTurnFailureKind = 'not_found' | 'answer_invalid' | 'timeout';
+
+/**
+ * Sort a thrown error into a failure the caller can act on, or null for a
+ * fault that should surface as a 500.
+ *
+ * A timeout is not a `SkillTurnError`: the turn aborts its model call when
+ * `timeoutMs` passes, and what the call then throws is the provider's own
+ * abort error (the AWS SDK's `AbortError`, the Anthropic SDK's, a
+ * `TimeoutError`), so it is told by the clock rather than by its type.
+ * @param error - Whatever `runSkillTurn` threw.
+ * @param ranPastTimeout - Whether the turn had run for its whole `timeoutMs` when it threw.
+ */
+export function skillTurnFailureKind(error: unknown, ranPastTimeout: boolean): SkillTurnFailureKind | null {
+  if (error instanceof SkillTurnError) {
+    switch (error.reason) {
+      case 'agent_not_found':
+      case 'no_agent_mounts_skill':
+      case 'skill_not_applied':
+        return 'not_found';
+      case 'answer_invalid':
+      case 'no_convergence':
+        return 'answer_invalid';
+      default:
+        return null;
+    }
+  }
+  return ranPastTimeout ? 'timeout' : null;
+}

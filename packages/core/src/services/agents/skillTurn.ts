@@ -32,10 +32,26 @@ import { buildDomainTools } from '@/services/agents/tools/registry';
 import { chargeModelCall } from '@/services/budget/chargeModelCall';
 import { mountSkills } from '@/services/playbooks/mount';
 
+/**
+ * Why a skill turn refused or gave up, for a caller that answers differently
+ * per cause (the HTTP route: 404 for a missing skill or agent, 422 for an
+ * answer that never validated). The message stays the human sentence.
+ */
+export type SkillTurnFailure
+  = | 'agent_not_found'
+    | 'no_agent_mounts_skill'
+    | 'skill_not_applied'
+    | 'tools_unsupported'
+    | 'answer_invalid'
+    | 'no_convergence';
+
 export class SkillTurnError extends Error {
-  constructor(message: string) {
+  /** Absent only on an error built outside this module. */
+  readonly reason?: SkillTurnFailure;
+  constructor(message: string, reason?: SkillTurnFailure) {
     super(message);
     this.name = 'SkillTurnError';
+    this.reason = reason;
   }
 }
 
@@ -112,7 +128,8 @@ function describeAnswerError(err: unknown): string {
 }
 
 const DEFAULT_MAX_TOOL_CALLS = 3;
-const DEFAULT_TIMEOUT_MS = 60_000;
+/** How long a turn runs when the caller names no `timeoutMs`. */
+export const SKILL_TURN_DEFAULT_TIMEOUT_MS = 60_000;
 /** Model invocations, not tool calls: enough for the budget plus the answer and one parse retry. */
 const MAX_MODEL_TURNS = 6;
 
@@ -137,7 +154,7 @@ function contentText(content: unknown): string {
 export async function runSkillTurn<T>(opts: SkillTurnOptions<T>): Promise<SkillTurnResult<T>> {
   const started = Date.now();
   const maxToolCalls = opts.maxToolCalls ?? DEFAULT_MAX_TOOL_CALLS;
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutMs = opts.timeoutMs ?? SKILL_TURN_DEFAULT_TIMEOUT_MS;
 
   // Whose belt: the named agent, or the agent that mounts the skill. The
   // belt only widens what the READ tools may reach; the turn writes nothing.
@@ -146,11 +163,9 @@ export async function runSkillTurn<T>(opts: SkillTurnOptions<T>): Promise<SkillT
     : and(eq(agentSchema.orgId, opts.orgId), sql`${agentSchema.skillSlugs} @> ${JSON.stringify([opts.skillSlug])}::jsonb`);
   const [agent] = await db.select().from(agentSchema).where(agentWhere).orderBy(agentSchema.id).limit(1);
   if (!agent) {
-    throw new SkillTurnError(
-      opts.agentSlug
-        ? `no agent "${opts.agentSlug}" in this workspace to lend the turn its tool belt`
-        : `no agent mounts skill "${opts.skillSlug}", so the turn has no tool belt to borrow`,
-    );
+    throw opts.agentSlug
+      ? new SkillTurnError(`no agent "${opts.agentSlug}" in this workspace to lend the turn its tool belt`, 'agent_not_found')
+      : new SkillTurnError(`no agent mounts skill "${opts.skillSlug}", so the turn has no tool belt to borrow`, 'no_agent_mounts_skill');
   }
 
   // The skill and its attached playbooks, from the same mounting machinery
@@ -158,7 +173,7 @@ export async function runSkillTurn<T>(opts: SkillTurnOptions<T>): Promise<SkillT
   const mounted = await mountSkills({ orgId: opts.orgId, skillSlugs: [opts.skillSlug], playbookSlugs: [] });
   const entry = mounted[`/skills/${opts.skillSlug}/SKILL.md`];
   if (!entry) {
-    throw new SkillTurnError(`skill "${opts.skillSlug}" is not applied to this workspace (no mounted SKILL.md)`);
+    throw new SkillTurnError(`skill "${opts.skillSlug}" is not applied to this workspace (no mounted SKILL.md)`, 'skill_not_applied');
   }
   const supporting = Object.entries(mounted)
     .filter(([path]) => path !== `/skills/${opts.skillSlug}/SKILL.md`)
@@ -179,7 +194,7 @@ export async function runSkillTurn<T>(opts: SkillTurnOptions<T>): Promise<SkillT
 
   const base = await buildChatModelForOrg('skillTurn', opts.orgId, { temperature: 0.3, streaming: false, maxTokens: 8000 });
   if (tools.length > 0 && !base.bindTools) {
-    throw new SkillTurnError('the skillTurn model does not support tool binding');
+    throw new SkillTurnError('the skillTurn model does not support tool binding', 'tools_unsupported');
   }
   const model = tools.length > 0 ? base.bindTools!(tools) : base;
 
@@ -292,6 +307,7 @@ export async function runSkillTurn<T>(opts: SkillTurnOptions<T>): Promise<SkillT
       if (answerAttempts >= maxAnswerAttempts) {
         throw new SkillTurnError(
           `skill turn for "${opts.skillSlug}" produced an answer that does not validate, after ${answerAttempts} attempt(s): ${lastAnswerError}`,
+          'answer_invalid',
         );
       }
       messages.push(res);
@@ -301,5 +317,5 @@ export async function runSkillTurn<T>(opts: SkillTurnOptions<T>): Promise<SkillT
     }
   }
 
-  throw new SkillTurnError(`skill turn for "${opts.skillSlug}" did not converge within ${MAX_MODEL_TURNS} model turns`);
+  throw new SkillTurnError(`skill turn for "${opts.skillSlug}" did not converge within ${MAX_MODEL_TURNS} model turns`, 'no_convergence');
 }

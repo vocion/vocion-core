@@ -1,0 +1,216 @@
+/**
+ * `GET /api/v1/conversations/:id/turns/:turnId` — one agent turn read back
+ * from its rows, against PGlite. The cut-then-continued case runs through the
+ * real `askWorkspace` (only the agent's run is scripted), so the reader is
+ * proved against what the writer actually stores, not a copy of its format.
+ * Fixtures are fictional.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/libs/DB');
+vi.mock('@/services/ApiTokenService', () => ({ authenticateBearer: vi.fn() }));
+vi.mock('@/libs/Auth', () => ({ clerkAuth: vi.fn() }));
+vi.mock('@/services/adoption/track', () => ({ track: vi.fn(async () => {}) }));
+
+const { db } = await import('@/libs/DB');
+const { eq } = await import('drizzle-orm');
+const { agentSchema, conversationMessageSchema, conversationSchema, projectSchema, tenantAccountSchema, userSchema } = await import('@/models/Schema');
+const { authenticateBearer } = await import('@/services/ApiTokenService');
+const { clerkAuth } = await import('@/libs/Auth');
+const { askWorkspace } = await import('@/services/chat/workspaceTurn');
+const { GET } = await import('./route');
+
+const mockBearer = vi.mocked(authenticateBearer);
+const mockSession = vi.mocked(clerkAuth);
+const ORG = 'proj-turn-read-northwind';
+const OTHER_ORG = 'proj-turn-read-kestrel';
+const PERSONAL = 'proj-turn-read-personal';
+const OWNER = 'usr-turn-read-owner';
+
+type Turn = { conversationId: number; turnId: number; status: string; reply: string };
+
+function token(orgId: string) {
+  return { orgId, tokenId: 't1', principal: { kind: 'user' as const, id: 'token:t1', role: 'owner' as const, scope: { orgId }, grants: ['*'] } };
+}
+
+function session(userId: string, orgId: string) {
+  mockSession.mockResolvedValue({ userId, orgId, accountId: 'acct-turn-read', projectId: orgId, role: 'member', workspaceRole: 'member', has: () => true } as never);
+}
+
+function call(conversationId: number | string, turnId: number | string, bearer = true) {
+  return GET(
+    new Request(`https://vocion.test/api/v1/conversations/${conversationId}/turns/${turnId}`, bearer ? { headers: { authorization: 'Bearer vcn_live_fake_token' } } : {}),
+    { params: Promise.resolve({ id: String(conversationId), turnId: String(turnId) }) },
+  );
+}
+
+async function read(conversationId: number, turnId: number): Promise<Turn> {
+  const res = await call(conversationId, turnId);
+
+  expect(res.status).toBe(200);
+
+  return await res.json() as Turn;
+}
+
+async function conversation(orgId = ORG): Promise<number> {
+  const [row] = await db.insert(conversationSchema).values({ orgId, agentSlug: 'catalogue-lead', title: 'Categories', createdBy: 'token:t1' } as never).returning({ id: conversationSchema.id });
+  return row!.id;
+}
+
+async function message(conversationId: number, values: { role?: string; content: string; status?: string | null }): Promise<number> {
+  const [row] = await db.insert(conversationMessageSchema).values({ conversationId, role: values.role ?? 'assistant', content: values.content, status: values.status ?? null } as never).returning({ id: conversationMessageSchema.id });
+  return row!.id;
+}
+
+const NOTICE = '_(cut off at the 120-second limit for this surface; the rest of the answer lands in this conversation when the turn finishes.)_';
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  mockSession.mockResolvedValue({ userId: null, orgId: null, accountId: null, projectId: null, role: null, has: () => false } as never);
+  mockBearer.mockResolvedValue(token(ORG) as never);
+  await db.delete(conversationMessageSchema);
+  await db.delete(conversationSchema);
+  await db.delete(agentSchema);
+  await db.delete(projectSchema);
+  await db.delete(userSchema);
+  await db.delete(tenantAccountSchema);
+  await db.insert(tenantAccountSchema).values({ id: 'acct-turn-read', name: 'Northwind', slug: 'northwind-turn-read' });
+  await db.insert(userSchema).values({ id: OWNER, email: 'owner@northwind.example', name: 'Alex Rivera' });
+  await db.insert(projectSchema).values([
+    { id: ORG, accountId: 'acct-turn-read', slug: 'catalogue', name: 'Catalogue', leadAgentSlug: 'catalogue-lead' },
+    { id: OTHER_ORG, accountId: 'acct-turn-read', slug: 'kestrel', name: 'Kestrel' },
+    { id: PERSONAL, accountId: 'acct-turn-read', slug: 'alex', name: 'Alex', kind: 'personal', ownerUserId: OWNER },
+  ]);
+  await db.insert(agentSchema).values({ orgId: ORG, slug: 'catalogue-lead', name: 'Catalogue lead', systemPrompt: 'You lead.' } as never);
+});
+
+describe('GET /api/v1/conversations/:id/turns/:turnId', () => {
+  it('rejects a request with no credentials', async () => {
+    expect((await call(1, 1, false)).status).toBe(401);
+  });
+
+  it('400s an id that is not a whole number', async () => {
+    expect((await call('12abc', 1)).status).toBe(400);
+    expect((await call(1, 'x')).status).toBe(400);
+  });
+
+  it('404s a conversation in another workspace, even with a real turn id', async () => {
+    const elsewhere = await conversation(OTHER_ORG);
+    const turnId = await message(elsewhere, { content: 'Not yours.', status: 'complete' });
+
+    expect((await call(elsewhere, turnId)).status).toBe(404);
+  });
+
+  it('404s a turn id that belongs to another conversation', async () => {
+    const mine = await conversation();
+    const theirs = await conversation(OTHER_ORG);
+    const turnId = await message(theirs, { content: 'Not yours.', status: 'complete' });
+
+    expect((await call(mine, turnId)).status).toBe(404);
+  });
+
+  it('404s a person\'s message and the back half of a cut turn: neither is a turn', async () => {
+    const conv = await conversation();
+    const asked = await message(conv, { role: 'user', content: 'What fits Music?' });
+    await message(conv, { content: `Half${NOTICE}`, status: 'truncated' });
+    const rest = await message(conv, { content: 'the rest', status: 'continued' });
+
+    expect((await call(conv, asked)).status).toBe(404);
+    expect((await call(conv, rest)).status).toBe(404);
+  });
+
+  it('keeps a personal workspace\'s turns with its owner on a session', async () => {
+    const conv = await conversation(PERSONAL);
+    const turnId = await message(conv, { content: 'Private.', status: 'complete' });
+
+    session('usr-turn-read-someone-else', PERSONAL);
+
+    expect((await call(conv, turnId, false)).status).toBe(404);
+
+    session(OWNER, PERSONAL);
+
+    expect((await call(conv, turnId, false)).status).toBe(200);
+  });
+
+  it('reads a finished turn as complete, with its text', async () => {
+    const conv = await conversation();
+    const turnId = await message(conv, { content: 'Two events fit Music.', status: 'complete' });
+
+    expect(await read(conv, turnId)).toEqual({ conversationId: conv, turnId, status: 'complete', reply: 'Two events fit Music.' });
+  });
+
+  it('reads a still-running turn as answering', async () => {
+    const conv = await conversation();
+    const turnId = await message(conv, { content: 'Checking the', status: 'running' });
+
+    expect(await read(conv, turnId)).toMatchObject({ status: 'answering', reply: 'Checking the' });
+  });
+
+  it('reads a turn that worked and never answered as failed', async () => {
+    const conv = await conversation();
+    const turnId = await message(conv, { content: 'Reading', status: 'stalled' });
+
+    expect(await read(conv, turnId)).toMatchObject({ status: 'failed', reply: 'Reading' });
+  });
+
+  it('reads a cut turn with nothing after it yet as answering, without the notice', async () => {
+    const conv = await conversation();
+    const turnId = await message(conv, { content: `Music: two events.\n\n${NOTICE}`, status: 'truncated' });
+    // A later turn's ordinary reply is not this turn's rest.
+    await message(conv, { role: 'user', content: 'And Food?' });
+    await message(conv, { content: 'One event fits Food.', status: 'complete' });
+
+    expect(await read(conv, turnId)).toEqual({ conversationId: conv, turnId, status: 'answering', reply: 'Music: two events.' });
+  });
+
+  it('reads a cut turn whose rest failed as failed, with the text written before the failure', async () => {
+    const conv = await conversation();
+    const turnId = await message(conv, { content: `Music: two events.\n\n${NOTICE}`, status: 'truncated' });
+    await message(conv, { content: '_(the turn failed after the cut: socket hang up)_', status: 'failed' });
+
+    expect(await read(conv, turnId)).toMatchObject({ status: 'failed', reply: 'Music: two events.' });
+  });
+
+  it('reads a cut turn whose rest held the whole answer once, not twice', async () => {
+    const conv = await conversation();
+    const turnId = await message(conv, { content: `Music: two events.\n\n${NOTICE}`, status: 'truncated' });
+    await message(conv, { content: 'Music: two events. Food: one.', status: 'continued' });
+
+    expect(await read(conv, turnId)).toMatchObject({ status: 'complete', reply: 'Music: two events. Food: one.' });
+  });
+
+  it('follows an ask_workspace turn from cut to continued, through the rows askWorkspace writes', async () => {
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const runAgent = vi.fn(async (opts: { onEvent?: (event: never) => void }) => {
+      opts.onEvent?.({ type: 'response_delta', delta: 'Music fits two events.' } as never);
+      await finished;
+      opts.onEvent?.({ type: 'response_delta', delta: ' Food fits one, and its preview is staged.' } as never);
+      return { response: 'Music fits two events. Food fits one, and its preview is staged.', traceId: 't', toolCalls: [] };
+    });
+
+    const cut = await askWorkspace(
+      { orgId: ORG, message: 'Which events fit which categories?', actorId: 'token:t1', agentSlug: 'catalogue-lead', timeLimitMs: 30 },
+      { runAgent: runAgent as never, preflight: async () => ({ ok: true }) as never },
+    );
+
+    expect(cut.truncated).toBe(true);
+    expect(await read(cut.conversationId, cut.turnId)).toEqual({ conversationId: cut.conversationId, turnId: cut.turnId, status: 'answering', reply: 'Music fits two events.' });
+
+    finish();
+    await vi.waitFor(async () => {
+      const rows = await db.select().from(conversationMessageSchema).where(eq(conversationMessageSchema.conversationId, cut.conversationId));
+
+      expect(rows.map(r => r.status)).toContain('continued');
+    });
+
+    expect(await read(cut.conversationId, cut.turnId)).toEqual({
+      conversationId: cut.conversationId,
+      turnId: cut.turnId,
+      status: 'complete',
+      reply: 'Music fits two events.\n\nFood fits one, and its preview is staged.',
+    });
+  });
+});

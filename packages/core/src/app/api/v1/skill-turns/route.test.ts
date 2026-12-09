@@ -1,0 +1,242 @@
+/**
+ * `POST /api/v1/skill-turns` — one skill as one scoped turn, over HTTP. The
+ * executor is the real one, against PGlite; only the model and the skill
+ * file on disk are faked. Covers the token and session auth every `/api/v1`
+ * route has, the empty belt, the org boundary and each refusal's status.
+ * Fixtures are fictional.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/libs/DB');
+vi.mock('@/services/ApiTokenService', () => ({ authenticateBearer: vi.fn() }));
+vi.mock('@/libs/Auth', () => ({ clerkAuth: vi.fn() }));
+vi.mock('@/services/playbooks/mount', () => ({ mountSkills: vi.fn() }));
+vi.mock('@/services/agents/tools/registry', () => ({ buildDomainTools: vi.fn(() => []) }));
+vi.mock('@/libs/llm', () => ({ buildChatModelForOrg: vi.fn() }));
+
+const { db } = await import('@/libs/DB');
+const { eq } = await import('drizzle-orm');
+const { agentSchema } = await import('@/models/Schema');
+const { authenticateBearer } = await import('@/services/ApiTokenService');
+const { clerkAuth } = await import('@/libs/Auth');
+const { mountSkills } = await import('@/services/playbooks/mount');
+const { buildDomainTools } = await import('@/services/agents/tools/registry');
+const { buildChatModelForOrg } = await import('@/libs/llm');
+const { POST } = await import('./route');
+
+const mockBearer = vi.mocked(authenticateBearer);
+const mockSession = vi.mocked(clerkAuth);
+const ORG = 'org_skill_turn_route';
+const OTHER_ORG = 'org_skill_turn_route_elsewhere';
+
+/** The skill files each workspace has applied, by `<orgId>/<slug>`. */
+const APPLIED_SKILLS: Record<string, string> = {
+  [`${ORG}/grade-items`]: '# Grade items\nJudge each one.',
+  [`${OTHER_ORG}/other-skill`]: '# Another workspace\'s skill',
+};
+
+const OUTPUT_SCHEMA = {
+  type: 'object',
+  required: ['items'],
+  properties: {
+    items: { type: 'array', items: { type: 'object', required: ['key', 'fits'], properties: { key: { type: 'string' }, fits: { type: 'array', items: { type: 'string' } } } } },
+  },
+};
+
+function token(orgId: string) {
+  return { orgId, tokenId: 't1', principal: { kind: 'user' as const, id: 'token:t1', role: 'owner' as const, scope: { orgId }, grants: ['*'] } };
+}
+
+function call(body: unknown, bearer = true) {
+  return POST(new Request('https://vocion.test/api/v1/skill-turns', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(bearer ? { authorization: 'Bearer vcn_live_fake_token' } : {}) },
+    body: JSON.stringify(body),
+  }));
+}
+
+function request(over: Record<string, unknown> = {}) {
+  return {
+    skillSlug: 'grade-items',
+    task: 'Judge each item.',
+    context: [{ title: 'Items', body: '[{"key":"a"}]' }],
+    outputSchema: OUTPUT_SCHEMA,
+    outputInstruction: 'items: one entry per key.',
+    ...over,
+  };
+}
+
+type Invoke = (messages: unknown[], options?: { signal?: AbortSignal }) => Promise<{ content: string }>;
+
+/**
+ * A model that answers with the queued contents in order.
+ * @param answers - What each call returns.
+ */
+function scriptedModel(answers: string[]) {
+  const invoke = vi.fn<Invoke>(async () => {
+    const next = answers.shift();
+    if (next === undefined) {
+      throw new Error('scripted model ran out of answers');
+    }
+    return { content: next };
+  });
+  const model = { invoke, bindTools: vi.fn() };
+  vi.mocked(buildChatModelForOrg).mockResolvedValue(model as never);
+  return model;
+}
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  mockSession.mockResolvedValue({ userId: null, orgId: null, accountId: null, projectId: null, role: null, has: () => false } as never);
+  await db.delete(agentSchema);
+  await db.insert(agentSchema).values([
+    { orgId: ORG, slug: 'catalogue-lead', name: 'Catalogue lead', systemPrompt: 'x', skillSlugs: ['grade-items'] },
+    { orgId: OTHER_ORG, slug: 'other-lead', name: 'Other lead', systemPrompt: 'x', skillSlugs: ['other-skill'] },
+  ] as never);
+  vi.mocked(mountSkills).mockImplementation(async ({ orgId, skillSlugs }) => {
+    const files: Record<string, string> = {};
+    for (const slug of skillSlugs) {
+      const body = APPLIED_SKILLS[`${orgId}/${slug}`];
+      if (body) {
+        files[`/skills/${slug}/SKILL.md`] = body;
+      }
+    }
+    return files;
+  });
+});
+
+describe('POST /api/v1/skill-turns', () => {
+  it('rejects a request with no credentials', async () => {
+    expect((await call(request(), false)).status).toBe(401);
+  });
+
+  it('rejects a bad token', async () => {
+    mockBearer.mockResolvedValue(null);
+
+    expect((await call(request())).status).toBe(401);
+  });
+
+  it('answers with the validated output, run with no tools at all', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    const model = scriptedModel(['{"items":[{"key":"a","fits":["Music"]}]}']);
+
+    const res = await call(request());
+
+    expect(res.status).toBe(200);
+
+    const body = await res.json() as { output: unknown; toolCalls: number; durationMs: number };
+
+    expect(body.output).toEqual({ items: [{ key: 'a', fits: ['Music'] }] });
+    expect(body.toolCalls).toBe(0);
+    expect(typeof body.durationMs).toBe('number');
+    // The belt is empty whatever the agent holds: nothing is bound, and the
+    // prompt tells the model it has no tools.
+    expect(model.bindTools).not.toHaveBeenCalled();
+    expect(vi.mocked(buildDomainTools)).not.toHaveBeenCalled();
+    expect(String((model.invoke.mock.calls[0]![0][0] as { content: string }).content)).toContain('You have no tools this turn');
+    // The workspace is the token's.
+    expect(vi.mocked(mountSkills)).toHaveBeenCalledWith({ orgId: ORG, skillSlugs: ['grade-items'], playbookSlugs: [] });
+  });
+
+  it('ignores a tool list in the body: the turn can look nothing up', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    vi.mocked(buildDomainTools).mockReturnValue([{ name: 'search_knowledge', invoke: vi.fn() }] as never);
+    const model = scriptedModel(['{"items":[]}']);
+
+    const res = await call(request({ toolAllowlist: ['search_knowledge'], maxToolCalls: 5 }));
+
+    expect(res.status).toBe(200);
+    expect(model.bindTools).not.toHaveBeenCalled();
+  });
+
+  it('runs for a signed-in session too', async () => {
+    mockSession.mockResolvedValue({ userId: 'usr-kestrel', orgId: ORG, accountId: 'acct', projectId: ORG, role: 'admin', workspaceRole: 'admin', has: () => true } as never);
+    scriptedModel(['{"items":[]}']);
+
+    const res = await call(request(), false);
+
+    expect(res.status).toBe(200);
+    expect((await res.json() as { output: unknown }).output).toEqual({ items: [] });
+  });
+
+  it('400s a body outside the rules, before any model call', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    scriptedModel([]);
+
+    const missing = await call(request({ task: undefined }));
+
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toMatchObject({ error: { code: 'VALIDATION_FAILED', message: expect.stringMatching(/^task:/) } });
+
+    const arrayRoot = await call(request({ outputSchema: { type: 'array' } }));
+
+    expect(arrayRoot.status).toBe(400);
+
+    const unconvertible = await call(request({ outputSchema: { type: 'object', properties: { a: { $ref: 'https://schemas.example/a.json' } } } }));
+
+    expect(unconvertible.status).toBe(400);
+    expect(await unconvertible.json()).toMatchObject({ error: { message: expect.stringMatching(/cannot be converted/) } });
+    expect(vi.mocked(buildChatModelForOrg)).not.toHaveBeenCalled();
+  });
+
+  it('404s a skill the workspace has not applied', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    await db.update(agentSchema).set({ skillSlugs: ['grade-items', 'retired-skill'] }).where(eq(agentSchema.orgId, ORG));
+    scriptedModel([]);
+
+    const res = await call(request({ skillSlug: 'retired-skill' }));
+
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ error: { code: 'NOT_FOUND' } });
+  });
+
+  it('404s a skill no agent mounts, and an agent that does not exist', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    scriptedModel([]);
+
+    expect((await call(request({ skillSlug: 'nobody-mounts-this' }))).status).toBe(404);
+    expect((await call(request({ agentSlug: 'no-such-agent' }))).status).toBe(404);
+  });
+
+  it('404s another workspace\'s skill and agent: the org is the token\'s', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    scriptedModel(['{"items":[]}', '{"items":[]}']);
+
+    expect((await call(request({ skillSlug: 'other-skill' }))).status).toBe(404);
+    expect((await call(request({ agentSlug: 'other-lead' }))).status).toBe(404);
+  });
+
+  it('422s when the answer never satisfies the schema', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    scriptedModel(['{"items":[{"key":"a"}]}', 'not json at all']);
+
+    const res = await call(request({ maxAnswerRetries: 1 }));
+
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ error: { code: 'ANSWER_INVALID', message: expect.stringMatching(/does not validate/) } });
+  });
+
+  it('504s a turn that runs past its timeout', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    // A model call that is still running when the turn's signal aborts, and
+    // then fails the way the AWS SDK under Bedrock does: its own AbortError.
+    const invoke = vi.fn<Invoke>((_messages, options) => new Promise((_resolve, reject) => {
+      options?.signal?.addEventListener('abort', () => reject(Object.assign(new Error('Request aborted'), { name: 'AbortError' })), { once: true });
+    }));
+    vi.mocked(buildChatModelForOrg).mockResolvedValue({ invoke } as never);
+
+    const res = await call(request({ timeoutMs: 1000 }));
+
+    expect(res.status).toBe(504);
+    expect(await res.json()).toMatchObject({ error: { code: 'TIMEOUT', message: 'The skill turn did not finish within 1000 ms.' } });
+  });
+
+  it('lets any other fault surface as a server error', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    vi.mocked(buildChatModelForOrg).mockResolvedValue({ invoke: vi.fn(async () => {
+      throw new Error('socket hang up');
+    }) } as never);
+
+    await expect(call(request())).rejects.toThrow('socket hang up');
+  });
+});

@@ -44,6 +44,7 @@ import { withRunCost } from '@/services/budget/runCost';
 import { preflightCheck } from '@/services/BudgetService';
 import { autoProposeRecommendationDetailed } from '@/services/chat/autoPropose';
 import { scheduleConversationTitle } from '@/services/chat/conversationTitle';
+import { withCutNotice } from '@/services/chat/cutNotice';
 import { RunCollector } from '@/services/chat/runCollector';
 import { appendMessage, createConversation, getConversation, listMessages, toHistoryTurns } from '@/services/ConversationService';
 import { workspaceAddressById } from '@/services/ProjectService';
@@ -414,11 +415,10 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
   if (outcome === 'timeout') {
     const partial = collector.finalise();
     const seconds = Math.round(limit / 1000);
-    const cutNote = `_(cut off at the ${seconds}-second limit for this surface; the rest of the answer lands in this conversation when the turn finishes.)_`;
     // `truncated`, not failed: the turn is still running and the rest lands in
     // this conversation as a `continued` row. Both halves are replayed to the
     // model, because between them they are one whole answer (#114).
-    const turn = await appendMessage({ orgId, conversationId, role: 'assistant', content: partial.text ? `${partial.text}\n\n${cutNote}` : cutNote, runs: partial.runs, documents: partial.documents, trace: partial.trace, status: 'truncated', statusReason: `cut off at the ${seconds}-second limit for this surface`, agentSlug });
+    const turn = await appendMessage({ orgId, conversationId, role: 'assistant', content: withCutNotice(partial.text, seconds), runs: partial.runs, documents: partial.documents, trace: partial.trace, status: 'truncated', statusReason: `cut off at the ${seconds}-second limit for this surface`, agentSlug });
     void run
       .then(async (result) => {
         await Promise.allSettled(pending);
