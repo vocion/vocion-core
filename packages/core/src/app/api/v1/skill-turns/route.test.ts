@@ -16,7 +16,7 @@ vi.mock('@/libs/llm', () => ({ buildChatModelForOrg: vi.fn() }));
 
 const { db } = await import('@/libs/DB');
 const { eq } = await import('drizzle-orm');
-const { agentBudgetSchema, agentSchema } = await import('@/models/Schema');
+const { agentBudgetSchema, agentSchema, projectSchema, tenantAccountSchema } = await import('@/models/Schema');
 const { featureScopeSlug, ORG_SCOPE_SLUG } = await import('@/services/BudgetService');
 const { authenticateBearer } = await import('@/services/ApiTokenService');
 const { clerkAuth } = await import('@/libs/Auth');
@@ -91,6 +91,13 @@ beforeEach(async () => {
   mockSession.mockResolvedValue({ userId: null, orgId: null, accountId: null, projectId: null, role: null, has: () => false } as never);
   await db.delete(agentSchema);
   await db.delete(agentBudgetSchema);
+  await db.delete(projectSchema);
+  await db.delete(tenantAccountSchema);
+  await db.insert(tenantAccountSchema).values({ id: 'acct-skill-turn', name: 'Northwind', slug: 'northwind-skill-turn' });
+  await db.insert(projectSchema).values([
+    { id: ORG, accountId: 'acct-skill-turn', slug: 'catalogue', name: 'Catalogue' },
+    { id: OTHER_ORG, accountId: 'acct-skill-turn', slug: 'elsewhere', name: 'Elsewhere' },
+  ]);
   await db.insert(agentSchema).values([
     { orgId: ORG, slug: 'catalogue-lead', name: 'Catalogue lead', systemPrompt: 'x', skillSlugs: ['grade-items'] },
     { orgId: OTHER_ORG, slug: 'other-lead', name: 'Other lead', systemPrompt: 'x', skillSlugs: ['other-skill'] },
@@ -256,6 +263,49 @@ describe('POST /api/v1/skill-turns', () => {
 
     expect(res.status).toBe(504);
     expect(await res.json()).toMatchObject({ error: { code: 'TIMEOUT', message: 'The skill turn did not finish within 1000 ms.' } });
+  });
+
+  it('never answers 504 for a fault that is not a cut-off model call, however late it comes', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    // The skill files take longer to read than the whole timeout, and then
+    // the model call fails on its own, well inside its own deadline.
+    vi.mocked(mountSkills).mockImplementation(async ({ skillSlugs }) => {
+      await new Promise(resolve => setTimeout(resolve, 1100));
+      return { [`/skills/${skillSlugs[0]}/SKILL.md`]: '# Grade items' };
+    });
+    vi.mocked(buildChatModelForOrg).mockResolvedValue({ invoke: vi.fn(async () => {
+      throw new Error('socket hang up');
+    }) } as never);
+
+    await expect(call(request({ timeoutMs: 1000 }))).rejects.toThrow('socket hang up');
+  });
+
+  it('400s an output schema with a keyword that would not be checked, before any model call', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    scriptedModel([]);
+
+    const res = await call(request({ outputSchema: { type: 'object', properties: { keys: { type: 'array', uniqueItems: true } } } }));
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: { code: 'VALIDATION_FAILED', message: expect.stringMatching(/^outputSchema: "uniqueItems" is not supported/) } });
+    expect(vi.mocked(buildChatModelForOrg)).not.toHaveBeenCalled();
+  });
+
+  it('409s while the workspace is paused, before any model call, and only that workspace', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    const model = scriptedModel(['{"items":[]}']);
+    await db.update(projectSchema).set({ pausedAt: new Date('2026-12-01T09:00:00Z'), pausedBy: 'token:t9', pausedNote: 'Quiet week' }).where(eq(projectSchema.id, ORG));
+
+    const res = await call(request());
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: { code: 'WORKSPACE_PAUSED', message: expect.stringContaining('Quiet week') } });
+    expect(model.invoke).not.toHaveBeenCalled();
+
+    await db.update(projectSchema).set({ pausedAt: null, pausedBy: null, pausedNote: null }).where(eq(projectSchema.id, ORG));
+    await db.update(projectSchema).set({ pausedAt: new Date('2026-12-01T09:00:00Z'), pausedBy: 'token:t9' }).where(eq(projectSchema.id, OTHER_ORG));
+
+    expect((await call(request())).status).toBe(200);
   });
 
   it('lets any other fault surface as a server error', async () => {

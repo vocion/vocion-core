@@ -37,8 +37,8 @@ import { mountSkills } from '@/services/playbooks/mount';
 /**
  * Why a skill turn refused or gave up, for a caller that answers differently
  * per cause (the HTTP route: 404 for a missing skill or agent, 402 for a spent
- * budget, 422 for an answer that never validated). The message stays the
- * human sentence.
+ * budget, 422 for an answer that never validated, 504 for a model call cut
+ * off at `timeoutMs`). The message stays the human sentence.
  */
 export type SkillTurnFailure
   = | 'agent_not_found'
@@ -47,13 +47,14 @@ export type SkillTurnFailure
     | 'budget_exceeded'
     | 'tools_unsupported'
     | 'answer_invalid'
-    | 'no_convergence';
+    | 'no_convergence'
+    | 'timed_out';
 
 export class SkillTurnError extends Error {
   /** Absent only on an error built outside this module. */
   readonly reason?: SkillTurnFailure;
-  constructor(message: string, reason?: SkillTurnFailure) {
-    super(message);
+  constructor(message: string, reason?: SkillTurnFailure, options?: ErrorOptions) {
+    super(message, options);
     this.name = 'SkillTurnError';
     this.reason = reason;
   }
@@ -110,6 +111,13 @@ export type SkillTurnOptions<T> = {
    * keep their behaviour; a caller from outside the app turns it on.
    */
   refuseOverBudget?: boolean;
+  /**
+   * Throw a model call cut off at `timeoutMs` as a `SkillTurnError` with
+   * reason `timed_out` (the provider's own abort error as its `cause`), so a
+   * caller tells a timeout by what happened rather than by the clock. Off by
+   * default: the in-app callers keep the provider's error they always got.
+   */
+  reportTimeout?: boolean;
 };
 
 export type SkillTurnResult<T> = {
@@ -156,6 +164,33 @@ function contentText(content: unknown): string {
     return content.map(c => (c as { text?: string }).text ?? '').join('');
   }
   return '';
+}
+
+/**
+ * One model call under the turn's signal. When the call fails because that
+ * signal fired — aborted or timed out, whatever error the provider throws for
+ * it — and the caller asked for timeouts to be reported, the failure is a
+ * `timed_out` {@link SkillTurnError}. Any other failure is thrown as it came.
+ * @param model - The turn's model.
+ * @param model.invoke - Its call.
+ * @param messages - The conversation so far.
+ * @param signal - The turn's `timeoutMs` signal.
+ * @param timedOut - The timeout's sentence, or null to throw the provider's error unchanged.
+ */
+async function invokeWithin<R>(
+  model: { invoke: (messages: never, options: { signal: AbortSignal }) => Promise<R> },
+  messages: unknown[],
+  signal: AbortSignal,
+  timedOut: (() => string) | null,
+): Promise<R> {
+  try {
+    return await model.invoke(messages as never, { signal });
+  } catch (error) {
+    if (timedOut && signal.aborted) {
+      throw new SkillTurnError(timedOut(), 'timed_out', { cause: error });
+    }
+    throw error;
+  }
 }
 
 /**
@@ -255,7 +290,9 @@ export async function runSkillTurn<T>(opts: SkillTurnOptions<T>): Promise<SkillT
 
   for (let turn = 0; turn < MAX_MODEL_TURNS; turn++) {
     const generation = trace.generation({ name: `skill-turn-${turn}`, model: 'skillTurn', input: turn === 0 ? user : undefined });
-    const res = await model.invoke(messages as never, { signal });
+    const res = await invokeWithin(model, messages, signal, opts.reportTimeout === true
+      ? () => `skill turn for "${opts.skillSlug}" did not finish within ${timeoutMs} ms`
+      : null);
     const raw = contentText(res.content);
     const usage = usageMetadataOf(res);
     generation.end({

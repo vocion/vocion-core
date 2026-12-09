@@ -301,4 +301,51 @@ describe('runSkillTurn', () => {
 
     await expect(runSkillTurn(opts)).resolves.toMatchObject({ output: { ok: true } });
   });
+
+  it('reports a model call cut off at timeoutMs as timed_out only for a caller that asks', async () => {
+    await seedAgent();
+    const abortError = Object.assign(new Error('Request aborted'), { name: 'AbortError' });
+    // A call still running when the turn's signal fires, failing the way the
+    // AWS SDK under Bedrock does: with its own AbortError.
+    const hanging = {
+      invoke: vi.fn((_messages: unknown, options: { signal: AbortSignal }) => new Promise((_resolve, reject) => {
+        options.signal.addEventListener('abort', () => reject(abortError), { once: true });
+      })),
+    };
+    vi.mocked(buildChatModelForOrg).mockResolvedValue(hanging as never);
+    const opts = {
+      orgId: ORG,
+      skillSlug: 'regenerate-sequence-copy',
+      task: 'x',
+      outputSchema: z.object({ ok: z.boolean() }),
+      outputInstruction: 'ok: true.',
+      timeoutMs: 20,
+    };
+
+    await expect(runSkillTurn({ ...opts, reportTimeout: true })).rejects.toMatchObject({
+      name: 'SkillTurnError',
+      reason: 'timed_out',
+      message: 'skill turn for "regenerate-sequence-copy" did not finish within 20 ms',
+      cause: abortError,
+    });
+    // The in-app callers never asked, and get the provider's error as before.
+    await expect(runSkillTurn(opts)).rejects.toBe(abortError);
+  });
+
+  it('never reports a failure before the deadline as a timeout', async () => {
+    await seedAgent();
+    const hangUp = new Error('socket hang up');
+    vi.mocked(buildChatModelForOrg).mockResolvedValue({ invoke: vi.fn(async () => {
+      throw hangUp;
+    }) } as never);
+
+    await expect(runSkillTurn({
+      orgId: ORG,
+      skillSlug: 'regenerate-sequence-copy',
+      task: 'x',
+      outputSchema: z.object({ ok: z.boolean() }),
+      outputInstruction: 'ok: true.',
+      reportTimeout: true,
+    })).rejects.toBe(hangUp);
+  });
 });

@@ -174,7 +174,7 @@ mission runs, worker runs and gated actions going.
 ### What it refuses
 
 One guard, `services/workspacePause.ts` → `assertWorkspaceRunning`, asked by
-four callers and no others. Every refusal happens **before any model call**,
+five callers and no others. Every refusal happens **before any model call**,
 so a stopped workspace spends nothing.
 
 | Refused | Where the guard is asked | What the caller sees |
@@ -183,6 +183,7 @@ so a stopped workspace spends nothing.
 | Starting a mission run — API, MCP `mission_start`, chat, an automation's check | `startMission`, before the planner | `WORKSPACE_PAUSED` with the note |
 | Queueing or claiming a worker run | `createWorkerRun` and `claimWorkerRun` | `WORKSPACE_PAUSED`. The claim is the half that matters: the Fargate worker polls, so refusing it is what stops work starting on runs queued before the switch |
 | Executing a gated action | `ActionService.executeAction` | `WORKSPACE_PAUSED`, with the `action_run` left exactly where the approver left it |
+| A skill turn asked for over the API (`POST /api/v1/skill-turns`) | the route, before `runSkillTurn` | `409 WORKSPACE_PAUSED` with the note. A skill turn an in-app action runs for a person's click is not held |
 
 ### What it allows, and why
 

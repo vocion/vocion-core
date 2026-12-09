@@ -128,31 +128,65 @@ describe('parseSkillTurnRequest', () => {
   });
 });
 
+describe('parseSkillTurnRequest limits', () => {
+  it('holds context to 20 blocks and each title to 200 characters', () => {
+    const block = { title: 'x'.repeat(200), body: '' };
+
+    expect(parseSkillTurnRequest(body({ context: Array.from({ length: 20 }, () => block) })).ok).toBe(true);
+    expect(refusal({ context: Array.from({ length: 21 }, () => ({ title: 'a', body: '' })) })).toMatch(/^context:/);
+    expect(refusal({ context: [{ title: 'x'.repeat(201), body: '' }] })).toMatch(/^context\.0\.title:/);
+  });
+
+  it('holds the output schema to 20 000 characters as JSON', () => {
+    const withDescription = (length: number) => ({ type: 'object', description: 'x'.repeat(length) });
+    const overhead = JSON.stringify(withDescription(0)).length;
+
+    expect(parseSkillTurnRequest(body({ outputSchema: withDescription(20_000 - overhead) })).ok).toBe(true);
+    expect(refusal({ outputSchema: withDescription(20_001 - overhead) })).toMatch(/^outputSchema: must be at most 20000 characters/);
+  });
+
+  it('refuses a keyword the converter would accept and not check, naming it and where', () => {
+    const nested = { type: 'object', properties: { tags: { type: 'array', items: { type: 'string' }, uniqueItems: true } } };
+
+    expect(refusal({ outputSchema: nested })).toBe('outputSchema: "uniqueItems" is not supported (at #/properties/tags), so it would not be checked');
+  });
+
+  it('never hands the turn a tool list from the body', () => {
+    const request = parsed({ toolAllowlist: ['search_knowledge'], maxToolCalls: 5 });
+
+    expect(request).not.toHaveProperty('toolAllowlist');
+    expect(request).not.toHaveProperty('maxToolCalls');
+  });
+});
+
 describe('skillTurnFailureKind', () => {
   it('reads a missing skill or agent as not found', () => {
-    expect(skillTurnFailureKind(new SkillTurnError('x', 'skill_not_applied'), false)).toBe('not_found');
-    expect(skillTurnFailureKind(new SkillTurnError('x', 'agent_not_found'), false)).toBe('not_found');
-    expect(skillTurnFailureKind(new SkillTurnError('x', 'no_agent_mounts_skill'), false)).toBe('not_found');
+    expect(skillTurnFailureKind(new SkillTurnError('x', 'skill_not_applied'))).toBe('not_found');
+    expect(skillTurnFailureKind(new SkillTurnError('x', 'agent_not_found'))).toBe('not_found');
+    expect(skillTurnFailureKind(new SkillTurnError('x', 'no_agent_mounts_skill'))).toBe('not_found');
   });
 
   it('reads a spent budget as budget_exceeded', () => {
-    expect(skillTurnFailureKind(new SkillTurnError('x', 'budget_exceeded'), false)).toBe('budget_exceeded');
+    expect(skillTurnFailureKind(new SkillTurnError('x', 'budget_exceeded'))).toBe('budget_exceeded');
   });
 
-  it('reads an answer that never validated as answer_invalid, even at the deadline', () => {
-    expect(skillTurnFailureKind(new SkillTurnError('x', 'answer_invalid'), false)).toBe('answer_invalid');
-    expect(skillTurnFailureKind(new SkillTurnError('x', 'no_convergence'), true)).toBe('answer_invalid');
+  it('reads an answer that never validated as answer_invalid', () => {
+    expect(skillTurnFailureKind(new SkillTurnError('x', 'answer_invalid'))).toBe('answer_invalid');
+    expect(skillTurnFailureKind(new SkillTurnError('x', 'no_convergence'))).toBe('answer_invalid');
   });
 
-  it('reads whatever the aborted model call threw, once the time is up, as a timeout', () => {
-    expect(skillTurnFailureKind(Object.assign(new Error('Request aborted'), { name: 'AbortError' }), true)).toBe('timeout');
-    expect(skillTurnFailureKind(new DOMException('The operation was aborted due to timeout', 'TimeoutError'), true)).toBe('timeout');
+  it('reads only a model call the turn reports cut off as a timeout', () => {
+    expect(skillTurnFailureKind(new SkillTurnError('x', 'timed_out'))).toBe('timeout');
+    // A provider's own abort error is not reported by the turn as a timeout,
+    // so it is not read as one however late it arrives.
+    expect(skillTurnFailureKind(Object.assign(new Error('Request aborted'), { name: 'AbortError' }))).toBeNull();
+    expect(skillTurnFailureKind(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))).toBeNull();
   });
 
   it('leaves every other fault to surface as a 500', () => {
-    expect(skillTurnFailureKind(new SkillTurnError('x', 'tools_unsupported'), false)).toBeNull();
-    expect(skillTurnFailureKind(new SkillTurnError('x'), false)).toBeNull();
-    expect(skillTurnFailureKind(new Error('socket hang up'), false)).toBeNull();
-    expect(skillTurnFailureKind('nope', false)).toBeNull();
+    expect(skillTurnFailureKind(new SkillTurnError('x', 'tools_unsupported'))).toBeNull();
+    expect(skillTurnFailureKind(new SkillTurnError('x'))).toBeNull();
+    expect(skillTurnFailureKind(new Error('socket hang up'))).toBeNull();
+    expect(skillTurnFailureKind('nope')).toBeNull();
   });
 });

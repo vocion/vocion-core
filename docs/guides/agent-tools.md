@@ -182,11 +182,12 @@ name a new one. A turn longer than `VOCION_CHAT_TURN_LIMIT_MS` (120s) returns wh
 with `truncated: true`; the rest lands in the conversation when the turn finishes. Read the whole
 turn back with `GET /api/v1/conversations/:conversationId/turns/:turnId`: `status` is `answering`
 until it ends, then `complete` or `failed`, and `reply` joins both halves without the cut-off notice.
-The two rows of a cut turn are not linked, so the rest is only paired with a turn when no other cut
-turn of the conversation could own it; when one could (two cut turns overlapping, or an earlier cut
-turn that never wrote its rest), the turn keeps reading `answering` rather than borrow another turn's
-text. A turn that ends without adding any text after the cut writes no second row and also keeps
-reading `answering`, so a caller polling it should stop on its own clock. `list_agents` is
+The row that ends a cut turn names it, and a turn that ends with nothing more to say is marked
+settled (`complete` with the text it had). A cut turn with neither, older than the longest a turn may
+run (`VOCION_TURN_DEADLINE_MS` or a seat's thirty-minute cap, whichever is longer), reads `failed`:
+the process running it stopped. Turns cut before that link existed are paired by order, and only
+when no other cut turn of the conversation could own the row. A 404 for a turn that is not the
+caller's comes in the API's error envelope. `list_agents` is
 the roster the router chooses from — slug, name, `handles`, `initiative`, suggestions, `lead`.
 
 ### Deciding what waits on a person

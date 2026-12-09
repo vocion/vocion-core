@@ -46,7 +46,7 @@ import { autoProposeRecommendationDetailed } from '@/services/chat/autoPropose';
 import { scheduleConversationTitle } from '@/services/chat/conversationTitle';
 import { failedAfterCut, withCutNotice } from '@/services/chat/cutNotice';
 import { RunCollector } from '@/services/chat/runCollector';
-import { appendMessage, createConversation, getConversation, listMessages, toHistoryTurns } from '@/services/ConversationService';
+import { appendMessage, createConversation, getConversation, listMessages, markCutTurnSettled, toHistoryTurns } from '@/services/ConversationService';
 import { workspaceAddressById } from '@/services/ProjectService';
 import { allowedSourceSlugsForUser } from '@/services/SourceAccessService';
 import { getWorkspaceLead } from '@/services/TeamService';
@@ -419,17 +419,24 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
     // this conversation as a `continued` row. Both halves are replayed to the
     // model, because between them they are one whole answer (#114).
     const turn = await appendMessage({ orgId, conversationId, role: 'assistant', content: withCutNotice(partial.text, seconds), runs: partial.runs, documents: partial.documents, trace: partial.trace, status: 'truncated', statusReason: `cut off at the ${seconds}-second limit for this surface`, agentSlug });
+    // The row that ends this turn names it (`continuesMessageId`), and a run
+    // with nothing more to say settles it, so a reader never guesses which
+    // turn a later row belongs to (`turnReadback.ts`).
     void run
       .then(async (result) => {
         await Promise.allSettled(pending);
         const full = collector.finalise().text || result.response;
         const rest = full.startsWith(partial.text) ? full.slice(partial.text.length).trim() : full.trim();
+        // Caught here rather than below: a write that fails is not the turn
+        // failing, and saying "the turn failed after the cut" about a
+        // deleted conversation would send someone looking at the agent.
         if (rest) {
-          // Caught here rather than below: a write that fails is not the turn
-          // failing, and saying "the turn failed after the cut" about a
-          // deleted conversation would send someone looking at the agent.
-          await appendMessage({ orgId, conversationId, role: 'assistant', content: rest, status: 'continued', agentSlug }).catch((error: unknown) => {
+          await appendMessage({ orgId, conversationId, role: 'assistant', content: rest, status: 'continued', agentSlug, continuesMessageId: turn.id }).catch((error: unknown) => {
             console.warn('ask_workspace: the rest of the answer could not be written down', { conversationId }, error);
+          });
+        } else {
+          await markCutTurnSettled({ conversationId, messageId: turn.id }).catch((error: unknown) => {
+            console.warn('ask_workspace: could not mark the cut turn settled', { conversationId }, error);
           });
         }
       })
@@ -438,7 +445,7 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
         // The half already shown stays `truncated` and stays in history; this
         // row says the rest never came, and is kept out of history because
         // there is no answer in it to replay.
-        await appendMessage({ orgId, conversationId, role: 'assistant', content: failedAfterCut(reason), status: 'failed', statusReason: reason, agentSlug }).catch((error: unknown) => {
+        await appendMessage({ orgId, conversationId, role: 'assistant', content: failedAfterCut(reason), status: 'failed', statusReason: reason, agentSlug, continuesMessageId: turn.id }).catch((error: unknown) => {
           console.warn('ask_workspace: could not write the turn-failed-after-the-cut row', { conversationId }, error);
         });
       });

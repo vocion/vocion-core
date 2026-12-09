@@ -94,7 +94,7 @@ describe('GET /api/v1/workspace', () => {
     const body = await res.json();
 
     expect(body.paused).toBeNull();
-    expect(body.refuses).toEqual(['an automation fire', 'a mission run', 'a worker run', 'a gated action']);
+    expect(body.refuses).toEqual(['an automation fire', 'a mission run', 'a worker run', 'a gated action', 'a skill turn asked for over the API']);
     expect(body.allows.join(' ')).toContain('chat with an agent');
   });
 

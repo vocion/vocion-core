@@ -8,18 +8,23 @@
  *
  * The caller states the answer's shape as JSON Schema, because a client in
  * another language cannot hand over a zod type. It is converted with zod's own
- * `fromJSONSchema`; a schema zod cannot represent is the caller's error (400),
- * never a turn that runs and then validates against something else.
+ * `fromJSONSchema`; a schema zod cannot represent, or would accept and not
+ * fully check (`jsonSchemaSupport.ts`), is the caller's error (400), never a
+ * turn that runs and then validates against something else.
  */
 
 import type { SkillTurnOptions } from './skillTurn';
 import { z } from 'zod';
+import { uncheckedSchemaPart } from './jsonSchemaSupport';
 import { SkillTurnError } from './skillTurn';
 
 /** The bounds a request is held to. */
 const SKILL_TURN_LIMITS = {
   taskChars: 8000,
   contextBodyChars: 120_000,
+  contextBlocks: 20,
+  contextTitleChars: 200,
+  outputSchemaChars: 20_000,
   outputInstructionChars: 4000,
   maxAnswerRetries: 3,
   minTimeoutMs: 1000,
@@ -44,13 +49,15 @@ const bodySchema = z.object({
   skillSlug: nonBlank(),
   agentSlug: nonBlank().nullish(),
   task: nonBlank(SKILL_TURN_LIMITS.taskChars),
-  context: z.array(z.object({ title: z.string(), body: z.string() }))
+  context: z.array(z.object({ title: z.string().max(SKILL_TURN_LIMITS.contextTitleChars), body: z.string() }))
+    .max(SKILL_TURN_LIMITS.contextBlocks)
     .refine(
       blocks => blocks.reduce((sum, block) => sum + block.body.length, 0) <= SKILL_TURN_LIMITS.contextBodyChars,
       `the context bodies together must be at most ${SKILL_TURN_LIMITS.contextBodyChars} characters`,
     )
     .nullish(),
   outputSchema: z.record(z.string(), z.unknown())
+    .refine(schema => JSON.stringify(schema).length <= SKILL_TURN_LIMITS.outputSchemaChars, `must be at most ${SKILL_TURN_LIMITS.outputSchemaChars} characters as JSON`)
     .refine(schema => schema.type === 'object', 'must be a JSON Schema with "type": "object" at the root'),
   outputInstruction: nonBlank(SKILL_TURN_LIMITS.outputInstructionChars),
   maxAnswerRetries: z.number().int().min(0).max(SKILL_TURN_LIMITS.maxAnswerRetries).nullish(),
@@ -76,6 +83,10 @@ export function parseSkillTurnRequest(body: SkillTurnBody): { ok: true; request:
     };
   }
   const value = parsed.data;
+  const unchecked = uncheckedSchemaPart(value.outputSchema);
+  if (unchecked) {
+    return { ok: false, message: `outputSchema: ${unchecked}` };
+  }
   let outputSchema: z.ZodType<unknown>;
   try {
     outputSchema = z.fromJSONSchema(value.outputSchema);
@@ -104,28 +115,27 @@ export type SkillTurnFailureKind = 'not_found' | 'budget_exceeded' | 'answer_inv
  * Sort a thrown error into a failure the caller can act on, or null for a
  * fault that should surface as a 500.
  *
- * A timeout is not a `SkillTurnError`: the turn aborts its model call when
- * `timeoutMs` passes, and what the call then throws is the provider's own
- * abort error (the AWS SDK's `AbortError`, the Anthropic SDK's, a
- * `TimeoutError`), so it is told by the clock rather than by its type.
+ * A timeout is only what the turn itself reports as one (`timed_out`: a model
+ * call cut off at `timeoutMs`), never a fault that happens to arrive late.
  * @param error - Whatever `runSkillTurn` threw.
- * @param ranPastTimeout - Whether the turn had run for its whole `timeoutMs` when it threw.
  */
-export function skillTurnFailureKind(error: unknown, ranPastTimeout: boolean): SkillTurnFailureKind | null {
-  if (error instanceof SkillTurnError) {
-    switch (error.reason) {
-      case 'agent_not_found':
-      case 'no_agent_mounts_skill':
-      case 'skill_not_applied':
-        return 'not_found';
-      case 'budget_exceeded':
-        return 'budget_exceeded';
-      case 'answer_invalid':
-      case 'no_convergence':
-        return 'answer_invalid';
-      default:
-        return null;
-    }
+export function skillTurnFailureKind(error: unknown): SkillTurnFailureKind | null {
+  if (!(error instanceof SkillTurnError)) {
+    return null;
   }
-  return ranPastTimeout ? 'timeout' : null;
+  switch (error.reason) {
+    case 'agent_not_found':
+    case 'no_agent_mounts_skill':
+    case 'skill_not_applied':
+      return 'not_found';
+    case 'budget_exceeded':
+      return 'budget_exceeded';
+    case 'answer_invalid':
+    case 'no_convergence':
+      return 'answer_invalid';
+    case 'timed_out':
+      return 'timeout';
+    default:
+      return null;
+  }
 }
