@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { runSkillTurn, SKILL_TURN_DEFAULT_TIMEOUT_MS } from '@/services/agents/skillTurn';
 import { parseSkillTurnRequest, skillTurnFailureKind } from '@/services/agents/skillTurnRequest';
+import { assertWorkspaceRunning, WorkspacePausedError } from '@/services/workspacePause';
 import { authApi, isErrorResponse, jsonError, readJsonBody } from '../_shared';
 
 /**
@@ -14,9 +15,11 @@ import { authApi, isErrorResponse, jsonError, readJsonBody } from '../_shared';
  * outputInstruction, maxAnswerRetries?, timeoutMs? }`. `skillSlug` names a
  * skill of the caller's workspace. `agentSlug` names the agent whose settings
  * the turn borrows; absent, the first agent that mounts the skill. `task` is
- * 1–8000 characters. `context` is a list of `{ title, body }` blocks, the
- * bodies at most 120 000 characters together. `outputSchema` is a JSON Schema
- * with `"type": "object"` at the root. `outputInstruction` (at most 4000
+ * 1–8000 characters. `context` is at most 20 `{ title, body }` blocks, each
+ * title at most 200 characters and the bodies at most 120 000 characters
+ * together. `outputSchema` is a JSON Schema with `"type": "object"` at the
+ * root, at most 20 000 characters as JSON, using only keywords that are
+ * checked (an unsupported one is a 400). `outputInstruction` (at most 4000
  * characters) describes the fields in words. `maxAnswerRetries` (0–3) caps the
  * corrective retries an answer that does not validate gets. `timeoutMs` is
  * 1000–120000 (default 60000).
@@ -26,12 +29,14 @@ import { authApi, isErrorResponse, jsonError, readJsonBody } from '../_shared';
  * workspace's budget like any skill turn.
  *
  * Answers `{ output, toolCalls, durationMs }`. 400 for a body that fails these
- * rules or a schema that cannot be converted; 404 when the skill is not
+ * rules or a schema that cannot be converted or would not be fully checked;
+ * 409 WORKSPACE_PAUSED while the workspace is paused (no model call is made);
+ * 404 when the skill is not
  * applied to the workspace, the named agent does not exist, or no agent
  * mounts the skill; 402 when the agent's, the skill-turn feature's or the
  * workspace's hard budget cap is spent (no model call is made); 422 when the
- * model's answer never satisfied the schema;
- * 504 when the turn ran past `timeoutMs`.
+ * model's answer never satisfied the schema; 504 when a model call was cut
+ * off at `timeoutMs`.
  * Auth: tenant API token or dashboard session.
  * @param req - The request.
  */
@@ -59,19 +64,25 @@ export async function POST(req: Request) {
   }
 
   const timeoutMs = parsed.request.timeoutMs ?? SKILL_TURN_DEFAULT_TIMEOUT_MS;
-  const started = Date.now();
   try {
+    // The workspace's off switch holds a skill turn asked for over HTTP like
+    // any other work started from outside a person's chat.
+    await assertWorkspaceRunning(caller.orgId, 'skill_turn');
     const { output, toolCalls, durationMs } = await runSkillTurn({
       ...parsed.request,
       orgId: caller.orgId,
       toolAllowlist: [],
       userId: caller.actorId,
       refuseOverBudget: true,
+      reportTimeout: true,
     });
     return NextResponse.json({ output, toolCalls, durationMs });
   } catch (error) {
+    if (error instanceof WorkspacePausedError) {
+      return jsonError(error.code, error.message, 409);
+    }
     const message = error instanceof Error ? error.message : String(error);
-    switch (skillTurnFailureKind(error, Date.now() - started >= timeoutMs)) {
+    switch (skillTurnFailureKind(error)) {
       case 'not_found':
         return jsonError('NOT_FOUND', message, 404);
       case 'budget_exceeded':

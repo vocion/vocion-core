@@ -13,7 +13,7 @@ vi.mock('@/libs/Auth', () => ({ clerkAuth: vi.fn() }));
 vi.mock('@/services/adoption/track', () => ({ track: vi.fn(async () => {}) }));
 
 const { db } = await import('@/libs/DB');
-const { eq } = await import('drizzle-orm');
+const { eq, sql } = await import('drizzle-orm');
 const { agentSchema, conversationMessageSchema, conversationSchema, projectSchema, tenantAccountSchema, userSchema } = await import('@/models/Schema');
 const { authenticateBearer } = await import('@/services/ApiTokenService');
 const { clerkAuth } = await import('@/libs/Auth');
@@ -58,8 +58,17 @@ async function conversation(orgId = ORG): Promise<number> {
   return row!.id;
 }
 
-async function message(conversationId: number, values: { role?: string; content: string; status?: string | null }): Promise<number> {
-  const [row] = await db.insert(conversationMessageSchema).values({ conversationId, role: values.role ?? 'assistant', content: values.content, status: values.status ?? null } as never).returning({ id: conversationMessageSchema.id });
+async function message(conversationId: number, values: { role?: string; content: string; status?: string | null; continues?: number; settled?: boolean; minutesAgo?: number }): Promise<number> {
+  const [row] = await db.insert(conversationMessageSchema).values({
+    conversationId,
+    role: values.role ?? 'assistant',
+    content: values.content,
+    status: values.status ?? null,
+    continuesMessageId: values.continues ?? null,
+    settledAt: values.settled ? sql`now()` : null,
+    // On the database's clock, as `created_at` is written.
+    ...(values.minutesAgo !== undefined ? { createdAt: sql`now() - make_interval(mins => ${values.minutesAgo})` } : {}),
+  } as never).returning({ id: conversationMessageSchema.id });
   return row!.id;
 }
 
@@ -95,11 +104,15 @@ describe('GET /api/v1/conversations/:id/turns/:turnId', () => {
     expect((await call(1, 'x')).status).toBe(400);
   });
 
-  it('404s a conversation in another workspace, even with a real turn id', async () => {
+  it('404s a conversation in another workspace, even with a real turn id, in the API\'s error envelope', async () => {
     const elsewhere = await conversation(OTHER_ORG);
     const turnId = await message(elsewhere, { content: 'Not yours.', status: 'complete' });
 
-    expect((await call(elsewhere, turnId)).status).toBe(404);
+    const res = await call(elsewhere, turnId);
+
+    expect(res.status).toBe(404);
+    // A caller tells "no such turn" from "no such route" by this envelope.
+    expect(await res.json()).toEqual({ error: { code: 'NOT_FOUND', message: 'turn not found', details: null } });
   });
 
   it('404s a turn id that belongs to another conversation', async () => {
@@ -248,6 +261,10 @@ describe('GET /api/v1/conversations/:id/turns/:turnId', () => {
 
       expect(rows.map(r => r.status)).toContain('continued');
     });
+    // The row names the cut turn it ends.
+    const [ender] = await db.select().from(conversationMessageSchema).where(eq(conversationMessageSchema.status, 'continued'));
+
+    expect(ender?.continuesMessageId).toBe(cut.turnId);
 
     expect(await read(cut.conversationId, cut.turnId)).toEqual({
       conversationId: cut.conversationId,
@@ -277,7 +294,131 @@ describe('GET /api/v1/conversations/:id/turns/:turnId', () => {
 
       expect(rows.map(r => r.status)).toContain('failed');
     });
+    // The row names the cut turn it ends.
+    const [ender] = await db.select().from(conversationMessageSchema).where(eq(conversationMessageSchema.status, 'failed'));
+
+    expect(ender?.continuesMessageId).toBe(cut.turnId);
 
     expect(await read(cut.conversationId, cut.turnId)).toEqual({ conversationId: cut.conversationId, turnId: cut.turnId, status: 'failed', reply: 'Music fits two events.' });
+  });
+
+  it('reads a cut turn by the row that names it, whatever order the rows landed in', async () => {
+    // Two cut turns in one conversation, the second's rest written first.
+    const conv = await conversation();
+    const first = await message(conv, { content: `Music: two events.\n\n${NOTICE}`, status: 'truncated' });
+    await message(conv, { role: 'user', content: 'And Food?' });
+    const second = await message(conv, { content: `Food: checking.\n\n${NOTICE}`, status: 'truncated' });
+    await message(conv, { content: 'Food: one.', status: 'continued', continues: second });
+
+    expect(await read(conv, first)).toMatchObject({ status: 'answering', reply: 'Music: two events.' });
+    expect(await read(conv, second)).toMatchObject({ status: 'complete', reply: 'Food: checking.\n\nFood: one.' });
+
+    await message(conv, { content: failedAfterCut('socket hang up'), status: 'failed', continues: first });
+
+    expect(await read(conv, first)).toMatchObject({ status: 'failed', reply: 'Music: two events.' });
+    expect(await read(conv, second)).toMatchObject({ status: 'complete', reply: 'Food: checking.\n\nFood: one.' });
+  });
+
+  it('does not let an earlier turn whose rest never came hold a later turn open', async () => {
+    const conv = await conversation();
+    const first = await message(conv, { content: `Music: two events.\n\n${NOTICE}`, status: 'truncated' });
+    await message(conv, { role: 'user', content: 'And Food?' });
+    const second = await message(conv, { content: `Food: checking.\n\n${NOTICE}`, status: 'truncated' });
+    await message(conv, { content: 'Food: one.', status: 'continued', continues: second });
+
+    expect(await read(conv, second)).toMatchObject({ status: 'complete', reply: 'Food: checking.\n\nFood: one.' });
+    // And the earlier turn never takes the later one's rest.
+    expect(await read(conv, first)).toMatchObject({ status: 'answering', reply: 'Music: two events.' });
+  });
+
+  it('reads a settled cut turn as complete with the text it had', async () => {
+    const conv = await conversation();
+    const turnId = await message(conv, { content: `Music: two events.\n\n${NOTICE}`, status: 'truncated', settled: true });
+    // A later turn's rest, unlinked as an old writer left it, is not this one's.
+    await message(conv, { role: 'user', content: 'And Food?' });
+    await message(conv, { content: `Food: checking.\n\n${NOTICE}`, status: 'truncated' });
+    await message(conv, { content: 'Food: one.', status: 'continued' });
+
+    expect(await read(conv, turnId)).toEqual({ conversationId: conv, turnId, status: 'complete', reply: 'Music: two events.' });
+  });
+
+  it('reads a cut turn with no end older than the longest a turn may run as failed, and a younger one as answering', async () => {
+    const conv = await conversation();
+    const lost = await message(conv, { content: `Music: two events.\n\n${NOTICE}`, status: 'truncated', minutesAgo: 31 });
+    const recent = await message(conv, { content: `Food: checking.\n\n${NOTICE}`, status: 'truncated', minutesAgo: 29 });
+
+    expect(await read(conv, lost)).toMatchObject({ status: 'failed', reply: 'Music: two events.' });
+    expect(await read(conv, recent)).toMatchObject({ status: 'answering', reply: 'Food: checking.' });
+
+    // A lost turn whose end turns up after all is read by that end.
+    await message(conv, { content: 'Music: and one more.', status: 'continued', continues: lost });
+
+    expect(await read(conv, lost)).toMatchObject({ status: 'complete', reply: 'Music: two events.\n\nMusic: and one more.' });
+  });
+
+  it('never takes a row from another conversation as a turn\'s end, linked or not', async () => {
+    const conv = await conversation();
+    const turnId = await message(conv, { content: `Music: two events.\n\n${NOTICE}`, status: 'truncated' });
+    for (const orgId of [ORG, OTHER_ORG]) {
+      const elsewhere = await conversation(orgId);
+      await message(elsewhere, { content: `Elsewhere: checking.\n\n${NOTICE}`, status: 'truncated' });
+      // An unlinked rest (the order rule) and one naming this turn's id.
+      await message(elsewhere, { content: 'Another thread\'s rest.', status: 'continued' });
+      await message(elsewhere, { content: 'Another thread\'s linked rest.', status: 'continued', continues: turnId });
+    }
+
+    expect(await read(conv, turnId)).toEqual({ conversationId: conv, turnId, status: 'answering', reply: 'Music: two events.' });
+  });
+
+  it('settles an ask_workspace turn whose run had nothing more to say after the cut', async () => {
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const runAgent = vi.fn(async (opts: { onEvent?: (event: never) => void }) => {
+      opts.onEvent?.({ type: 'response_delta', delta: 'Music fits two events.' } as never);
+      await finished;
+      return { response: 'Music fits two events.', traceId: 't', toolCalls: [] };
+    });
+
+    const cut = await askWorkspace(
+      { orgId: ORG, message: 'Which events fit Music?', actorId: 'token:t1', agentSlug: 'catalogue-lead', timeLimitMs: 30 },
+      { runAgent: runAgent as never, preflight: async () => ({ ok: true }) as never },
+    );
+
+    expect(await read(cut.conversationId, cut.turnId)).toMatchObject({ status: 'answering' });
+
+    finish();
+    await vi.waitFor(async () => {
+      expect(await read(cut.conversationId, cut.turnId)).toEqual({ conversationId: cut.conversationId, turnId: cut.turnId, status: 'complete', reply: 'Music fits two events.' });
+    });
+    // Nothing the chat shows or replays changed: still one assistant row, as written.
+    const rows = await db.select().from(conversationMessageSchema).where(eq(conversationMessageSchema.conversationId, cut.conversationId));
+
+    expect(rows.filter(r => r.role === 'assistant').map(r => r.status)).toEqual(['truncated']);
+  });
+
+  it('still pairs an unlinked turn by order after turns that ended by link or settled', async () => {
+    // A writer from before the link (a deploy rolling over) cut the last turn.
+    const conv = await conversation();
+    const linked = await message(conv, { content: `Music: two events.\n\n${NOTICE}`, status: 'truncated' });
+    await message(conv, { content: 'Music: one more.', status: 'continued', continues: linked });
+    await message(conv, { content: `Art: none.\n\n${NOTICE}`, status: 'truncated', settled: true });
+    const unlinked = await message(conv, { content: `Food: checking.\n\n${NOTICE}`, status: 'truncated' });
+    await message(conv, { content: 'Food: one.', status: 'continued' });
+
+    expect(await read(conv, unlinked)).toMatchObject({ status: 'complete', reply: 'Food: checking.\n\nFood: one.' });
+  });
+
+  it('pairs an unlinked turn by order within its own conversation only', async () => {
+    // Another thread's cut turn, still open, came first.
+    const elsewhere = await conversation();
+    await message(elsewhere, { content: `Art: checking.\n\n${NOTICE}`, status: 'truncated' });
+    const conv = await conversation();
+    const turnId = await message(conv, { content: `Food: checking.\n\n${NOTICE}`, status: 'truncated' });
+    await message(conv, { content: 'Food: one.', status: 'continued' });
+    await message(elsewhere, { content: 'Art: none.', status: 'continued' });
+
+    expect(await read(conv, turnId)).toMatchObject({ status: 'complete', reply: 'Food: checking.\n\nFood: one.' });
   });
 });

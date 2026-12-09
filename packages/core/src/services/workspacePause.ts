@@ -26,7 +26,10 @@
  *      that reaches for one;
  *   3. queueing or claiming a worker run;
  *   4. executing a gated action, except a hand-off — `libs/actions/manual.ts`
- *      kinds are performed by a person, and a person is not the factory.
+ *      kinds are performed by a person, and a person is not the factory;
+ *   5. a skill turn asked for over HTTP (`POST /api/v1/skill-turns`) — a
+ *      caller outside the app spending on its own schedule. A skill turn an
+ *      in-app action runs for a person's click is not held.
  *
  * **What it allows, deliberately.** Chat with an agent stays open: a person
  * talking is not the factory working, and the first thing anyone does after
@@ -58,16 +61,17 @@ export type WorkspacePause = {
 /**
  * The kinds of work the switch is over. Naming them here rather than passing
  * free text means the refusal a caller sees, the docs and the banner all say
- * the same four things.
+ * the same things.
  */
 export const PAUSED_CAPABILITIES = {
   automation_fire: 'an automation fire',
   mission_run: 'a mission run',
   worker_run: 'a worker run',
   gated_action: 'a gated action',
+  skill_turn: 'a skill turn asked for over the API',
 } as const;
 
-/** Which of the four a caller is asking about. */
+/** Which of them a caller is asking about. */
 export type PausedCapability = keyof typeof PAUSED_CAPABILITIES;
 
 /** Thrown by {@link assertWorkspaceRunning}. Carries the hold, so a surface can show who and why. */
@@ -139,14 +143,14 @@ export async function readWorkspacePauseWithName(orgId: string): Promise<Workspa
 /**
  * **The guard.** One function, asked by every path that starts work the
  * factory does by itself — the automation fire, the mission run, the worker
- * run, the gated action. It throws {@link WorkspacePausedError} when the
+ * run, the gated action, the skill turn asked for over the API. It throws {@link WorkspacePausedError} when the
  * workspace is held, and returns otherwise.
  *
  * Call it before any model call, not after: the point of a stop is that
  * nothing was spent, and a refusal written after the tokens were burned is a
  * log entry, not a switch.
  * @param orgId - The project the work would run in.
- * @param capability - Which of the four kinds of work this is, for the refusal.
+ * @param capability - Which kind of work this is, for the refusal.
  */
 export async function assertWorkspaceRunning(orgId: string, capability: PausedCapability): Promise<void> {
   const pause = await readWorkspacePause(orgId);

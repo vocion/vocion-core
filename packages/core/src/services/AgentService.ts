@@ -38,6 +38,7 @@ import { labelStep } from './agents/stepLabeler';
 import { describeTurnFailure, stepLimitStreamConfig } from './agents/stepLimit';
 import { persistToolCall } from './agents/toolCallRecord';
 import { extractChunk, parseJsonArgs, toolErrorMessage, toolNodeId, toolOutputContent, toolResultStatus, TraceEmitter } from './agents/traceEmitter';
+import { seatTurnDeadlineMs } from './agents/turnDeadline';
 import { HeadStartDropped, TurnGateCallback, TurnStopped } from './agents/turnGate';
 import { asksForAct, NO_INTENT, readIntent } from './agents/turnJudge';
 import { TurnRefusedError } from './agents/turnRefusal';
@@ -51,12 +52,6 @@ import { writeLanded } from './agents/writeClaim';
 function isToolInputError(err: unknown): boolean {
   const m = err instanceof Error ? err.message : String(err ?? '');
   return /did not match expected schema|Received tool input|invalid arguments/i.test(m);
-}
-
-/** How long one turn may run before it is stopped: `VOCION_TURN_DEADLINE_MS`, default eight minutes. Read per turn so a test can shorten it. */
-function turnDeadlineMs(): number {
-  const raw = Number(process.env.VOCION_TURN_DEADLINE_MS);
-  return Number.isFinite(raw) && raw > 0 ? raw : 8 * 60 * 1000;
 }
 
 /* ------------------------------------------------------------------ */
@@ -893,8 +888,7 @@ export async function runAgentDeep(opts: {
   // ends incomplete with what it said so far, and says why.
   // A seat that needs longer (a QA review opening a build's screenshots,
   // Walk 18) says so in its harness; everyone else keeps the deployment's.
-  const seatMinutes = Number((harness as { turnDeadlineMinutes?: number } | undefined)?.turnDeadlineMinutes);
-  const deadlineMs = Number.isFinite(seatMinutes) && seatMinutes > 0 ? Math.min(seatMinutes, 30) * 60_000 : turnDeadlineMs();
+  const deadlineMs = seatTurnDeadlineMs((harness as { turnDeadlineMinutes?: number } | undefined)?.turnDeadlineMinutes);
   const deadline = AbortSignal.timeout(deadlineMs);
   // A head start the router did not pick stops the model as soon as it knows.
   const dropped = new AbortController();

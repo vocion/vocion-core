@@ -395,6 +395,8 @@ export async function appendMessage(opts: {
    * pass. Absent means not recorded, which is not zero.
    */
   cost?: { tokens: number; microCents: number } | null;
+  /** On the row that ends a cut turn (`continued` or `failed`): the cut `truncated` row's id. */
+  continuesMessageId?: number | null;
 }) {
   const conv = await getConversation({ orgId: opts.orgId, id: opts.conversationId });
   if (!conv) {
@@ -422,6 +424,7 @@ export async function appendMessage(opts: {
       statusReason: opts.statusReason ?? null,
       agentSlug: opts.role === 'assistant' ? opts.agentSlug ?? null : null,
       ...(cost ? { tokens: cost.tokens, microCents: cost.microCents } : {}),
+      ...(opts.role === 'assistant' && opts.continuesMessageId ? { continuesMessageId: opts.continuesMessageId } : {}),
     })
     .returning();
 
@@ -450,6 +453,25 @@ export async function appendMessage(opts: {
   }
 
   return msg!;
+}
+
+/**
+ * Mark a cut turn's `truncated` row settled: its run ended after the cut with
+ * no more text, so no second row will come. Scoped to the conversation, so an
+ * id from elsewhere changes nothing.
+ * @param opts - Which row.
+ * @param opts.conversationId - The turn's conversation.
+ * @param opts.messageId - The cut turn's `truncated` row.
+ */
+export async function markCutTurnSettled(opts: { conversationId: number; messageId: number }): Promise<void> {
+  await db
+    .update(conversationMessageSchema)
+    .set({ settledAt: sql`now()` })
+    .where(and(
+      eq(conversationMessageSchema.conversationId, opts.conversationId),
+      eq(conversationMessageSchema.id, opts.messageId),
+      eq(conversationMessageSchema.status, 'truncated'),
+    ));
 }
 
 /** A person's turn is re-stamped with its time after this long a silence. */

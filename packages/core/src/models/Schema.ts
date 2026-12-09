@@ -2023,6 +2023,18 @@ export const conversationMessageSchema = pgTable('conversation_message', {
    */
   statusReason: text('status_reason'),
   /**
+   * On the `continued` or `failed` row a cut turn's run writes when it ends
+   * (`services/chat/workspaceTurn.ts`): the id of the `truncated` row it ends.
+   * NULL on every other row and on second rows written before migration 0210.
+   * Read only by the turn read-back (`services/chat/turnReadback.ts`).
+   */
+  continuesMessageId: integer('continues_message_id'),
+  /**
+   * On a `truncated` row: when its run ended after the cut with no more text,
+   * so no second row will come. NULL otherwise. Read only by the turn read-back.
+   */
+  settledAt: timestamp('settled_at', { mode: 'date' }),
+  /**
    * Agent's self-assessment of confidence for this turn — same enum as
    * skill_run.confidence. Nullable when the runtime doesn't expose a
    * signal (most current paths). Powers the <ConfidenceIndicator /> in
