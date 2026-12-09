@@ -21,7 +21,7 @@ import {
   list as listComments,
   remove as removeComment,
 } from './AnchoredComments';
-import { createPlatformKeyRoute, createTokenRoute, listPlatformsRoute, listTokensRoute, revealPlatformKeyRoute, revokeTokenRoute } from './ApiTokens';
+import { createPlatformKeyRoute, createTokenRoute, listPlatformsRoute, listTokensRoute, revealPlatformKeyRoute, revokeTokenRoute, updatePlatformKeyRoute } from './ApiTokens';
 import { forUser as appsForUserRoute, installTemplate as appsInstallTemplateRoute, templates as appsTemplatesRoute } from './Apps';
 import {
   folders as artifactFoldersRoute,
@@ -340,6 +340,7 @@ export const router = {
     createPlatformKey: createPlatformKeyRoute,
     listPlatforms: listPlatformsRoute,
     revealPlatformKey: revealPlatformKeyRoute,
+    updatePlatformKey: updatePlatformKeyRoute,
     revoke: revokeTokenRoute,
   },
   groups: {

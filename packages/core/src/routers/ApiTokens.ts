@@ -30,9 +30,11 @@ import { os } from '@orpc/server';
 import { z } from 'zod';
 import { callbackUri, connectOrigin } from '@/libs/connect/routes';
 import { VaultDecryptionError } from '@/libs/crypto/credentialVault';
-import { CredentialValidationError, DEFAULT_PLATFORM_ID, getPlatform, isCredentialPlatformId, listPlatforms } from '@/libs/platforms/registry';
-import { issueToken, listTokens, revealPlatformCredential, revokeToken, storePlatformKey } from '@/services/ApiTokenService';
+import { editedFieldNames } from '@/libs/platforms/credentialEdit';
+import { CredentialValidationError, DEFAULT_PLATFORM_ID, editsCredentialsInPlace, getPlatform, isCredentialPlatformId, listPlatforms } from '@/libs/platforms/registry';
+import { issueToken, listTokens, revealPlatformCredential, revokeToken, rotatePlatformCredential, storePlatformKey } from '@/services/ApiTokenService';
 import { LoginAppSaveConflictError, saveLoginApp } from '@/services/connect/loginApps';
+import { UNREADABLE_CREDENTIAL_MESSAGE } from '@/types/ApiError';
 import { ORG_ROLE } from '@/types/Auth';
 import { ApiError } from './ApiError';
 import { guardAuth } from './AuthGuards';
@@ -200,6 +202,9 @@ export const listPlatformsRoute = os.handler(async () => {
     // A login app's replace and revoke break the logins made with it, which
     // the form has to say; a key's do not.
     loginApp: Boolean(platform.loginAppFor),
+    // A connector credential is edited in place, so the sources naming it
+    // keep working; the panel offers Edit only where this is true.
+    editsInPlace: editsCredentialsInPlace(platform.id),
     // RegExp does not survive the wire, so the form gets the human hint and
     // the server stays the only place the shape is actually enforced.
     fields: platform.fields.map(field => ({
@@ -260,6 +265,70 @@ export const createPlatformKeyRoute = os
   });
 
 /**
+ * Edit a connector credential in place: change the fields typed in, keep every
+ * other stored field, keep the row id.
+ *
+ * Saving under API credentials adds a credential, or on a one-live platform
+ * revokes the old row and inserts a new one, which leaves every source naming
+ * the old row on a revoked credential. Neither adds a field (Zendesk's live
+ * chat fields) to the credential a source already uses. The id is what sources
+ * point at, so editing in place moves every one of them onto the new values
+ * with no edit of their own.
+ *
+ * Only for connector platforms (`editsCredentialsInPlace`). Nothing points at a
+ * model key, AWS key or login app by id, so their Save replaces the row, the
+ * panel offers no Edit there, and the service refuses one.
+ *
+ * The form opens with the stored values filled in and sends only the fields
+ * that changed. A field left out keeps its value; a field sent empty is
+ * cleared, and the service refuses that for a required field.
+ *
+ * Logged like a reveal, with the names of the fields changed and cleared and
+ * never the values, so an audit can answer who changed which credential.
+ */
+export const updatePlatformKeyRoute = os
+  .input(z.object({
+    tokenId: z.string().min(1),
+    /** The changed fields, keyed by the platform's field names. Empty clears. */
+    values: z.record(z.string(), z.string().max(8192)),
+  }))
+  .handler(async ({ input }) => {
+    const { orgId, userId } = await guardTokenAdmin();
+    if (Object.keys(input.values).length === 0) {
+      throw ApiError.badRequest('Change at least one field before saving.');
+    }
+    let edited;
+    try {
+      edited = await rotatePlatformCredential({ orgId, tokenId: input.tokenId, values: input.values });
+    } catch (error) {
+      // Same gate as `createPlatformKey`: only the registry's own sentences
+      // reach the screen, and `VaultDecryptionError`, which the vault wrote for
+      // a person. Anything else is logged and replaced.
+      const isSafeToShow = error instanceof CredentialValidationError || error instanceof VaultDecryptionError;
+      console.error('[apiTokens.updatePlatformKey] could not edit key', {
+        tokenId: input.tokenId,
+        message: error instanceof Error ? error.message : String(error),
+        cause: error instanceof Error && error.cause instanceof Error ? error.cause.message : undefined,
+      });
+      throw ApiError.badRequest(isSafeToShow ? error.message : 'Could not save the credential.');
+    }
+    if (edited.status === 'revoked') {
+      throw ApiError.badRequest('That credential was revoked. Add a new one instead.');
+    }
+    if (edited.status === 'not-found') {
+      throw ApiError.badRequest('That credential no longer exists.');
+    }
+    // `warn` for the same reason as the reveal's line below.
+    console.warn('[apiTokens.updatePlatformKey] credential edited', {
+      orgId,
+      userId,
+      tokenId: input.tokenId,
+      ...editedFieldNames(input.values),
+    });
+    return { id: input.tokenId, keyHint: edited.keyHint };
+  });
+
+/**
  * Decrypt one stored credential so the admin who owns it can read it back —
  * either a supplied platform key or a Vocion-issued token.
  *
@@ -301,7 +370,7 @@ export const revealPlatformKeyRoute = os
         // the dashboard. The log is where that half belongs.
         cause: error instanceof Error && error.cause instanceof Error ? error.cause.message : undefined,
       });
-      throw ApiError.badRequest(isSafeToShow ? error.message : 'Could not read that key.');
+      throw ApiError.badRequest(isSafeToShow ? error.message : UNREADABLE_CREDENTIAL_MESSAGE);
     }
     if (revealed.status === 'ok') {
       // `warn` rather than `info` because the lint rule allows only warn and

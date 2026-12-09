@@ -32,7 +32,7 @@ const { db } = await import('@/libs/DB');
 const { apiTokenSchema } = await import('@/models/Schema');
 const { guardAuth } = await import('./AuthGuards');
 const { sourceDekSchema } = await import('@/models/Schema');
-const { createPlatformKeyRoute, createTokenRoute, listPlatformsRoute, listTokensRoute, revealPlatformKeyRoute, revokeTokenRoute } = await import('./ApiTokens');
+const { createPlatformKeyRoute, createTokenRoute, listPlatformsRoute, listTokensRoute, revealPlatformKeyRoute, revokeTokenRoute, updatePlatformKeyRoute } = await import('./ApiTokens');
 const { issueToken } = await import('@/services/ApiTokenService');
 const { resetCredentialVault } = await import('@/libs/crypto/credentialVault');
 const { logger } = await import('@/libs/Logger');
@@ -578,5 +578,141 @@ describe('revealPlatformKey', () => {
       resetCredentialVault();
       logged.mockRestore();
     }
+  });
+});
+
+/** A Zendesk credential as first saved: the OAuth client, no live chat fields. */
+const ZENDESK = { subdomain: 'northwind', clientId: 'northwind_vocion', clientSecret: 'zd-oauth-secret-1111' };
+
+/** Save {@link ZENDESK} as an admin and return its row id. */
+async function savedZendesk(): Promise<string> {
+  signedInAs('admin');
+  const saved = await call<{ id: string }>(createPlatformKeyRoute, { name: 'Zendesk — Northwind', platform: 'zendesk', values: ZENDESK });
+  return saved.id;
+}
+
+describe('updatePlatformKey', () => {
+  beforeEach(async () => {
+    await db.delete(apiTokenSchema);
+    await db.delete(sourceDekSchema);
+  });
+
+  it('changes only the fields sent, on the same row, so a source naming it keeps working', async () => {
+    const tokenId = await savedZendesk();
+
+    const edited = await call(updatePlatformKeyRoute, {
+      tokenId,
+      values: { conversationsAppId: 'app_5f2c1e' },
+    });
+
+    expect(edited).toEqual({ id: tokenId, keyHint: '…1111' });
+    await expect(call(revealPlatformKeyRoute, { tokenId })).resolves.toEqual({
+      status: 'ok',
+      values: { ...ZENDESK, conversationsAppId: 'app_5f2c1e' },
+    });
+    expect(await db.select().from(apiTokenSchema)).toHaveLength(1);
+  });
+
+  it('refuses a member', async () => {
+    const tokenId = await savedZendesk();
+    signedInAs('member');
+
+    await expect(call(updatePlatformKeyRoute, { tokenId, values: { conversationsAppId: 'app_5f2c1e' } }))
+      .rejects
+      .toThrow(/forbidden/i);
+  });
+
+  it('refuses an edit that names no field, rather than reporting a save that changed nothing', async () => {
+    const tokenId = await savedZendesk();
+
+    await expect(call(updatePlatformKeyRoute, { tokenId, values: {} }))
+      .rejects
+      .toThrow('Change at least one field before saving.');
+  });
+
+  it('passes an emptied optional field through as a clear', async () => {
+    const tokenId = await savedZendesk();
+    await call(updatePlatformKeyRoute, { tokenId, values: { conversationsAppId: 'app_5f2c1e', conversationsKeyId: 'app_key_77aa' } });
+
+    await call(updatePlatformKeyRoute, { tokenId, values: { conversationsKeyId: '' } });
+
+    await expect(call(revealPlatformKeyRoute, { tokenId })).resolves.toEqual({
+      status: 'ok',
+      values: { ...ZENDESK, conversationsAppId: 'app_5f2c1e' },
+    });
+  });
+
+  it('refuses an emptied required field with the registry\'s sentence, and keeps the stored value', async () => {
+    const tokenId = await savedZendesk();
+
+    await expect(call(updatePlatformKeyRoute, { tokenId, values: { clientSecret: '' } }))
+      .rejects
+      .toThrow(/^Enter the /);
+    await expect(call(revealPlatformKeyRoute, { tokenId })).resolves.toEqual({ status: 'ok', values: ZENDESK });
+  });
+
+  it('says so when the credential was revoked, instead of bringing it back', async () => {
+    const tokenId = await savedZendesk();
+    await call(revokeTokenRoute, { tokenId });
+
+    await expect(call(updatePlatformKeyRoute, { tokenId, values: { conversationsAppId: 'app_5f2c1e' } }))
+      .rejects
+      .toThrow('That credential was revoked. Add a new one instead.');
+  });
+
+  it('says so when the credential does not exist', async () => {
+    signedInAs('admin');
+
+    await expect(call(updatePlatformKeyRoute, { tokenId: 'nosuchcredential', values: { conversationsAppId: 'app_5f2c1e' } }))
+      .rejects
+      .toThrow('That credential no longer exists.');
+  });
+
+  it('shows the registry\'s own sentence for a value that does not fit', async () => {
+    const tokenId = await savedZendesk();
+
+    await expect(call(updatePlatformKeyRoute, { tokenId, values: { subdomain: 'not a subdomain!' } }))
+      .rejects
+      .toThrow(/does not look like a valid Subdomain/);
+  });
+
+  it('refuses a model key with a flat sentence: its Save replaces it, and nothing names it by id', async () => {
+    signedInAs('admin');
+    const saved = await call<{ id: string }>(createPlatformKeyRoute, { name: 'Acme OpenAI', platform: 'openai', values: { apiKey: 'sk-abcdefghijklmnop1234' } });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await expect(call(updatePlatformKeyRoute, { tokenId: saved.id, values: { apiKey: 'sk-zyxwvutsrqponmlk9876' } }))
+      .rejects
+      .toThrow(/^Could not save the credential\.$/);
+
+    logged.mockRestore();
+  });
+
+  it('writes an audit line naming the fields changed and cleared, never their values', async () => {
+    const tokenId = await savedZendesk();
+    await call(updatePlatformKeyRoute, { tokenId, values: { conversationsAppId: 'app_5f2c1e' } });
+    const audit = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await call(updatePlatformKeyRoute, { tokenId, values: { conversationsKeySecret: 'conv-key-secret-2222', conversationsAppId: '' } });
+
+    const line = audit.mock.calls.find(args => args[0] === '[apiTokens.updatePlatformKey] credential edited');
+
+    expect(line?.[1]).toMatchObject({ tokenId, userId: 'usr-1', changed: ['conversationsKeySecret'], cleared: ['conversationsAppId'] });
+    expect(JSON.stringify(audit.mock.calls)).not.toContain('conv-key-secret-2222');
+
+    audit.mockRestore();
+  });
+
+  it('tells the panel which platforms edit in place: connectors, whether they hold one credential or several', async () => {
+    signedInAs('member');
+    const options = await call<Array<{ id: string; editsInPlace: boolean }>>(listPlatformsRoute, undefined);
+    const byId = new Map(options.map(option => [option.id, option.editsInPlace]));
+
+    expect(byId.get('zendesk')).toBe(true);
+    expect(byId.get('strapi')).toBe(true);
+    expect(byId.get('openai')).toBe(false);
+    expect(byId.get('google-login-app')).toBe(false);
+    // QuickBooks logs in only: no field to edit.
+    expect(byId.get('quickbooks')).toBe(false);
   });
 });

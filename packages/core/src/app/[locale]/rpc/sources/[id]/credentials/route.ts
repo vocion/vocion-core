@@ -14,9 +14,14 @@
  *      Body is one of:
  *        `{ apiTokenId }` — point the install at a credential the workspace
  *          already holds. Nothing is pasted and nothing is duplicated.
- *        `{ apiTokenId, credentials: { ... } }` — replace the values of that
- *          credential, keeping its id. This is rotation: every install
- *          pointing at it picks the new value up with no edit of its own.
+ *        `{ apiTokenId, credentials: { ... } }` — edit that credential,
+ *          keeping its id. Only the fields sent change: a value replaces the
+ *          stored one, an empty string clears it (refused for a required
+ *          field), and a field left out keeps what is stored. The credential
+ *          must be this connector's platform. The edit and pointing this
+ *          install at the credential land together or not at all. This is
+ *          rotation too: every install pointing at it picks the new value up
+ *          with no edit of its own.
  *        `{ credentials: { ... }, credentialName? }` — supply the values. For
  *          an API-key connector these are stored as a new workspace
  *          credential, so they show up under API credentials and the next
@@ -35,20 +40,52 @@
 import { clerkAuth as auth } from '@/libs/Auth';
 import { connectOptionFor } from '@/libs/connect/registry';
 import { VaultDecryptionError } from '@/libs/crypto/credentialVault';
+import { editedFieldNames } from '@/libs/platforms/credentialEdit';
 import { CredentialValidationError, platformForConnectorSlug } from '@/libs/platforms/registry';
-import { listPlatformCredentials, rotatePlatformCredential, storePlatformKey } from '@/services/ApiTokenService';
+import { listPlatformCredentials, storePlatformKey } from '@/services/ApiTokenService';
 import {
   ConnectorCredentialError,
   connectorHoldingCredential,
   credentialIdsInUse,
   CredentialInUseError,
   credentialInUseMessage,
+  editCredentialAndLinkSource,
   getCredentialsForConnector,
   linkSourceToStoredCredential,
   storeCredentialForSource,
   storedCredentialIdForSource,
 } from '@/services/SourceCredentialService';
 import { getSourceById } from '@/services/SourceSyncService';
+
+/**
+ * The string values of a posted `credentials` object, trimmed, keyed by field
+ * name. Anything that is not a string is dropped; an empty string is kept.
+ * @param credentials - The body's `credentials`, whatever shape it arrived in.
+ */
+function trimmedStringValues(credentials: Record<string, unknown> | undefined): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const [key, value] of Object.entries(credentials ?? {})) {
+    if (typeof value === 'string') {
+      values[key] = value.trim();
+    }
+  }
+  return values;
+}
+
+/**
+ * The same values without the empty ones, for a credential stored new, which
+ * has nothing to clear.
+ * @param values - Trimmed values keyed by field name.
+ */
+function withoutEmptyValues(values: Record<string, string>): Record<string, string> {
+  const kept: Record<string, string> = {};
+  for (const [key, value] of Object.entries(values)) {
+    if (value !== '') {
+      kept[key] = value;
+    }
+  }
+  return kept;
+}
 
 export async function GET(
   _req: Request,
@@ -100,6 +137,9 @@ export async function GET(
     // without — the Ads developer token on a Google credential a Gmail source
     // is connecting.
     optional: field.optional === true,
+    // The sentence under the field's label, for the edit form, which shows
+    // the same help as the API credentials screen's.
+    help: field.help ?? null,
   }));
   try {
     const credentials = await getCredentialsForConnector({ orgId, connectorSlug, apiTokenId: linkedCredentialId });
@@ -187,12 +227,11 @@ export async function POST(
     return Response.json({ error: 'Invalid JSON body' }, { status: 400 });
   }
 
-  const raw: Record<string, string> = {};
-  for (const [key, value] of Object.entries(body.credentials ?? {})) {
-    if (typeof value === 'string' && value.trim() !== '') {
-      raw[key] = value.trim();
-    }
-  }
+  // Every string value as sent, trimmed, empty ones included: on an edit an
+  // empty value means the admin emptied that field, which clears it.
+  const sent = trimmedStringValues(body.credentials);
+  // A new credential has nothing stored to clear, so its empty values go.
+  const raw = withoutEmptyValues(sent);
   const pickedCredentialId = typeof body.apiTokenId === 'string' ? body.apiTokenId.trim() : '';
   if (pickedCredentialId === '' && Object.keys(raw).length === 0) {
     return Response.json(
@@ -208,10 +247,20 @@ export async function POST(
   const connectorSlug = (source.config?._connector as string | undefined) ?? source.slug;
   const platform = platformForConnectorSlug(connectorSlug);
 
-  // A named credential plus values is rotation. The row id has to survive,
+  // A named credential plus values is an edit. The row id has to survive,
   // because every install pointing at it resolves through that id — replacing
-  // the row instead would leave them all on the old key.
-  if (pickedCredentialId !== '' && Object.keys(raw).length > 0) {
+  // the row instead would leave them all on the old key. The dialog sends only
+  // the fields that changed: the service keeps every field not sent, and
+  // clears a field sent empty.
+  if (pickedCredentialId !== '' && Object.keys(sent).length > 0) {
+    if (!platform) {
+      // A connector with no credential platform has no fields, so there is
+      // nothing an edit could name. Refused before anything is read.
+      return Response.json(
+        { error: 'This connector does not use a stored credential, so there is nothing to edit.' },
+        { status: 400 },
+      );
+    }
     // Asked before anything is written. Rotating first and linking afterwards
     // would replace the value of a credential another connector depends on,
     // and only then refuse to hand it over — leaving that connector on a key
@@ -220,7 +269,7 @@ export async function POST(
     // A shareable credential is exempt: several sources holding one Slack bot
     // token is the arrangement, and rotating it is meant to move all of them
     // onto the new value at once.
-    const shareableCredential = platform?.credentialsShareable === true;
+    const shareableCredential = platform.credentialsShareable === true;
     const heldBy = shareableCredential
       ? null
       : await connectorHoldingCredential(orgId, pickedCredentialId, sourceId);
@@ -228,10 +277,20 @@ export async function POST(
       return Response.json({ error: credentialInUseMessage(heldBy) }, { status: 400 });
     }
     try {
-      const rotated = await rotatePlatformCredential({
+      // The edit and the link land together or not at all: a link that fails
+      // rolls the edit back, so the refusal below never sits on top of values
+      // that were in fact saved. Linking is needed because an edit says
+      // nothing about which credential this connector uses, and one still
+      // being connected for the first time names none yet.
+      const rotated = await editCredentialAndLinkSource({
         orgId,
-        tokenId: pickedCredentialId,
-        values: raw,
+        sourceId,
+        connectorSlug,
+        apiTokenId: pickedCredentialId,
+        values: sent,
+        // A crafted request naming another platform's row is refused before
+        // that row is decrypted or written.
+        expectedPlatform: platform.id,
       });
       if (rotated.status !== 'ok') {
         return Response.json(
@@ -241,17 +300,24 @@ export async function POST(
           { status: 400 },
         );
       }
-      // Rotation says nothing about which credential this connector uses, so
-      // one still being connected for the first time gets linked too.
-      await linkSourceToStoredCredential({
+      // Logged once the edit and the link have committed, with the field
+      // names and never the values: the same line as the API credentials
+      // screen's edit, so one search finds every edit.
+      console.warn('[rpc/sources/credentials] credential edited', {
         orgId,
+        userId,
+        tokenId: pickedCredentialId,
         sourceId,
-        connectorSlug,
-        apiTokenId: pickedCredentialId,
+        ...editedFieldNames(sent),
       });
       return Response.json({ ok: true, apiTokenId: pickedCredentialId, keyHint: rotated.keyHint });
     } catch (err) {
-      const isSafeToShow = err instanceof CredentialValidationError || err instanceof CredentialInUseError;
+      // The same sentences the API credentials screen's edit and this
+      // route's own link show, since an edit here is both.
+      const isSafeToShow = err instanceof CredentialValidationError
+        || err instanceof VaultDecryptionError
+        || err instanceof ConnectorCredentialError
+        || err instanceof CredentialInUseError;
       console.error('[rpc/sources/credentials] could not rotate stored credential', {
         connectorSlug,
         message: err instanceof Error ? err.message : String(err),

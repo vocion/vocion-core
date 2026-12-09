@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest';
 import {
   credentialsAreShareable,
   DEFAULT_PLATFORM_ID,
+  editsCredentialsInPlace,
   getPlatform,
   holdsManyCredentials,
   isCredentialPlatformId,
@@ -616,6 +617,27 @@ function carveOutIn(text: string): string[] {
     .filter(entry => entry.length > 0)
     .sort();
 }
+
+describe('editsCredentialsInPlace', () => {
+  // A source names its connector credential by row id, so that credential is
+  // edited in place; everything else is replaced by a new row on save. Getting
+  // this wrong one way breaks every source on the credential after a save
+  // (a revoked row); the other way lets an edit overwrite a model key's audit
+  // trail. One row per case the rule has to tell apart.
+  it.each<[CredentialPlatformId, boolean, string]>([
+    ['zendesk', true, 'a connector platform holding one live credential'],
+    ['strapi', true, 'a connector platform holding several'],
+    ['ahrefs', true, 'a tool provider that is also a connector, which a source names by id'],
+    ['anthropic', false, 'a model key, which no source names'],
+    ['aws', false, 'an AWS key pair, which no source names'],
+    ['tavily', false, 'a tool provider that is not a connector'],
+    ['quickbooks', false, 'a connector with no fields to paste, which only logs in'],
+    ['hubspot-login-app', false, 'a login app, whose replace ends the logins made with it'],
+    ['vocion', false, 'a token Vocion mints, which nobody supplies'],
+  ])('%s edits in place: %s (%s)', (platformId, expected) => {
+    expect(editsCredentialsInPlace(platformId)).toBe(expected);
+  });
+});
 
 describe('MANY_CREDENTIAL_PLATFORM_IDS', () => {
   it('names every platform an org may hold several live credentials for', () => {

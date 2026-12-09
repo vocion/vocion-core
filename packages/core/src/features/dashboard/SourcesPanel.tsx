@@ -1,9 +1,12 @@
 'use client';
 
+import type { Ref } from 'react';
 import type { ConnectInfo } from './ConnectByLogin';
 import type { ConnectorTile, ScopeProject, Source } from './connectors/connectorRows';
 import type { ConnectOutcome } from './connectOutcome';
 import type { FirstSyncWatch, SavedSource, SyncOutcome } from './firstSyncWatch';
+import type { EditableCredentialField } from '@/features/api-tokens/StoredCredentialEdit';
+import type { StoredValuesLoad } from '@/features/api-tokens/storedCredentialValues';
 import type { ConfigField, ConfigFieldOption, ConfigFieldValue } from '@/libs/sources/configFields';
 import type { ConnectionsOverview } from '@/services/connect/connectionsOverview';
 import {
@@ -13,6 +16,7 @@ import {
   EyeOff,
   KeyRound,
   Loader2,
+  Pencil,
   Plug,
   RefreshCw,
 } from 'lucide-react';
@@ -25,6 +29,9 @@ import { HowItsAuthored } from '@/components/ui/how-its-authored';
 import { Notice } from '@/components/ui/notice';
 import { toast } from '@/components/ui/toast';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { StoredCredentialShow } from '@/features/api-tokens/CredentialReveal';
+import { StoredCredentialEditFields, StoredValuesStatus } from '@/features/api-tokens/StoredCredentialEdit';
+import { changedCredentialFields, useStoredCredentialValues } from '@/features/api-tokens/storedCredentialValues';
 import { keptSignInSpecFor } from '@/libs/browser/keptSignIn';
 import { connectStartHref, returnUrl, safeReturnPath } from '@/libs/connect/returnTo';
 import {
@@ -743,6 +750,8 @@ type StoredCredentialOption = {
   name: string;
   keyHint: string | null;
   expiresAt: string | null;
+  /** `login` for a provider login, which has no fields to edit or show. Absent from an older server. */
+  obtainedVia?: 'paste' | 'login';
 };
 
 /** One input a platform's credential is made of, as the server describes it. */
@@ -753,6 +762,8 @@ type PlatformField = {
   secret: boolean;
   /** Whether the credential is complete without this value. */
   optional?: boolean;
+  /** The sentence under the field's label, when the platform gives one. */
+  help?: string | null;
 };
 
 /**
@@ -782,6 +793,50 @@ export function initialCredentialChoice(
 }
 
 /**
+ * The inputs of a new credential, one per field; a required field must be
+ * filled. Editing a stored credential uses `StoredCredentialEditFields`
+ * instead, which opens with the stored values filled in.
+ * @param props - Component props.
+ * @param props.fields - The fields to render.
+ * @param props.platformFields - The server's field descriptions, for which ones are secret.
+ * @param props.values - What has been typed, by field name.
+ * @param props.onChange - Called with a field name and its new text.
+ */
+function CredentialFieldInputs({ fields, platformFields, values, onChange }: {
+  fields: CredField[];
+  platformFields: PlatformField[] | null;
+  values: Record<string, string>;
+  onChange: (fieldName: string, value: string) => void;
+}) {
+  return (
+    <>
+      {fields.map((field, index) => (
+        <label key={field.key} className="block">
+          <span className="text-sm font-medium text-foreground/80">
+            {field.label}
+            {field.optional
+              ? <span className="ml-1 font-normal text-muted-foreground">(optional)</span>
+              : null}
+          </span>
+          <input
+          // A non-secret value — an instance URL, an account
+          // email — stays readable while it is typed. Masking
+          // it would only make a typo harder to see.
+            type={isSecretField(platformFields, field, index) ? 'password' : 'text'}
+            required={!field.optional}
+            autoComplete="off"
+            value={values[field.key] ?? ''}
+            onChange={e => onChange(field.key, e.target.value)}
+            placeholder={isSecretField(platformFields, field, index) ? '••••••••••••••••' : ''}
+            className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm"
+          />
+        </label>
+      ))}
+    </>
+  );
+}
+
+/**
  * A platform's paste guidance: its first sentence in view, the rest (scopes,
  * permission names) behind Details.
  * @param props
@@ -796,6 +851,148 @@ function HelpLine({ help }: { help: string }) {
       {rest && (
         <HowItsAuthored label="Details">{rest}</HowItsAuthored>
       )}
+    </div>
+  );
+}
+
+/**
+ * The credential dialog's Save button text, saying everything the click does:
+ * saving an edit also connects this source to the credential.
+ * @param usingStored - A stored credential is picked.
+ * @param savingEdit - A field of the picked credential was changed.
+ */
+function submitLabelFor(usingStored: boolean, savingEdit: boolean): string {
+  if (!usingStored) {
+    return 'Save credential';
+  }
+  return savingEdit ? 'Save changes and connect' : 'Use this credential';
+}
+
+/**
+ * The server's field descriptions as the shared edit inputs take them.
+ * @param platformFields - The fields the server described.
+ */
+function editableFieldsOf(platformFields: PlatformField[]): EditableCredentialField[] {
+  return platformFields.map(field => ({
+    name: field.name,
+    label: field.label,
+    secret: field.secret,
+    optional: field.optional === true,
+    help: field.help ?? undefined,
+  }));
+}
+
+/**
+ * What the credential dialog shows under a picked stored credential: Show
+ * values and Edit this credential, the edit form once Edit is clicked, or why
+ * there is nothing to change.
+ * @param props - Component props.
+ * @param props.tokenId - The picked credential.
+ * @param props.isLogin - The credential is a provider login, whose tokens are the provider's.
+ * @param props.platformFields - The platform's fields, or null when they did not load, which offers neither Show nor Edit.
+ * @param props.editing - The edit form is open.
+ * @param props.storedLoad - Where loading the stored values for the edit has got to.
+ * @param props.edits - The fields the admin touched, with their current text.
+ * @param props.onEditChange - Called with a field name and its new text.
+ * @param props.onStartEdit - Open the edit form.
+ * @param props.onCancelEdit - Close the edit form, dropping its changes.
+ * @param props.editButtonRef - Edit this credential, for the dialog to focus after Cancel edit.
+ * @param props.cancelEditRef - Cancel edit, for the dialog to focus when the edit opens.
+ */
+function PickedCredentialSection({
+  tokenId,
+  isLogin,
+  platformFields,
+  editing,
+  storedLoad,
+  edits,
+  onEditChange,
+  onStartEdit,
+  onCancelEdit,
+  editButtonRef,
+  cancelEditRef,
+}: {
+  tokenId: string | null;
+  isLogin: boolean;
+  platformFields: PlatformField[] | null;
+  editing: boolean;
+  storedLoad: StoredValuesLoad;
+  edits: Record<string, string>;
+  onEditChange: (fieldName: string, value: string) => void;
+  onStartEdit: () => void;
+  onCancelEdit: () => void;
+  editButtonRef: Ref<HTMLButtonElement>;
+  cancelEditRef: Ref<HTMLButtonElement>;
+}) {
+  if (tokenId === null) {
+    return null;
+  }
+  if (isLogin) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        This credential is a login. It renews by logging in again, so there is nothing to change here.
+      </p>
+    );
+  }
+  if (platformFields === null) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        This connector uses the credential as it is.
+      </p>
+    );
+  }
+  if (!editing) {
+    return (
+      <div className="space-y-3">
+        <p className="text-xs text-muted-foreground">
+          This connector uses the credential as it is. Edit it to change or add a value.
+        </p>
+        <StoredCredentialShow
+          key={tokenId}
+          tokenId={tokenId}
+          fields={platformFields.map(field => ({ name: field.name, label: field.label }))}
+        />
+        <button
+          // Keyed apart from Cancel edit, which sits in the same place: React
+          // would otherwise turn one button into the other under the
+          // keyboard user's focus, renaming it silently. Focus moves to this
+          // one on purpose instead, from the dialog's effect.
+          key="start-edit"
+          ref={editButtonRef}
+          type="button"
+          onClick={onStartEdit}
+          className={buttonVariants({ variant: 'outline', size: 'sm' })}
+        >
+          <Pencil className="size-3" />
+          Edit this credential
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3" data-testid="stored-credential-edit">
+      <StoredValuesStatus load={storedLoad} />
+      {storedLoad.status === 'ready'
+        ? (
+            <StoredCredentialEditFields
+              idPrefix={`stored-credential-${tokenId}`}
+              fields={editableFieldsOf(platformFields)}
+              loaded={storedLoad.values}
+              edits={edits}
+              onChange={onEditChange}
+            />
+          )
+        : null}
+      <button
+        key="cancel-edit"
+        ref={cancelEditRef}
+        data-stored-edit-focus-holder=""
+        type="button"
+        onClick={onCancelEdit}
+        className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+      >
+        Cancel edit
+      </button>
     </div>
   );
 }
@@ -817,6 +1014,16 @@ function HelpLine({ help }: { help: string }) {
  * connector has one (that is how Strapi's instance URL and Jira's email get
  * asked for), and from this file's own table for the OAuth connectors, whose
  * grants are still per-install.
+ *
+ * A picked credential can be edited here too (Edit this credential): its
+ * fields open with the stored values, read through the same logged reveal API
+ * credentials uses (`StoredCredentialEdit.tsx`), and only the fields changed
+ * are sent, so adding Zendesk's live chat fields never asks for the OAuth
+ * client secret again. Show values reads it through that reveal too. Neither
+ * is offered when the field list did not load, since the fallback field names
+ * are not the platform's and the server would refuse them. Only admins reach
+ * this dialog (`ConnectorList` offers Connect to admins only), and the reveal
+ * route refuses anyone else.
  * @param props - Component props.
  * @param props.source - The source being connected.
  * @param props.name
@@ -834,14 +1041,52 @@ function ConnectCredentialDialog({ source, name, returnTo, onClose, onConnected 
 }) {
   const fallbackSpec = UNDESCRIBED_CONNECTOR_FIELDS;
   const [values, setValues] = useState<Record<string, string>>({});
+  // The fields of the picked credential the admin touched while editing it.
+  const [edits, setEdits] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Save, and whether a refused save owes it focus: it was disabled while the
+  // save ran, which dropped focus to the page, so the effect below puts it
+  // back once Save is enabled again.
+  const submitRef = useRef<HTMLButtonElement>(null);
+  const returnFocusToSubmitRef = useRef(false);
+  // Whether the error on screen came from a save that carried edits, refused
+  // or failed on the way, which Cancel edit drops along with the edits.
+  const refusedSaveCarriedEditsRef = useRef(false);
+  useEffect(() => {
+    if (!submitting && error !== null && returnFocusToSubmitRef.current) {
+      returnFocusToSubmitRef.current = false;
+      submitRef.current?.focus();
+    }
+  }, [submitting, error]);
   const [stored, setStored] = useState<StoredCredentialOption[]>([]);
   const [platformFields, setPlatformFields] = useState<PlatformField[] | null>(null);
   const [platformHelp, setPlatformHelp] = useState<string | null>(null);
   const [credentialName, setCredentialName] = useState('');
   // Null means "supply a new credential". An id means "use that stored one".
   const [pickedCredentialId, setPickedCredentialId] = useState<string | null>(null);
+  // True while the picked credential's fields are open for editing.
+  const [editingStored, setEditingStored] = useState(false);
+  // "Edit this credential", and whether Cancel edit owes it focus: the button
+  // comes back only on the render after the cancel, so the effect below
+  // focuses it then.
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const returnFocusToEditRef = useRef(false);
+  // Cancel edit. Opening the edit removes the Edit button that had focus, and
+  // the fields come only once the stored values load (the first then takes
+  // focus), so until then Cancel edit holds it: a refused load leaves a
+  // keyboard user on the one way out instead of at the top of the dialog.
+  const cancelEditRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (editingStored) {
+      cancelEditRef.current?.focus();
+      return;
+    }
+    if (returnFocusToEditRef.current) {
+      returnFocusToEditRef.current = false;
+      editButtonRef.current?.focus();
+    }
+  }, [editingStored]);
   // The vendor this connector can be authorized at with a click, when the
   // server says it has the app configured. Null means paste a key.
   const [connect, setConnect] = useState<ConnectOption | null>(null);
@@ -885,14 +1130,61 @@ function ConnectCredentialDialog({ source, name, returnTo, onClose, onConnected 
   const help = platformHelp ?? fallbackSpec.help;
   const usingStored = pickedCredentialId !== null;
   const complete = usingStored || fields.every(f => f.optional || (values[f.key] ?? '').trim() !== '');
+  const pickedOption = stored.find(option => option.id === pickedCredentialId);
+  // A login's tokens are the provider's: nothing to type over and nothing the
+  // reveal route will show, so it gets neither button.
+  const pickedIsPasted = pickedOption !== undefined && pickedOption.obtainedVia !== 'login';
+  // Edit and Show need the platform's real field names: without them the
+  // form's fallback names are not the platform's, and the server refuses them.
+  const editable = pickedIsPasted && platformFields !== null;
+  const storedLoad = useStoredCredentialValues(editingStored && editable ? pickedCredentialId : null);
+  const editedValues = usingStored && editingStored && storedLoad.status === 'ready'
+    ? changedCredentialFields(storedLoad.values, edits)
+    : {};
+  const savingEdit = Object.keys(editedValues).length > 0;
+
+  /**
+   * Pick another credential, or "add a new one". Starts the form over: values
+   * typed against one credential must never be sent as an edit of another.
+   * @param credentialId - The credential picked, or null for a new one.
+   */
+  const pick = (credentialId: string | null) => {
+    setPickedCredentialId(credentialId);
+    setEditingStored(false);
+    setValues({});
+    setEdits({});
+    // A refusal named the last pick's save, not this one's.
+    setError(null);
+  };
+
+  /**
+   * Close the edit without saving, dropping every change made in it, and hand
+   * focus back to the Edit button once it is on the page again.
+   */
+  const cancelEdit = () => {
+    setEditingStored(false);
+    setEdits({});
+    // A refusal of the edit just dropped would name a save that no longer
+    // exists. A refused link stays: the next Save links the same credential.
+    if (refusedSaveCarriedEditsRef.current) {
+      setError(null);
+    }
+    returnFocusToEditRef.current = true;
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
+    returnFocusToSubmitRef.current = true;
+    // Set before the request, so any error this save leaves on screen, a
+    // refusal or a failed request alike, is marked for what it carried.
+    refusedSaveCarriedEditsRef.current = usingStored && savingEdit;
     try {
+      // Editing sends only the fields that changed (empty means clear); the
+      // server keeps every other field.
       const body = usingStored
-        ? { apiTokenId: pickedCredentialId }
+        ? (savingEdit ? { apiTokenId: pickedCredentialId, credentials: editedValues } : { apiTokenId: pickedCredentialId })
         : { credentials: collectCredentialValues(fields, values), credentialName: credentialName.trim() || undefined };
       const res = await fetch(`/rpc/sources/${source.id}/credentials`, {
         method: 'POST',
@@ -903,6 +1195,11 @@ function ConnectCredentialDialog({ source, name, returnTo, onClose, onConnected 
       if (!res.ok) {
         setError(data.error ?? 'Failed to store credential');
         return;
+      }
+      if (usingStored && savingEdit) {
+        // The dialog closes on success; a changed credential says so, as the
+        // API credentials screen's edit does.
+        toast.success('Credential updated');
       }
       await onConnected();
     } catch (err) {
@@ -975,7 +1272,7 @@ function ConnectCredentialDialog({ source, name, returnTo, onClose, onConnected 
                           type="radio"
                           name="credential-choice"
                           checked={pickedCredentialId === option.id}
-                          onChange={() => setPickedCredentialId(option.id)}
+                          onChange={() => pick(option.id)}
                         />
                         <span className="truncate font-medium">{option.name}</span>
                         {option.keyHint
@@ -988,7 +1285,7 @@ function ConnectCredentialDialog({ source, name, returnTo, onClose, onConnected 
                         type="radio"
                         name="credential-choice"
                         checked={pickedCredentialId === null}
-                        onChange={() => setPickedCredentialId(null)}
+                        onChange={() => pick(null)}
                       />
                       <span className="font-medium">Add a new credential</span>
                     </label>
@@ -999,9 +1296,19 @@ function ConnectCredentialDialog({ source, name, returnTo, onClose, onConnected 
               ? null
               : usingStored
                 ? (
-                    <p className="text-xs text-muted-foreground">
-                      Rotating this credential under API credentials updates this connector — nothing to change here.
-                    </p>
+                    <PickedCredentialSection
+                      tokenId={pickedCredentialId}
+                      isLogin={!pickedIsPasted}
+                      platformFields={editable ? platformFields : null}
+                      editing={editingStored}
+                      storedLoad={storedLoad}
+                      edits={edits}
+                      onEditChange={(fieldName, value) => setEdits(prev => ({ ...prev, [fieldName]: value }))}
+                      onStartEdit={() => setEditingStored(true)}
+                      onCancelEdit={cancelEdit}
+                      editButtonRef={editButtonRef}
+                      cancelEditRef={cancelEditRef}
+                    />
                   )
                 : (
                     <>
@@ -1020,28 +1327,12 @@ function ConnectCredentialDialog({ source, name, returnTo, onClose, onConnected 
                             </label>
                           )
                         : null}
-                      {fields.map((field, index) => (
-                        <label key={field.key} className="block">
-                          <span className="text-sm font-medium text-foreground/80">
-                            {field.label}
-                            {field.optional
-                              ? <span className="ml-1 font-normal text-muted-foreground">(optional)</span>
-                              : null}
-                          </span>
-                          <input
-                          // A non-secret value — an instance URL, an account
-                          // email — stays readable while it is typed. Masking
-                          // it would only make a typo harder to see.
-                            type={isSecretField(platformFields, field, index) ? 'password' : 'text'}
-                            required={!field.optional}
-                            autoComplete="off"
-                            value={values[field.key] ?? ''}
-                            onChange={e => setValues(prev => ({ ...prev, [field.key]: e.target.value }))}
-                            placeholder={isSecretField(platformFields, field, index) ? '••••••••••••••••' : ''}
-                            className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm"
-                          />
-                        </label>
-                      ))}
+                      <CredentialFieldInputs
+                        fields={fields}
+                        platformFields={platformFields}
+                        values={values}
+                        onChange={(fieldName, value) => setValues(prev => ({ ...prev, [fieldName]: value }))}
+                      />
                       {/* Test before Save, deliberately: the values as typed are
                         checked against the real service and nothing is stored,
                         so a bad key never becomes a connected-looking source. */}
@@ -1062,7 +1353,7 @@ function ConnectCredentialDialog({ source, name, returnTo, onClose, onConnected 
                   )}
             {error
               ? (
-                  <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                  <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
                     {error}
                   </div>
                 )
@@ -1076,12 +1367,13 @@ function ConnectCredentialDialog({ source, name, returnTo, onClose, onConnected 
               ? null
               : (
                   <button
+                    ref={submitRef}
                     type="submit"
                     disabled={submitting || !complete}
                     className={buttonVariants({ size: 'sm' })}
                   >
                     {submitting ? <Loader2 className="size-3 animate-spin" /> : <KeyRound className="size-3" />}
-                    {usingStored ? 'Use this credential' : 'Save credential'}
+                    {submitLabelFor(usingStored, savingEdit)}
                   </button>
                 )}
           </div>

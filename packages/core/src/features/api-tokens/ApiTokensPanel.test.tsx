@@ -16,11 +16,13 @@ import { ORPCError } from '@orpc/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
+import { Toaster } from '@/components/ui/toast';
 
 const list = vi.fn();
 const listPlatforms = vi.fn();
 const revealPlatformKey = vi.fn();
 const createPlatformKey = vi.fn();
+const updatePlatformKey = vi.fn();
 
 vi.mock('@/libs/Orpc', () => ({
   client: {
@@ -30,6 +32,7 @@ vi.mock('@/libs/Orpc', () => ({
       revealPlatformKey: (input: { tokenId: string }) => revealPlatformKey(input),
       create: vi.fn(),
       createPlatformKey: (input: unknown) => createPlatformKey(input),
+      updatePlatformKey: (input: unknown) => updatePlatformKey(input),
       revoke: vi.fn(),
     },
   },
@@ -43,6 +46,7 @@ beforeEach(() => {
   listPlatforms.mockReset();
   revealPlatformKey.mockReset();
   createPlatformKey.mockReset();
+  updatePlatformKey.mockReset();
 });
 
 const VOCION_PLATFORM = {
@@ -392,7 +396,7 @@ describe('replacing or revoking a login app ends the logins made with it', () =>
 
     await userEvent.fill(page.getByLabelText('Name'), 'Acme HubSpot app 2');
     await userEvent.fill(page.getByLabelText('Client ID'), 'new-client');
-    await userEvent.fill(page.getByLabelText('Client secret'), 'new-secret');
+    await userEvent.fill(page.getByLabelText('Client secret', { exact: true }), 'new-secret');
     await userEvent.click(page.getByRole('button', { name: 'Replace key' }));
 
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Logins made with the old app stop refreshing'));
@@ -457,5 +461,338 @@ describe('the show-revoked toggle', () => {
     await userEvent.click(page.getByLabelText('Show revoked'));
 
     await expect.element(page.getByText('No API credentials yet.')).toBeVisible();
+  });
+});
+
+/**
+ * A connector platform capped at one live credential, whose sources still name
+ * the row by id, so it is edited in place (`editsInPlace`).
+ */
+const ZENDESK_PLATFORM = {
+  id: 'zendesk',
+  label: 'Zendesk',
+  keySource: 'supplied' as const,
+  credentialsPerOrg: 'one-live' as const,
+  editsInPlace: true,
+  keyShapeHint: 'a Zendesk subdomain plus an OAuth client\'s ID and secret',
+  helpText: 'A Confidential OAuth client.',
+  fields: [
+    { name: 'subdomain', label: 'Subdomain', shapeHint: 'is the part before .zendesk.com', secret: false },
+    { name: 'clientSecret', label: 'Client secret', shapeHint: 'is the secret Zendesk showed once', secret: true },
+    { name: 'conversationsAppId', label: 'Conversations API app ID', shapeHint: 'is the App ID', secret: false, optional: true, help: 'Live chat only. On the Conversations API page.' },
+  ],
+};
+
+/**
+ * Render the panel over the given rows and platforms and wait for the first row.
+ * @param rows - What `apiTokens.list` answers with.
+ * @param platforms - What `apiTokens.listPlatforms` answers with.
+ */
+async function renderRows(rows: Array<Record<string, unknown>>, platforms: unknown[]) {
+  list.mockResolvedValue(rows);
+  listPlatforms.mockResolvedValue(platforms);
+  render(
+    <>
+      <ApiTokensPanel />
+      <Toaster />
+    </>,
+  );
+
+  await expect.element(page.getByText(String(rows[0]?.name))).toBeVisible();
+}
+
+const ZENDESK_ROW = tokenRow({ id: 'tok-zd', name: 'Zendesk — Northwind', platform: 'zendesk', keyHint: '…1111', obtainedVia: 'paste' });
+
+/** What the logged reveal answers for {@link ZENDESK_ROW}. */
+const ZENDESK_STORED = { subdomain: 'northwind', clientSecret: 'zd-oauth-secret-1111', conversationsAppId: 'app_5f2c1e' };
+
+/**
+ * A promise held open until the test answers or refuses it, for a call whose
+ * timing the test controls.
+ */
+function heldAnswer(): { promise: Promise<unknown>; answer: (value: unknown) => void; refuse: (reason: unknown) => void } {
+  let answer: (value: unknown) => void = () => {};
+  let refuse: (reason: unknown) => void = () => {};
+  const promise = new Promise((resolve, reject) => {
+    answer = resolve;
+    refuse = reject;
+  });
+  return { promise, answer, refuse };
+}
+
+/** Render the Zendesk row and open its edit form. */
+async function openZendeskEdit() {
+  await renderRows([ZENDESK_ROW], [ZENDESK_PLATFORM]);
+  await userEvent.click(page.getByRole('button', { name: 'Edit Zendesk — Northwind' }));
+}
+
+describe('editing a connector credential in place', () => {
+  it('offers Edit on a connector credential, even on a platform that holds one live credential', async () => {
+    await renderRows([ZENDESK_ROW], [ZENDESK_PLATFORM]);
+
+    await expect.element(page.getByRole('button', { name: 'Edit Zendesk — Northwind' })).toBeVisible();
+  });
+
+  it('offers no Edit on a model key, whose Save replaces it', async () => {
+    await renderRows([tokenRow({ id: 'tok-oa', name: 'Acme OpenAI', platform: 'openai', obtainedVia: 'paste' })], [{ ...OPENAI_PLATFORM, editsInPlace: false }]);
+
+    await expect.element(page.getByRole('button', { name: 'Revoke' })).toBeVisible();
+    expect(page.getByRole('button', { name: 'Edit Acme OpenAI' }).elements()).toHaveLength(0);
+  });
+
+  it('offers no Edit on a login, whose tokens renew by logging in again', async () => {
+    await renderRows([{ ...ZENDESK_ROW, obtainedVia: 'login', account: 'northwind.example' }], [ZENDESK_PLATFORM]);
+
+    await expect.element(page.getByRole('button', { name: 'Revoke' })).toBeVisible();
+    expect(page.getByRole('button', { name: 'Edit Zendesk — Northwind' }).elements()).toHaveLength(0);
+  });
+
+  it('offers no Edit on a revoked row', async () => {
+    await renderRows([{ ...ZENDESK_ROW, revokedAt: new Date('2026-12-01') }], [ZENDESK_PLATFORM]);
+
+    expect(page.getByRole('button', { name: 'Edit Zendesk — Northwind' }).elements()).toHaveLength(0);
+  });
+
+  it('opens with the stored values filled in, read through the logged reveal, secrets masked', async () => {
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: ZENDESK_STORED });
+    await openZendeskEdit();
+
+    expect(revealPlatformKey).toHaveBeenCalledWith({ tokenId: 'tok-zd' });
+    await expect.element(page.getByLabelText('Subdomain')).toHaveValue('northwind');
+    await expect.element(page.getByLabelText('Client secret', { exact: true })).toHaveValue('zd-oauth-secret-1111');
+    await expect.element(page.getByLabelText('Client secret', { exact: true })).toHaveAttribute('type', 'password');
+    // A vendor's secret, pre-filled, is not this site's password: browsers
+    // ignore "off" on a password field and offer to save it as one.
+    await expect.element(page.getByLabelText('Client secret', { exact: true })).toHaveAttribute('autocomplete', 'new-password');
+    await expect.element(page.getByLabelText('Subdomain')).toHaveAttribute('autocomplete', 'off');
+    // The field's own help, the same sentence the add form shows under it.
+    await expect.element(page.getByLabelText('Conversations API app ID')).toHaveAccessibleDescription('Live chat only. On the Conversations API page.');
+    // The form opens below a table that can be long: the first field takes focus.
+    await expect.element(page.getByLabelText('Subdomain')).toHaveFocus();
+    // Zendesk has optional fields, so the form says how to clear one.
+    await expect.element(page.getByText('These are the stored values. Change what you need, and empty an optional field to clear it.')).toBeVisible();
+
+    await userEvent.click(page.getByRole('button', { name: 'Show Client secret' }));
+
+    await expect.element(page.getByLabelText('Client secret', { exact: true })).toHaveAttribute('type', 'text');
+  });
+
+  it('sends only the fields that changed, an emptied one as empty, and confirms the save', async () => {
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: ZENDESK_STORED });
+    updatePlatformKey.mockResolvedValue({ id: 'tok-zd', keyHint: '…1111' });
+    await openZendeskEdit();
+    const save = page.getByRole('button', { name: 'Save changes' });
+
+    // Nothing changed yet: a save would change nothing, so it is not offered.
+    await expect.element(save).toBeDisabled();
+
+    // Changed and put back: no change, so it must not travel.
+    await userEvent.fill(page.getByLabelText('Client secret', { exact: true }), 'zd-oauth-secret-9999');
+    await userEvent.fill(page.getByLabelText('Client secret', { exact: true }), 'zd-oauth-secret-1111');
+
+    await expect.element(save).toBeDisabled();
+
+    await userEvent.fill(page.getByLabelText('Subdomain'), 'kestrel');
+    await userEvent.fill(page.getByLabelText('Conversations API app ID'), '');
+    await userEvent.click(save);
+
+    expect(updatePlatformKey).toHaveBeenCalledWith({ tokenId: 'tok-zd', values: { subdomain: 'kestrel', conversationsAppId: '' } });
+    await expect.element(page.getByText('Credential updated')).toBeVisible();
+    // Closed and reloaded, so the row shows what the server now holds.
+    await expect.element(page.getByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it('says why and offers no fields when the stored values cannot be read', async () => {
+    // Without the stored values the form cannot tell a change from a clear,
+    // so it must not offer inputs that would send one.
+    revealPlatformKey.mockRejectedValue(new ORPCError('bad-request', { message: 'This credential was encrypted with a key this server does not hold.' }));
+    await openZendeskEdit();
+
+    await expect.element(page.getByRole('alert')).toHaveTextContent('This credential was encrypted with a key this server does not hold.');
+    // The server said why, and a retry would get the same answer.
+    await expect.element(page.getByRole('alert')).not.toHaveTextContent('Cancel the edit, then open it again to retry.');
+    expect(page.getByLabelText('Subdomain').elements()).toHaveLength(0);
+    await expect.element(page.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  });
+
+  it('offers a retry when the stored values could not be read for no stated reason', async () => {
+    revealPlatformKey.mockRejectedValue(new TypeError('Failed to fetch'));
+    await openZendeskEdit();
+
+    await expect.element(page.getByRole('alert')).toHaveTextContent('Could not read that key.');
+    await expect.element(page.getByRole('alert')).toHaveTextContent('Cancel the edit, then open it again to retry.');
+  });
+
+  it('offers a retry when the server could not read the key for a reason it did not give', async () => {
+    // The route's own flat sentence: a database or vault error it only logs,
+    // which the next try may not meet.
+    revealPlatformKey.mockRejectedValue(new ORPCError('bad-request', { message: 'Could not read that key.' }));
+    await openZendeskEdit();
+
+    await expect.element(page.getByRole('alert')).toHaveTextContent('Cancel the edit, then open it again to retry.');
+  });
+
+  it.each([
+    ['unauthorized', 'the session ended'],
+    ['forbidden', 'the admin role was taken away'],
+    ['not-found', 'the row is gone'],
+  ])('offers no retry on %s (%s), since the next try meets the same refusal', async (code) => {
+    revealPlatformKey.mockRejectedValue(new ORPCError(code, { message: 'Refused' }));
+    await openZendeskEdit();
+
+    await expect.element(page.getByRole('alert')).toHaveTextContent('Could not read that key.');
+    await expect.element(page.getByRole('alert')).not.toHaveTextContent('Cancel the edit, then open it again to retry.');
+  });
+
+  it.each([
+    ['too-many-requests', 'a limit that lifts'],
+    ['INTERNAL_SERVER_ERROR', 'a server failure'],
+  ])('offers a retry on %s (%s), which the next try may not meet', async (code) => {
+    revealPlatformKey.mockRejectedValue(new ORPCError(code, { message: 'Failed' }));
+    await openZendeskEdit();
+
+    await expect.element(page.getByRole('alert')).toHaveTextContent('Could not read that key.');
+    await expect.element(page.getByRole('alert')).toHaveTextContent('Cancel the edit, then open it again to retry.');
+  });
+
+  it('shows the server\'s own sentence when it refuses the edit', async () => {
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: ZENDESK_STORED });
+    updatePlatformKey.mockRejectedValue(new ORPCError('bad-request', { message: 'Enter the Client secret.' }));
+    await openZendeskEdit();
+    await userEvent.fill(page.getByLabelText('Client secret', { exact: true }), '');
+    await userEvent.click(page.getByRole('button', { name: 'Save changes' }));
+
+    await expect.element(page.getByRole('alert')).toHaveTextContent('Enter the Client secret.');
+    // Save was disabled while the save ran, which dropped focus to the page.
+    await expect.element(page.getByRole('button', { name: 'Save changes' })).toHaveFocus();
+  });
+
+  it('keeps a refusal the server did not word for this form off the screen', async () => {
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: ZENDESK_STORED });
+    updatePlatformKey.mockRejectedValue(new ORPCError('forbidden', { message: 'role check failed for usr-1 on org_acme' }));
+    await openZendeskEdit();
+    await userEvent.fill(page.getByLabelText('Subdomain'), 'kestrel');
+    await userEvent.click(page.getByRole('button', { name: 'Save changes' }));
+
+    await expect.element(page.getByRole('alert')).toHaveTextContent('Could not save the credential.');
+  });
+
+  it('keeps the form open until the list has reloaded, then gives focus back to the row\'s Edit', async () => {
+    // In that order because the reload clears every revealed key: a Show
+    // clicked after the form closed must not be wiped by a reload still on
+    // its way.
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: ZENDESK_STORED });
+    updatePlatformKey.mockResolvedValue({ id: 'tok-zd', keyHint: '…1111' });
+    await openZendeskEdit();
+    const reload = heldAnswer();
+    list.mockReturnValueOnce(reload.promise);
+    await userEvent.fill(page.getByLabelText('Subdomain'), 'kestrel');
+    await userEvent.click(page.getByRole('button', { name: 'Save changes' }));
+
+    await expect.element(page.getByText('Credential updated')).toBeVisible();
+    await expect.element(page.getByRole('form', { name: 'Edit Zendesk — Northwind' })).toBeVisible();
+
+    reload.answer([ZENDESK_ROW]);
+
+    await expect.element(page.getByRole('form', { name: 'Edit Zendesk — Northwind' })).not.toBeInTheDocument();
+    await expect.element(page.getByRole('button', { name: 'Edit Zendesk — Northwind' })).toHaveFocus();
+  });
+
+  it('gives the first field focus when the values arrive after focus fell to the page', async () => {
+    const reveal = heldAnswer();
+    revealPlatformKey.mockReturnValueOnce(reveal.promise);
+    await openZendeskEdit();
+    (document.activeElement as HTMLElement | null)?.blur();
+
+    reveal.answer({ status: 'ok', values: ZENDESK_STORED });
+
+    await expect.element(page.getByLabelText('Subdomain')).toHaveFocus();
+  });
+
+  it('reads the line about the stored values with the field that takes focus', async () => {
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: ZENDESK_STORED });
+    await openZendeskEdit();
+
+    await expect.element(page.getByLabelText('Subdomain')).toHaveAccessibleDescription('These are the stored values. Change what you need, and empty an optional field to clear it.');
+  });
+
+  it('takes focus to Cancel when the stored values cannot be read, the step the refusal names', async () => {
+    revealPlatformKey.mockRejectedValue(new TypeError('Failed to fetch'));
+    await openZendeskEdit();
+
+    await expect.element(page.getByRole('alert')).toHaveTextContent('Cancel the edit, then open it again to retry.');
+    await expect.element(page.getByRole('button', { name: 'Cancel', exact: true })).toHaveFocus();
+  });
+
+  it('leaves focus where the admin moved it when the stored values arrive late', async () => {
+    const reveal = heldAnswer();
+    revealPlatformKey.mockReturnValueOnce(reveal.promise);
+    await openZendeskEdit();
+    // While the values load, the admin moves on to another control.
+    page.getByRole('button', { name: 'Revoke' }).element().focus();
+
+    reveal.answer({ status: 'ok', values: ZENDESK_STORED });
+
+    await expect.element(page.getByLabelText('Subdomain')).toHaveValue('northwind');
+    await expect.element(page.getByRole('button', { name: 'Revoke' })).toHaveFocus();
+  });
+
+  it('leaves focus where the admin moved it when the stored values are refused late', async () => {
+    const reveal = heldAnswer();
+    revealPlatformKey.mockReturnValueOnce(reveal.promise);
+    await openZendeskEdit();
+    // While the values load, the admin moves on to another control.
+    page.getByRole('button', { name: 'Revoke' }).element().focus();
+
+    reveal.refuse(new TypeError('Failed to fetch'));
+
+    await expect.element(page.getByRole('alert')).toHaveTextContent('Cancel the edit, then open it again to retry.');
+    await expect.element(page.getByRole('button', { name: 'Revoke' })).toHaveFocus();
+  });
+
+  it('gives focus back to the row\'s Edit when the form is cancelled', async () => {
+    // The form held focus and is gone: without this a keyboard user starts
+    // again from the top of the page.
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: ZENDESK_STORED });
+    await openZendeskEdit();
+
+    await expect.element(page.getByLabelText('Subdomain')).toHaveFocus();
+
+    await userEvent.click(page.getByRole('button', { name: 'Cancel', exact: true }));
+
+    await expect.element(page.getByRole('button', { name: 'Edit Zendesk — Northwind' })).toHaveFocus();
+  });
+
+  it('shows a stored value that is not text as empty, and the form still works', async () => {
+    // Every writer stores text, but the stored document is parsed JSON: a
+    // number in it must not break the form when its field is edited.
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: { ...ZENDESK_STORED, conversationsAppId: 42 } });
+    updatePlatformKey.mockResolvedValue({ id: 'tok-zd', keyHint: '…1111' });
+    await openZendeskEdit();
+
+    await expect.element(page.getByLabelText('Conversations API app ID')).toHaveValue('');
+
+    await userEvent.fill(page.getByLabelText('Conversations API app ID'), 'app_9d1e');
+    await userEvent.click(page.getByRole('button', { name: 'Save changes' }));
+
+    expect(updatePlatformKey).toHaveBeenCalledWith({ tokenId: 'tok-zd', values: { conversationsAppId: 'app_9d1e' } });
+  });
+
+  it('points a Zendesk replacement at Edit, since a replaced row leaves its sources on a revoked credential', async () => {
+    await renderRows([ZENDESK_ROW], [VOCION_PLATFORM, ZENDESK_PLATFORM]);
+    await userEvent.click(page.getByRole('button', { name: 'Add credential' }));
+    await userEvent.selectOptions(page.getByLabelText('Platform'), 'zendesk');
+
+    await expect.element(page.getByText(/use Edit on its row instead/)).toBeVisible();
+  });
+
+  it('names no Edit when the Zendesk row a replacement would revoke is a login, which has none', async () => {
+    await renderRows([{ ...ZENDESK_ROW, obtainedVia: 'login', account: 'northwind.example' }], [VOCION_PLATFORM, ZENDESK_PLATFORM]);
+    await userEvent.click(page.getByRole('button', { name: 'Add credential' }));
+    await userEvent.selectOptions(page.getByLabelText('Platform'), 'zendesk');
+
+    await expect.element(page.getByText(/sources using the old one stop working/)).toBeVisible();
+    expect(page.getByText(/use Edit on its row instead/).elements()).toHaveLength(0);
   });
 });
