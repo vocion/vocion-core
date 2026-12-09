@@ -26,7 +26,7 @@ vi.mock('@/libs/llm', () => ({
 }));
 
 const { db } = await import('@/libs/DB');
-const { agentSchema } = await import('@/models/Schema');
+const { agentBudgetSchema, agentSchema } = await import('@/models/Schema');
 const { mountSkills } = await import('@/services/playbooks/mount');
 const { buildDomainTools } = await import('@/services/agents/tools/registry');
 const { buildChatModelForOrg } = await import('@/libs/llm');
@@ -83,6 +83,7 @@ async function seedAgent(over: Partial<typeof agentSchema.$inferInsert> = {}) {
 beforeEach(async () => {
   vi.clearAllMocks();
   await db.delete(agentSchema);
+  await db.delete(agentBudgetSchema);
   vi.mocked(mountSkills).mockResolvedValue({
     '/skills/regenerate-sequence-copy/SKILL.md': '# Regenerate the sequence copy\nFollow the units.',
     '/playbooks/generate-sequence-copy/SKILL.md': '# Generate the sequence copy\nGround only in the brief.',
@@ -273,5 +274,31 @@ describe('runSkillTurn', () => {
       outputSchema: z.object({}),
       outputInstruction: 'x',
     })).rejects.toMatchObject({ reason: 'no_agent_mounts_skill', message: expect.stringMatching(/no agent mounts/) });
+  });
+
+  it('refuses over a spent hard cap only for a caller that asks, before any model call', async () => {
+    await seedAgent();
+    await db.insert(agentBudgetSchema).values({ orgId: ORG, agentSlug: 'revenue-lead', hardTokenLimit: 100, currentTokens: 100 });
+    const opts = {
+      orgId: ORG,
+      skillSlug: 'regenerate-sequence-copy',
+      task: 'x',
+      outputSchema: z.object({ ok: z.boolean() }),
+      outputInstruction: 'ok: true.',
+    };
+
+    const { model } = fakeModel([]);
+    vi.mocked(buildChatModelForOrg).mockResolvedValue(model as never);
+
+    await expect(runSkillTurn({ ...opts, refuseOverBudget: true })).rejects.toMatchObject({
+      reason: 'budget_exceeded',
+      message: expect.stringMatching(/"revenue-lead" has used 100 of a 100-token cap/),
+    });
+    expect(model.invoke).not.toHaveBeenCalled();
+
+    // The in-app callers never asked, and keep running as they always have.
+    vi.mocked(buildChatModelForOrg).mockResolvedValue(fakeModel([{ content: '{"ok": true}' }]).model as never);
+
+    await expect(runSkillTurn(opts)).resolves.toMatchObject({ output: { ok: true } });
   });
 });

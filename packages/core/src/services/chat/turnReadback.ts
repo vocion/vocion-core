@@ -6,21 +6,22 @@
  * A turn cut at a surface's limit is stored as two rows (`workspaceTurn.ts`):
  * the `truncated` row (the text so far plus core's cut-off notice; its id is
  * the `turnId` the caller holds), then — when the run ends — a `continued`
- * row with the rest, or a `failed` row saying the rest never came. The second
- * row is the first `continued` or `failed` assistant row after the first, so
- * two cut turns running at once in ONE conversation could be paired the wrong
- * way round; `ask_workspace` callers wait for a turn before asking the next.
- *
- * When the run ends without adding text after the cut, no second row is
- * written, so such a turn reads as `answering` for good.
+ * row with the rest, or a `failed` row saying the rest never came. Nothing
+ * links the second row to the first, and a run that adds no text after the
+ * cut (or whose write fails) writes no second row at all. So a second row is
+ * paired with a cut turn only when no other cut turn could own it: it is the
+ * first second row after the turn, no other cut turn sits between them, and
+ * every earlier cut turn of the conversation already has its own second row
+ * before this turn. Anything else reads as `answering`: not knowing is said
+ * as not finished, never as another turn's text.
  */
 
 import type { TurnStatus } from './turnStatus';
-import { and, asc, eq, gt, inArray } from 'drizzle-orm';
+import { and, asc, eq, gt, like, lt, or, sql } from 'drizzle-orm';
 import { db } from '@/libs/DB';
 import { conversationMessageSchema } from '@/models/Schema';
 import { getConversation } from '@/services/ConversationService';
-import { withoutCutNotice } from './cutNotice';
+import { FAILED_AFTER_CUT_HEAD, withoutCutNotice } from './cutNotice';
 import { isTurnStatus } from './turnStatus';
 
 /** Where a turn is: still running, finished with an answer, or ended without one. */
@@ -78,6 +79,57 @@ function joinHalves(before: string, rest: string): string {
 }
 
 /**
+ * A `LIKE` pattern matching text that starts with `prefix`, its wildcards taken literally.
+ * @param prefix - The text the match must start with.
+ */
+function startsWithPattern(prefix: string): string {
+  return `${prefix.replace(/[\\%_]/g, char => `\\${char}`)}%`;
+}
+
+/**
+ * The second row of the cut turn `turnId`: its rest, or the row saying the
+ * rest never came. Null while it has none, and when the row that could be its
+ * rest could as well belong to another cut turn (see the module comment).
+ * @param conversationId - The turn's conversation.
+ * @param turnId - The cut turn's `truncated` row.
+ */
+async function restOfCut(conversationId: number, turnId: number): Promise<{ status: string | null; content: string } | null> {
+  const message = conversationMessageSchema;
+  const isCut = eq(message.status, 'truncated');
+  // Only the writer's own `failed` row: a web-chat turn that failed in the
+  // same conversation is not the end of this one.
+  const isSecondRow = or(
+    eq(message.status, 'continued'),
+    and(eq(message.status, 'failed'), like(message.content, startsWithPattern(FAILED_AFTER_CUT_HEAD))),
+  );
+  const ofThisConversation = and(eq(message.conversationId, conversationId), eq(message.role, 'assistant'));
+
+  const [earlier] = await db
+    .select({
+      cuts: sql<number>`count(*) filter (where ${isCut})`.mapWith(Number),
+      secondRows: sql<number>`count(*) filter (where ${isSecondRow})`.mapWith(Number),
+    })
+    .from(message)
+    .where(and(ofThisConversation, lt(message.id, turnId)));
+  // An earlier cut turn with no second row yet could own the next one.
+  if (!earlier || earlier.cuts !== earlier.secondRows) {
+    return null;
+  }
+
+  const [next] = await db
+    .select({ status: message.status, content: message.content })
+    .from(message)
+    .where(and(ofThisConversation, gt(message.id, turnId), or(isCut, isSecondRow)))
+    .orderBy(asc(message.id))
+    .limit(1);
+  // Another cut turn came first: the row after it could be either one's.
+  if (!next || next.status === 'truncated') {
+    return null;
+  }
+  return next;
+}
+
+/**
  * Read one turn, scoped to the caller's workspace.
  * @param opts - Which turn, and who is asking.
  * @param opts.orgId - The caller's workspace.
@@ -105,22 +157,12 @@ export async function readTurn(opts: { orgId: string; conversationId: number; tu
   }
 
   const before = withoutCutNotice(row.content);
-  const [after] = await db
-    .select({ content: conversationMessageSchema.content, status: conversationMessageSchema.status })
-    .from(conversationMessageSchema)
-    .where(and(
-      eq(conversationMessageSchema.conversationId, conversation.id),
-      eq(conversationMessageSchema.role, 'assistant'),
-      gt(conversationMessageSchema.id, opts.turnId),
-      inArray(conversationMessageSchema.status, ['continued', 'failed']),
-    ))
-    .orderBy(asc(conversationMessageSchema.id))
-    .limit(1);
-  if (!after) {
+  const rest = await restOfCut(conversation.id, opts.turnId);
+  if (!rest) {
     return { ...turn, status: 'answering', reply: before };
   }
-  if (after.status === 'failed') {
+  if (rest.status === 'failed') {
     return { ...turn, status: 'failed', reply: before };
   }
-  return { ...turn, status: 'complete', reply: joinHalves(before, after.content) };
+  return { ...turn, status: 'complete', reply: joinHalves(before, rest.content) };
 }

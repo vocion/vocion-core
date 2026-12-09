@@ -7673,6 +7673,16 @@
               }
             }
           },
+          "402": {
+            "description": "The agent is over its budget. Codes: `BUDGET_EXCEEDED`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "No such record in this organization. Codes: `NOT_FOUND`.",
             "content": {
@@ -7704,7 +7714,7 @@
             }
           }
         },
-        "description": "Run one workspace skill as a single scoped model turn and get its answer\nback as JSON that satisfies the schema you sent: judgement from a skill,\nwithout a conversation or a mission around it.\n\nBody: `{ skillSlug, agentSlug?, task, context?, outputSchema,\noutputInstruction, maxAnswerRetries?, timeoutMs? }`. `skillSlug` names a\nskill of the caller's workspace. `agentSlug` names the agent whose settings\nthe turn borrows; absent, the first agent that mounts the skill. `task` is\n1–8000 characters. `context` is a list of `{ title, body }` blocks, the\nbodies at most 120 000 characters together. `outputSchema` is a JSON Schema\nwith `\"type\": \"object\"` at the root. `outputInstruction` (at most 4000\ncharacters) describes the fields in words. `maxAnswerRetries` (0–3) caps the\ncorrective retries an answer that does not validate gets. `timeoutMs` is\n1000–120000 (default 60000).\n\nThe turn has no tools: it can look nothing up and write nothing. Its model\nis the workspace's `skillTurn` role, and what it spends is charged to the\nworkspace's budget like any skill turn.\n\nAnswers `{ output, toolCalls, durationMs }`. 400 for a body that fails these\nrules or a schema that cannot be converted; 404 when the skill is not\napplied to the workspace, the named agent does not exist, or no agent\nmounts the skill; 422 when the model's answer never satisfied the schema;\n504 when the turn ran past `timeoutMs`.\nAuth: tenant API token or dashboard session.",
+        "description": "Run one workspace skill as a single scoped model turn and get its answer\nback as JSON that satisfies the schema you sent: judgement from a skill,\nwithout a conversation or a mission around it.\n\nBody: `{ skillSlug, agentSlug?, task, context?, outputSchema,\noutputInstruction, maxAnswerRetries?, timeoutMs? }`. `skillSlug` names a\nskill of the caller's workspace. `agentSlug` names the agent whose settings\nthe turn borrows; absent, the first agent that mounts the skill. `task` is\n1–8000 characters. `context` is a list of `{ title, body }` blocks, the\nbodies at most 120 000 characters together. `outputSchema` is a JSON Schema\nwith `\"type\": \"object\"` at the root. `outputInstruction` (at most 4000\ncharacters) describes the fields in words. `maxAnswerRetries` (0–3) caps the\ncorrective retries an answer that does not validate gets. `timeoutMs` is\n1000–120000 (default 60000).\n\nThe turn has no tools: it can look nothing up and write nothing. Its model\nis the workspace's `skillTurn` role, and what it spends is charged to the\nworkspace's budget like any skill turn.\n\nAnswers `{ output, toolCalls, durationMs }`. 400 for a body that fails these\nrules or a schema that cannot be converted; 404 when the skill is not\napplied to the workspace, the named agent does not exist, or no agent\nmounts the skill; 402 when the agent's, the skill-turn feature's or the\nworkspace's hard budget cap is spent (no model call is made); 422 when the\nmodel's answer never satisfied the schema;\n504 when the turn ran past `timeoutMs`.\nAuth: tenant API token or dashboard session.",
         "requestBody": {
           "required": true,
           "content": {

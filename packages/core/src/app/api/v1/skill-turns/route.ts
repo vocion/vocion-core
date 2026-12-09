@@ -28,7 +28,9 @@ import { authApi, isErrorResponse, jsonError, readJsonBody } from '../_shared';
  * Answers `{ output, toolCalls, durationMs }`. 400 for a body that fails these
  * rules or a schema that cannot be converted; 404 when the skill is not
  * applied to the workspace, the named agent does not exist, or no agent
- * mounts the skill; 422 when the model's answer never satisfied the schema;
+ * mounts the skill; 402 when the agent's, the skill-turn feature's or the
+ * workspace's hard budget cap is spent (no model call is made); 422 when the
+ * model's answer never satisfied the schema;
  * 504 when the turn ran past `timeoutMs`.
  * Auth: tenant API token or dashboard session.
  * @param req - The request.
@@ -64,6 +66,7 @@ export async function POST(req: Request) {
       orgId: caller.orgId,
       toolAllowlist: [],
       userId: caller.actorId,
+      refuseOverBudget: true,
     });
     return NextResponse.json({ output, toolCalls, durationMs });
   } catch (error) {
@@ -71,6 +74,8 @@ export async function POST(req: Request) {
     switch (skillTurnFailureKind(error, Date.now() - started >= timeoutMs)) {
       case 'not_found':
         return jsonError('NOT_FOUND', message, 404);
+      case 'budget_exceeded':
+        return jsonError('BUDGET_EXCEEDED', message, 402);
       case 'answer_invalid':
         return jsonError('ANSWER_INVALID', message, 422);
       case 'timeout':

@@ -135,6 +135,10 @@ describe('skillTurnFailureKind', () => {
     expect(skillTurnFailureKind(new SkillTurnError('x', 'no_agent_mounts_skill'), false)).toBe('not_found');
   });
 
+  it('reads a spent budget as budget_exceeded', () => {
+    expect(skillTurnFailureKind(new SkillTurnError('x', 'budget_exceeded'), false)).toBe('budget_exceeded');
+  });
+
   it('reads an answer that never validated as answer_invalid, even at the deadline', () => {
     expect(skillTurnFailureKind(new SkillTurnError('x', 'answer_invalid'), false)).toBe('answer_invalid');
     expect(skillTurnFailureKind(new SkillTurnError('x', 'no_convergence'), true)).toBe('answer_invalid');

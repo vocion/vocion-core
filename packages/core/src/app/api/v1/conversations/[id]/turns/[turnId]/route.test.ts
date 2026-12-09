@@ -18,6 +18,7 @@ const { agentSchema, conversationMessageSchema, conversationSchema, projectSchem
 const { authenticateBearer } = await import('@/services/ApiTokenService');
 const { clerkAuth } = await import('@/libs/Auth');
 const { askWorkspace } = await import('@/services/chat/workspaceTurn');
+const { failedAfterCut } = await import('@/services/chat/cutNotice');
 const { GET } = await import('./route');
 
 const mockBearer = vi.mocked(authenticateBearer);
@@ -166,9 +167,51 @@ describe('GET /api/v1/conversations/:id/turns/:turnId', () => {
   it('reads a cut turn whose rest failed as failed, with the text written before the failure', async () => {
     const conv = await conversation();
     const turnId = await message(conv, { content: `Music: two events.\n\n${NOTICE}`, status: 'truncated' });
-    await message(conv, { content: '_(the turn failed after the cut: socket hang up)_', status: 'failed' });
+    await message(conv, { content: failedAfterCut('socket hang up'), status: 'failed' });
 
     expect(await read(conv, turnId)).toMatchObject({ status: 'failed', reply: 'Music: two events.' });
+  });
+
+  it('never takes an earlier cut turn\'s rest as a later one\'s', async () => {
+    const conv = await conversation();
+    const first = await message(conv, { content: `Music: two events.\n\n${NOTICE}`, status: 'truncated' });
+    await message(conv, { content: 'Food: one.', status: 'continued' });
+    await message(conv, { role: 'user', content: 'And Art?' });
+    const second = await message(conv, { content: `Art: checking.\n\n${NOTICE}`, status: 'truncated' });
+
+    expect(await read(conv, first)).toMatchObject({ status: 'complete', reply: 'Music: two events.\n\nFood: one.' });
+    expect(await read(conv, second)).toEqual({ conversationId: conv, turnId: second, status: 'answering', reply: 'Art: checking.' });
+
+    await message(conv, { content: 'Art: none.', status: 'continued' });
+
+    expect(await read(conv, second)).toMatchObject({ status: 'complete', reply: 'Art: checking.\n\nArt: none.' });
+  });
+
+  it('never gives a cut turn the rest of a later cut turn when its own rest never came', async () => {
+    // The first turn ended with nothing more to say, so it wrote no second row.
+    const conv = await conversation();
+    const first = await message(conv, { content: `Music: two events.\n\n${NOTICE}`, status: 'truncated' });
+    await message(conv, { role: 'user', content: 'And Food?' });
+    const second = await message(conv, { content: `Food: checking.\n\n${NOTICE}`, status: 'truncated' });
+    await message(conv, { content: 'Food: one.', status: 'continued' });
+
+    // Either turn could own that row, so neither claims it: not knowing reads
+    // as not finished, never as the other turn's text.
+    expect(await read(conv, first)).toMatchObject({ status: 'answering', reply: 'Music: two events.' });
+    expect(await read(conv, second)).toMatchObject({ status: 'answering', reply: 'Food: checking.' });
+  });
+
+  it('does not end a cut turn on another turn\'s failure in the same conversation', async () => {
+    const conv = await conversation();
+    const turnId = await message(conv, { content: `Music: two events.\n\n${NOTICE}`, status: 'truncated' });
+    await message(conv, { role: 'user', content: 'And Food?' });
+    await message(conv, { content: 'Checking Fo', status: 'failed' });
+
+    expect(await read(conv, turnId)).toMatchObject({ status: 'answering', reply: 'Music: two events.' });
+
+    await message(conv, { content: 'Food: one.', status: 'continued' });
+
+    expect(await read(conv, turnId)).toMatchObject({ status: 'complete', reply: 'Music: two events.\n\nFood: one.' });
   });
 
   it('reads a cut turn whose rest held the whole answer once, not twice', async () => {
@@ -212,5 +255,29 @@ describe('GET /api/v1/conversations/:id/turns/:turnId', () => {
       status: 'complete',
       reply: 'Music fits two events.\n\nFood fits one, and its preview is staged.',
     });
+  });
+
+  it('follows an ask_workspace turn from cut to failed, through the row askWorkspace writes', async () => {
+    let fail!: (error: Error) => void;
+    const failed = new Promise<never>((_resolve, reject) => {
+      fail = reject;
+    });
+    const runAgent = vi.fn(async (opts: { onEvent?: (event: never) => void }) => {
+      opts.onEvent?.({ type: 'response_delta', delta: 'Music fits two events.' } as never);
+      return failed;
+    });
+
+    const cut = await askWorkspace(
+      { orgId: ORG, message: 'Which events fit which categories?', actorId: 'token:t1', agentSlug: 'catalogue-lead', timeLimitMs: 30 },
+      { runAgent: runAgent as never, preflight: async () => ({ ok: true }) as never },
+    );
+    fail(new Error('model stream closed'));
+    await vi.waitFor(async () => {
+      const rows = await db.select().from(conversationMessageSchema).where(eq(conversationMessageSchema.conversationId, cut.conversationId));
+
+      expect(rows.map(r => r.status)).toContain('failed');
+    });
+
+    expect(await read(cut.conversationId, cut.turnId)).toEqual({ conversationId: cut.conversationId, turnId: cut.turnId, status: 'failed', reply: 'Music fits two events.' });
   });
 });

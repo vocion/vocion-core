@@ -27,20 +27,24 @@ import { buildChatModelForOrg } from '@/libs/llm';
 import { usageMetadataOf } from '@/libs/llm/usage';
 import { logger } from '@/libs/Logger';
 import { agentSchema } from '@/models/Schema';
+import { budgetRefusalMessage } from '@/services/agents/budgetStop';
 import { runtimeContextForAgent } from '@/services/agents/runtimeContext';
 import { buildDomainTools } from '@/services/agents/tools/registry';
 import { chargeModelCall } from '@/services/budget/chargeModelCall';
+import { preflightCheck } from '@/services/BudgetService';
 import { mountSkills } from '@/services/playbooks/mount';
 
 /**
  * Why a skill turn refused or gave up, for a caller that answers differently
- * per cause (the HTTP route: 404 for a missing skill or agent, 422 for an
- * answer that never validated). The message stays the human sentence.
+ * per cause (the HTTP route: 404 for a missing skill or agent, 402 for a spent
+ * budget, 422 for an answer that never validated). The message stays the
+ * human sentence.
  */
 export type SkillTurnFailure
   = | 'agent_not_found'
     | 'no_agent_mounts_skill'
     | 'skill_not_applied'
+    | 'budget_exceeded'
     | 'tools_unsupported'
     | 'answer_invalid'
     | 'no_convergence';
@@ -99,6 +103,13 @@ export type SkillTurnOptions<T> = {
   maxAnswerRetries?: number;
   timeoutMs?: number;
   userId?: string;
+  /**
+   * Refuse the turn before its first model call when the agent's, the skill
+   * turn feature's or the workspace's hard budget cap is spent — the check
+   * every agent turn makes. Off by default: the in-app callers predate it and
+   * keep their behaviour; a caller from outside the app turns it on.
+   */
+  refuseOverBudget?: boolean;
 };
 
 export type SkillTurnResult<T> = {
@@ -174,6 +185,12 @@ export async function runSkillTurn<T>(opts: SkillTurnOptions<T>): Promise<SkillT
   const entry = mounted[`/skills/${opts.skillSlug}/SKILL.md`];
   if (!entry) {
     throw new SkillTurnError(`skill "${opts.skillSlug}" is not applied to this workspace (no mounted SKILL.md)`, 'skill_not_applied');
+  }
+  if (opts.refuseOverBudget) {
+    const budget = await preflightCheck({ orgId: opts.orgId, agentSlug: agent.slug, feature: FEATURES.SKILL_TURN });
+    if (!budget.ok) {
+      throw new SkillTurnError(budgetRefusalMessage(budget), 'budget_exceeded');
+    }
   }
   const supporting = Object.entries(mounted)
     .filter(([path]) => path !== `/skills/${opts.skillSlug}/SKILL.md`)
