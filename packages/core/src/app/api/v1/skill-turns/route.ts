@@ -18,8 +18,15 @@ import { authApi, isErrorResponse, jsonError, readJsonBody } from '../_shared';
  * 1–8000 characters. `context` is at most 20 `{ title, body }` blocks, each
  * title at most 200 characters and the bodies at most 120 000 characters
  * together. `outputSchema` is a JSON Schema with `"type": "object"` at the
- * root, at most 20 000 characters as JSON, using only keywords that are
- * checked (an unsupported one is a 400). `outputInstruction` (at most 4000
+ * root (JSON Schema 2020-12), at most 20 000 characters as JSON. Every
+ * answer is checked against that schema itself, at every depth, by a JSON
+ * Schema validator: each keyword is either checked or an annotation the
+ * specification never checks (`title`, `description`, `default`,
+ * `examples`, `readOnly`, `writeOnly`, `deprecated`, `$comment`), and
+ * anything else is a 400 — an unknown keyword, any `format`, the content
+ * keywords, a keyword with no effect where it stands (`then` with no `if`),
+ * a `$ref` outside the schema, or a schema that is not valid JSON Schema.
+ * `outputInstruction` (at most 4000
  * characters) describes the fields in words. `maxAnswerRetries` (0–3) caps the
  * corrective retries an answer that does not validate gets. `timeoutMs` is
  * 1000–120000 (default 60000).
@@ -29,7 +36,7 @@ import { authApi, isErrorResponse, jsonError, readJsonBody } from '../_shared';
  * workspace's budget like any skill turn.
  *
  * Answers `{ output, toolCalls, durationMs }`. 400 for a body that fails these
- * rules or a schema that cannot be converted or would not be fully checked;
+ * rules or a schema the validator cannot use or would not fully check;
  * 409 WORKSPACE_PAUSED while the workspace is paused (no model call is made);
  * 404 when the skill is not
  * applied to the workspace, the named agent does not exist, or no agent

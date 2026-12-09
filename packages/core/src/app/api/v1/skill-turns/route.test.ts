@@ -184,7 +184,7 @@ describe('POST /api/v1/skill-turns', () => {
     const unconvertible = await call(request({ outputSchema: { type: 'object', properties: { a: { $ref: 'https://schemas.example/a.json' } } } }));
 
     expect(unconvertible.status).toBe(400);
-    expect(await unconvertible.json()).toMatchObject({ error: { message: expect.stringMatching(/cannot be converted/) } });
+    expect(await unconvertible.json()).toMatchObject({ error: { message: expect.stringMatching(/^outputSchema: cannot be used \(can't resolve reference/) } });
     expect(vi.mocked(buildChatModelForOrg)).not.toHaveBeenCalled();
   });
 
@@ -280,15 +280,49 @@ describe('POST /api/v1/skill-turns', () => {
     await expect(call(request({ timeoutMs: 1000 }))).rejects.toThrow('socket hang up');
   });
 
-  it('400s an output schema with a keyword that would not be checked, before any model call', async () => {
+  it('400s an output schema with a keyword that would not be checked, at any depth, before any model call', async () => {
     mockBearer.mockResolvedValue(token(ORG) as never);
     scriptedModel([]);
 
-    const res = await call(request({ outputSchema: { type: 'object', properties: { keys: { type: 'array', uniqueItems: true } } } }));
+    for (const outputSchema of [
+      { type: 'object', allOf: [{ properties: { keys: { type: 'array', items: { type: 'string', maxLenght: 3 } } } }] },
+      { type: 'object', properties: { when: { type: 'string', format: 'date-time' } } },
+    ]) {
+      const res = await call(request({ outputSchema }));
 
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ error: { code: 'VALIDATION_FAILED', message: expect.stringMatching(/^outputSchema: "uniqueItems" is not supported/) } });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: { code: 'VALIDATION_FAILED', message: expect.stringMatching(/^outputSchema: cannot be used \((strict mode: unknown keyword: "maxLenght"|unknown format "date-time")/) } });
+    }
+
     expect(vi.mocked(buildChatModelForOrg)).not.toHaveBeenCalled();
+  });
+
+  it('holds the answer to the keywords a converter drops: minItems with no items, a closed allOf branch', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    const outputSchema = {
+      type: 'object',
+      required: ['keys', 'item'],
+      properties: { keys: { type: 'array', minItems: 2 }, item: { type: 'object', allOf: [{ properties: { key: { type: 'string' } }, additionalProperties: false }] } },
+    };
+    const model = scriptedModel([
+      '{"keys":["a"],"item":{"key":"a"}}',
+      '{"keys":["a","b"],"item":{"key":"a","note":"x"}}',
+      '{"keys":["a","b"],"item":{"key":"a"}}',
+    ]);
+
+    const res = await call(request({ outputSchema }));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ output: { keys: ['a', 'b'], item: { key: 'a' } } });
+    // Each broken answer was sent back with the rule it broke.
+    expect(model.invoke).toHaveBeenCalledTimes(3);
+    expect(JSON.stringify(model.invoke.mock.calls[1]![0])).toContain('keys: must NOT have fewer than 2 items');
+    expect(JSON.stringify(model.invoke.mock.calls[2]![0])).toContain('item: must NOT have additional properties (\\"note\\")');
+
+    scriptedModel(['{"keys":["a"],"item":{"key":"a"}}']);
+    const refused = await call(request({ outputSchema, maxAnswerRetries: 0 }));
+
+    expect(refused.status).toBe(422);
   });
 
   it('409s while the workspace is paused, before any model call, and only that workspace', async () => {

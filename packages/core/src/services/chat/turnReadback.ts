@@ -19,6 +19,25 @@
  *     (`maxTurnDurationMs`) with none of the above — the process that ran it
  *     stopped (a restart) or could not write its end;
  *   - otherwise `answering`.
+ *
+ * Two limits, both deliberate:
+ *
+ *   - `failed` from age is provisional. The deadline it uses is the one the
+ *     in-process loop stops turns by (`seatTurnDeadlineMs`); a turn running
+ *     on the agent container or AWS's managed harness has no core-side
+ *     deadline, and which loop ran a turn is not stored (it is decided per
+ *     run from the agent's harness, the environment and the person's model
+ *     choice). Such a turn can run past the age and read `failed`, then read
+ *     `complete` once its linked end arrives: the link is read first. An
+ *     `external-worker` agent never reaches this: its turn returns a queued
+ *     receipt, which is never cut.
+ *   - Two cut turns written before the link, whose runs overlapped in one
+ *     conversation, are never paired: their runs ended in either order, so
+ *     the first unlinked end can be either turn's. Both read `answering`,
+ *     then `failed` by age.
+ *
+ * The order rule costs two queries, so it runs only when the turn has
+ * neither a linked end nor a settle mark.
  */
 
 import type { TurnStatus } from './turnStatus';

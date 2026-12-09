@@ -122,9 +122,16 @@ describe('parseSkillTurnRequest', () => {
     expect(refusal({ outputSchema: [] })).toMatch(/^outputSchema:/);
   });
 
-  it('refuses a schema zod cannot convert, rather than running against something else', () => {
-    expect(refusal({ outputSchema: { type: 'object', properties: { a: { $ref: 'https://schemas.example/a.json' } } } })).toMatch(/^outputSchema: cannot be converted/);
-    expect(refusal({ outputSchema: { type: 'object', if: { required: ['a'] }, then: { required: ['b'] } } })).toMatch(/^outputSchema: cannot be converted/);
+  it('refuses a schema the validator cannot use, rather than running against something else', () => {
+    expect(refusal({ outputSchema: { type: 'object', properties: { a: { $ref: 'https://schemas.example/a.json' } } } })).toMatch(/^outputSchema: cannot be used \(can't resolve reference/);
+    expect(refusal({ outputSchema: { type: 'object', properties: { a: { type: 'strng' } } } })).toMatch(/^outputSchema: cannot be used \(schema is invalid/);
+  });
+
+  it('holds the answer to if/then, which it once refused', () => {
+    const { outputSchema } = parsed({ outputSchema: { type: 'object', if: { required: ['a'] }, then: { required: ['b'] } } });
+
+    expect(outputSchema.safeParse({ a: 1, b: 2 }).success).toBe(true);
+    expect(outputSchema.safeParse({ a: 1 }).success).toBe(false);
   });
 });
 
@@ -145,10 +152,10 @@ describe('parseSkillTurnRequest limits', () => {
     expect(refusal({ outputSchema: withDescription(20_001 - overhead) })).toMatch(/^outputSchema: must be at most 20000 characters/);
   });
 
-  it('refuses a keyword the converter would accept and not check, naming it and where', () => {
-    const nested = { type: 'object', properties: { tags: { type: 'array', items: { type: 'string' }, uniqueItems: true } } };
+  it('refuses a keyword the validator would not check, naming it', () => {
+    const nested = { type: 'object', properties: { tags: { type: 'array', items: { type: 'string', maxLenght: 20 } } } };
 
-    expect(refusal({ outputSchema: nested })).toBe('outputSchema: "uniqueItems" is not supported (at #/properties/tags), so it would not be checked');
+    expect(refusal({ outputSchema: nested })).toBe('outputSchema: cannot be used (strict mode: unknown keyword: "maxLenght")');
   });
 
   it('never hands the turn a tool list from the body', () => {

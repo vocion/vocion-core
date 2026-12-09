@@ -14,8 +14,11 @@ import { authApi, isErrorResponse, jsonError, readIdParam } from '../../../../_s
  * `answering` (still running, including after a time limit cut the first
  * reply), `complete` or `failed`. `reply` joins the text before the cut and
  * the rest, without the cut-off notice; on `failed` it is the text written
- * before the failure. 404 when the conversation is not the caller's
- * workspace's or the turn is not one of its agent turns.
+ * before the failure. A cut turn with no recorded end, older than the
+ * longest a turn may run in this process, reads `failed`; that `failed` is
+ * provisional, because a turn on the agent container has no such deadline
+ * and reads `complete` if its end arrives later. 404 when the conversation
+ * is not the caller's workspace's or the turn is not one of its agent turns.
  * Auth: tenant API token or dashboard session.
  * @param req - The request.
  * @param ctx - Route params.
