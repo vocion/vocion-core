@@ -68,6 +68,7 @@ say what is missing rather than guessing intent.
 1. Name it on each agent that should mount it (`skills:` in the agent YAML).
 2. The agent reads it when the model judges it relevant. Where the work must happen every time, name the skill outright in the mission or automation prompt.
 3. `npm run workspace:check -- <path>` validates; `npm run workspace:apply -- <path> --project <id|slug>` writes.
+4. An app outside Vocion that needs one skill's judgement, not a conversation, calls `POST /api/v1/skill-turns` with the skill's slug, the task, its context and a JSON Schema for the answer. The skill runs as one scoped turn with no tools — it can look nothing up and write nothing — on the workspace's `skillTurn` model, and the answer comes back validated against the schema (422 when it never validates, 504 past `timeoutMs`). The turn borrows an agent's settings: the one `agentSlug` names, or else the first agent whose `skills:` names the skill — with neither, it answers 404.
 
 ## Rules
 

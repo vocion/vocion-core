@@ -81,6 +81,9 @@ const SEARCH_PARAM_READERS = new Set(['searchParams.get', 'searchParams.has']);
 /** Query parameters that are always whole numbers, whoever documented them. */
 const INTEGER_QUERY_PARAMETERS = new Set(['limit', 'offset']);
 
+/** Path parameters that name a numeric row id. */
+const INTEGER_PATH_PARAMETERS = new Set(['id', 'runId', 'ruleId', 'turnId']);
+
 /** The header a handler reads when it is willing to run with no body at all. */
 const CONTENT_LENGTH_HEADER = 'content-length';
 
@@ -488,7 +491,7 @@ function pathParametersFrom(apiPath: string): DocumentedParameter[] {
     in: 'path' as const,
     required: true,
     description: `The ${match[1]} from the URL.`,
-    schema: { type: match[1] === 'id' || match[1] === 'runId' || match[1] === 'ruleId' ? 'integer' as const : 'string' as const },
+    schema: { type: INTEGER_PATH_PARAMETERS.has(match[1]!) ? 'integer' as const : 'string' as const },
   }));
 }
 
@@ -742,6 +745,7 @@ function describeStatus(status: number): string {
     409: 'The record is in a state that does not allow this.',
     422: 'The request was understood but could not be processed.',
     500: 'Something failed on our side.',
+    504: 'The work did not finish within its time limit.',
   };
   return wording[status] ?? 'Error.';
 }

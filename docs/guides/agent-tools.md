@@ -179,7 +179,11 @@ one sentence of reason — `conversationId` to continue with, `turnId`, `traceId
 the agent filed for a person, with ids, statuses and inbox links) and `url`. Pass `agent_slug` to
 skip the router, `conversation_id` to continue a thread (its agent answers, no routing), `title` to
 name a new one. A turn longer than `VOCION_CHAT_TURN_LIMIT_MS` (120s) returns what was said so far
-with `truncated: true`; the rest lands in the conversation when the turn finishes. `list_agents` is
+with `truncated: true`; the rest lands in the conversation when the turn finishes. Read the whole
+turn back with `GET /api/v1/conversations/:conversationId/turns/:turnId`: `status` is `answering`
+until it ends, then `complete` or `failed`, and `reply` joins both halves without the cut-off notice.
+A turn that ends without adding any text after the cut writes no second row and keeps reading
+`answering`, so a caller polling it should stop on its own clock. `list_agents` is
 the roster the router chooses from — slug, name, `handles`, `initiative`, suggestions, `lead`.
 
 ### Deciding what waits on a person

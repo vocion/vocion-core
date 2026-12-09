@@ -1,0 +1,82 @@
+import { NextResponse } from 'next/server';
+import { runSkillTurn, SKILL_TURN_DEFAULT_TIMEOUT_MS } from '@/services/agents/skillTurn';
+import { parseSkillTurnRequest, skillTurnFailureKind } from '@/services/agents/skillTurnRequest';
+import { authApi, isErrorResponse, jsonError, readJsonBody } from '../_shared';
+
+/**
+ * POST /api/v1/skill-turns  { skillSlug, task, outputSchema, outputInstruction }
+ *
+ * Run one workspace skill as a single scoped model turn and get its answer
+ * back as JSON that satisfies the schema you sent: judgement from a skill,
+ * without a conversation or a mission around it.
+ *
+ * Body: `{ skillSlug, agentSlug?, task, context?, outputSchema,
+ * outputInstruction, maxAnswerRetries?, timeoutMs? }`. `skillSlug` names a
+ * skill of the caller's workspace. `agentSlug` names the agent whose settings
+ * the turn borrows; absent, the first agent that mounts the skill. `task` is
+ * 1–8000 characters. `context` is a list of `{ title, body }` blocks, the
+ * bodies at most 120 000 characters together. `outputSchema` is a JSON Schema
+ * with `"type": "object"` at the root. `outputInstruction` (at most 4000
+ * characters) describes the fields in words. `maxAnswerRetries` (0–3) caps the
+ * corrective retries an answer that does not validate gets. `timeoutMs` is
+ * 1000–120000 (default 60000).
+ *
+ * The turn has no tools: it can look nothing up and write nothing. Its model
+ * is the workspace's `skillTurn` role, and what it spends is charged to the
+ * workspace's budget like any skill turn.
+ *
+ * Answers `{ output, toolCalls, durationMs }`. 400 for a body that fails these
+ * rules or a schema that cannot be converted; 404 when the skill is not
+ * applied to the workspace, the named agent does not exist, or no agent
+ * mounts the skill; 422 when the model's answer never satisfied the schema;
+ * 504 when the turn ran past `timeoutMs`.
+ * Auth: tenant API token or dashboard session.
+ * @param req - The request.
+ */
+export async function POST(req: Request) {
+  const caller = await authApi(req);
+  if (isErrorResponse(caller)) {
+    return caller;
+  }
+  const body = await readJsonBody(req);
+  if (isErrorResponse(body)) {
+    return body;
+  }
+  const parsed = parseSkillTurnRequest({
+    skillSlug: body.skillSlug,
+    agentSlug: body.agentSlug,
+    task: body.task,
+    context: body.context,
+    outputSchema: body.outputSchema,
+    outputInstruction: body.outputInstruction,
+    maxAnswerRetries: body.maxAnswerRetries,
+    timeoutMs: body.timeoutMs,
+  });
+  if (!parsed.ok) {
+    return jsonError('VALIDATION_FAILED', parsed.message, 400);
+  }
+
+  const timeoutMs = parsed.request.timeoutMs ?? SKILL_TURN_DEFAULT_TIMEOUT_MS;
+  const started = Date.now();
+  try {
+    const { output, toolCalls, durationMs } = await runSkillTurn({
+      ...parsed.request,
+      orgId: caller.orgId,
+      toolAllowlist: [],
+      userId: caller.actorId,
+    });
+    return NextResponse.json({ output, toolCalls, durationMs });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    switch (skillTurnFailureKind(error, Date.now() - started >= timeoutMs)) {
+      case 'not_found':
+        return jsonError('NOT_FOUND', message, 404);
+      case 'answer_invalid':
+        return jsonError('ANSWER_INVALID', message, 422);
+      case 'timeout':
+        return jsonError('TIMEOUT', `The skill turn did not finish within ${timeoutMs} ms.`, 504);
+      default:
+        throw error;
+    }
+  }
+}

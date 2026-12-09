@@ -192,7 +192,7 @@ describe('runSkillTurn', () => {
       }),
       outputInstruction: 'body: string.',
       maxAnswerRetries: 1,
-    })).rejects.toThrow(/"Curious about" is banned/);
+    })).rejects.toMatchObject({ reason: 'answer_invalid', message: expect.stringMatching(/"Curious about" is banned/) });
 
     // One answer, one corrective retry, then stop — the third scripted
     // response is never asked for.
@@ -253,6 +253,13 @@ describe('runSkillTurn', () => {
       outputSchema: z.object({}),
       outputInstruction: 'x',
     })).rejects.toThrow(SkillTurnError);
+    await expect(runSkillTurn({
+      orgId: ORG,
+      skillSlug: 'regenerate-sequence-copy',
+      task: 'x',
+      outputSchema: z.object({}),
+      outputInstruction: 'x',
+    })).rejects.toMatchObject({ reason: 'skill_not_applied' });
   });
 
   it('refuses when no agent mounts the skill (no belt to borrow)', async () => {
@@ -265,6 +272,6 @@ describe('runSkillTurn', () => {
       task: 'x',
       outputSchema: z.object({}),
       outputInstruction: 'x',
-    })).rejects.toThrow(/no agent mounts/);
+    })).rejects.toMatchObject({ reason: 'no_agent_mounts_skill', message: expect.stringMatching(/no agent mounts/) });
   });
 });
