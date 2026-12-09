@@ -7,15 +7,16 @@
  * mapping are unit-tested on their own and the route stays a thin caller.
  *
  * The caller states the answer's shape as JSON Schema, because a client in
- * another language cannot hand over a zod type. It is converted with zod's own
- * `fromJSONSchema`; a schema zod cannot represent, or would accept and not
- * fully check (`jsonSchemaSupport.ts`), is the caller's error (400), never a
- * turn that runs and then validates against something else.
+ * another language cannot hand over a zod type. Every answer is checked
+ * against that schema itself by a JSON Schema validator
+ * (`jsonSchemaSupport.ts`); a schema with a keyword the validator would not
+ * check, or that is not valid JSON Schema, is the caller's error (400), never
+ * a turn that runs and then validates against something less.
  */
 
 import type { SkillTurnOptions } from './skillTurn';
 import { z } from 'zod';
-import { uncheckedSchemaPart } from './jsonSchemaSupport';
+import { compileOutputSchema } from './jsonSchemaSupport';
 import { SkillTurnError } from './skillTurn';
 
 /** The bounds a request is held to. */
@@ -83,15 +84,9 @@ export function parseSkillTurnRequest(body: SkillTurnBody): { ok: true; request:
     };
   }
   const value = parsed.data;
-  const unchecked = uncheckedSchemaPart(value.outputSchema);
-  if (unchecked) {
-    return { ok: false, message: `outputSchema: ${unchecked}` };
-  }
-  let outputSchema: z.ZodType<unknown>;
-  try {
-    outputSchema = z.fromJSONSchema(value.outputSchema);
-  } catch (error) {
-    return { ok: false, message: `outputSchema: cannot be converted (${error instanceof Error ? error.message : String(error)})` };
+  const compiled = compileOutputSchema(value.outputSchema);
+  if (!compiled.ok) {
+    return { ok: false, message: `outputSchema: ${compiled.message}` };
   }
   return {
     ok: true,
@@ -100,7 +95,7 @@ export function parseSkillTurnRequest(body: SkillTurnBody): { ok: true; request:
       ...(value.agentSlug ? { agentSlug: value.agentSlug.trim() } : {}),
       task: value.task,
       ...(value.context ? { context: value.context } : {}),
-      outputSchema,
+      outputSchema: compiled.type,
       outputInstruction: value.outputInstruction,
       ...(value.maxAnswerRetries !== null && value.maxAnswerRetries !== undefined ? { maxAnswerRetries: value.maxAnswerRetries } : {}),
       ...(value.timeoutMs !== null && value.timeoutMs !== undefined ? { timeoutMs: value.timeoutMs } : {}),

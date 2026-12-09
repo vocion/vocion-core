@@ -185,8 +185,12 @@ until it ends, then `complete` or `failed`, and `reply` joins both halves withou
 The row that ends a cut turn names it, and a turn that ends with nothing more to say is marked
 settled (`complete` with the text it had). A cut turn with neither, older than the longest a turn may
 run (`VOCION_TURN_DEADLINE_MS` or a seat's thirty-minute cap, whichever is longer), reads `failed`:
-the process running it stopped. Turns cut before that link existed are paired by order, and only
-when no other cut turn of the conversation could own the row. A 404 for a turn that is not the
+the process running it stopped. Treat that `failed` as provisional: the deadline is the in-process
+loop's, a turn on the agent container (`agentcore-container`, `aws-managed-harness`) has none in
+core, and which loop ran a turn is not stored, so a long one can read `failed` and later `complete`
+when its end arrives. Turns cut before that link existed are paired by order, and only when no other
+cut turn of the conversation could own the row; two such turns whose runs overlapped are never
+paired (either could have ended first) and read `failed` by age. A 404 for a turn that is not the
 caller's comes in the API's error envelope. `list_agents` is
 the roster the router chooses from — slug, name, `handles`, `initiative`, suggestions, `lead`.
 

@@ -421,4 +421,41 @@ describe('GET /api/v1/conversations/:id/turns/:turnId', () => {
 
     expect(await read(conv, turnId)).toMatchObject({ status: 'complete', reply: 'Food: checking.\n\nFood: one.' });
   });
+
+  it('never pairs two pre-link cut turns whose runs overlapped, even once both ends exist', async () => {
+    // Both runs were going at once, so either could have written the first end.
+    const conv = await conversation();
+    const first = await message(conv, { content: `Music: two events.\n\n${NOTICE}`, status: 'truncated', minutesAgo: 40 });
+    await message(conv, { role: 'user', content: 'And Food?', minutesAgo: 39 });
+    const second = await message(conv, { content: `Food: checking.\n\n${NOTICE}`, status: 'truncated', minutesAgo: 38 });
+    await message(conv, { content: 'Food: one.', status: 'continued', minutesAgo: 37 });
+    await message(conv, { content: 'Music: and one more.', status: 'continued', minutesAgo: 36 });
+
+    expect(await read(conv, first)).toEqual({ conversationId: conv, turnId: first, status: 'failed', reply: 'Music: two events.' });
+    expect(await read(conv, second)).toEqual({ conversationId: conv, turnId: second, status: 'failed', reply: 'Food: checking.' });
+  });
+
+  it('runs the order rule only for a cut turn with neither a linked end nor a settle mark', async () => {
+    const conv = await conversation();
+    const linked = await message(conv, { content: `Music: two events.\n\n${NOTICE}`, status: 'truncated' });
+    await message(conv, { content: 'Music: one more.', status: 'continued', continues: linked });
+    const settled = await message(conv, { content: `Art: none.\n\n${NOTICE}`, status: 'truncated', settled: true });
+    const open = await message(conv, { content: `Food: checking.\n\n${NOTICE}`, status: 'truncated' });
+    const selects = vi.spyOn(db, 'select');
+    const queriesFor = async (turnId: number) => {
+      selects.mockClear();
+      await read(conv, turnId);
+      return selects.mock.calls.length;
+    };
+
+    const forLinked = await queriesFor(linked);
+    const forSettled = await queriesFor(settled);
+    const forOpen = await queriesFor(open);
+    selects.mockRestore();
+
+    // The order rule builds three selects: the earlier tally, the next row,
+    // and the "already ended" subquery both of them use.
+    expect(forSettled).toBe(forLinked);
+    expect(forOpen).toBe(forLinked + 3);
+  });
 });
