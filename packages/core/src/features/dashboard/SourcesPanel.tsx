@@ -1050,8 +1050,8 @@ function ConnectCredentialDialog({ source, name, returnTo, onClose, onConnected 
   // back once Save is enabled again.
   const submitRef = useRef<HTMLButtonElement>(null);
   const returnFocusToSubmitRef = useRef(false);
-  // Whether the refusal on screen was of a save that carried edits, which
-  // Cancel edit drops along with the edits.
+  // Whether the error on screen came from a save that carried edits, refused
+  // or failed on the way, which Cancel edit drops along with the edits.
   const refusedSaveCarriedEditsRef = useRef(false);
   useEffect(() => {
     if (!submitting && error !== null && returnFocusToSubmitRef.current) {
@@ -1177,6 +1177,9 @@ function ConnectCredentialDialog({ source, name, returnTo, onClose, onConnected 
     setSubmitting(true);
     setError(null);
     returnFocusToSubmitRef.current = true;
+    // Set before the request, so any error this save leaves on screen, a
+    // refusal or a failed request alike, is marked for what it carried.
+    refusedSaveCarriedEditsRef.current = usingStored && savingEdit;
     try {
       // Editing sends only the fields that changed (empty means clear); the
       // server keeps every other field.
@@ -1190,7 +1193,6 @@ function ConnectCredentialDialog({ source, name, returnTo, onClose, onConnected 
       });
       const data = await res.json();
       if (!res.ok) {
-        refusedSaveCarriedEditsRef.current = usingStored && savingEdit;
         setError(data.error ?? 'Failed to store credential');
         return;
       }

@@ -103,6 +103,17 @@ export function RevealedCredentialValues({
 }
 
 /**
+ * The Show button's words: what it does, or that the values are coming. The
+ * words stay the same once the values are on screen, because the button's
+ * `aria-expanded` already says that: "Hide values, expanded" contradicted
+ * itself to a screen reader.
+ * @param busy - The values are being fetched.
+ */
+function showLabelFor(busy: boolean): string {
+  return busy ? 'Showing values…' : 'Show values';
+}
+
+/**
  * Show and Hide for one stored credential, outside the API credentials table:
  * the source credential dialog uses it for the credential it has picked.
  *
@@ -115,18 +126,6 @@ export function RevealedCredentialValues({
  * @param props.tokenId - The credential to show.
  * @param props.fields - The platform's fields, for labelling each value.
  */
-/**
- * The Show button's words: what a click does, or that the values are coming.
- * @param busy - The values are being fetched.
- * @param shown - The values are on screen.
- */
-function showLabelFor(busy: boolean, shown: boolean): string {
-  if (busy) {
-    return 'Showing values…';
-  }
-  return shown ? 'Hide values' : 'Show values';
-}
-
 export function StoredCredentialShow({ tokenId, fields }: { tokenId: string; fields: RevealField[] }) {
   const [values, setValues] = useState<Record<string, string> | null>(null);
   const [busy, setBusy] = useState(false);
@@ -169,7 +168,7 @@ export function StoredCredentialShow({ tokenId, fields }: { tokenId: string; fie
         onClick={toggle}
       >
         {values ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-        {showLabelFor(busy, values !== null)}
+        {showLabelFor(busy)}
       </Button>
       {values ? <RevealedCredentialValues fields={fields} values={values} /> : null}
       {error ? <p role="alert" className="font-sans text-destructive">{error}</p> : null}

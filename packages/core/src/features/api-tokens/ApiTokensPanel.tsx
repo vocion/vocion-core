@@ -578,9 +578,9 @@ function EditCredentialForm({ token, platform, onSaved, onCancel }: {
     }
   }, [saving, error]);
   useEffect(() => {
-    // A refused load offers no fields and says to cancel. Focus is still on
-    // the row's Edit, above the table's later rows: take it to Cancel, unless
-    // the admin has moved on while it loaded.
+    // A refused load offers no fields, and Cancel is the way out. Focus is
+    // still on the row's Edit, above the table's later rows: take it to
+    // Cancel, unless the admin has moved on while it loaded.
     if (load.status === 'refused' && focusIsWaitingForFields(document.activeElement)) {
       cancelRef.current?.focus();
     }

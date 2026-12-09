@@ -2,7 +2,7 @@ import { NextIntlClientProvider } from 'next-intl';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render as renderBare } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
-import { Toaster } from '@/components/ui/toast';
+import { __resetToasts, __toasts, Toaster } from '@/components/ui/toast';
 import messages from '@/locales/en.json';
 import { describeSyncResult, initialCredentialChoice, parseStrapiCollections, SourcesPanel } from './SourcesPanel';
 
@@ -25,6 +25,9 @@ vi.mock('@/libs/Orpc', () => ({
 }));
 
 beforeEach(() => {
+  // The toast store outlives a test; a toast one test raised must not count
+  // in the next.
+  __resetToasts();
   revealPlatformKey.mockReset();
   addConnector.mockReset();
   addConnector.mockResolvedValue({ ok: true, sourceId: 1 });
@@ -201,6 +204,8 @@ function stubSourcesApi(
     connect?: Record<string, unknown>;
     /** The error a credential save answers with, when it is refused. */
     credentialRejection?: string;
+    /** A credential save never reaches the server, as when the network drops. */
+    credentialSaveFails?: boolean;
     /** Leave the field list out of the credential read, as a server that could not describe it does. */
     omitFields?: boolean;
   } = {},
@@ -270,6 +275,9 @@ function stubSourcesApi(
     }
     if (/^\/rpc\/sources\/\d+\/credentials$/.test(url) && init?.method === 'POST') {
       posts.push({ url, body: JSON.parse(String(init.body)) });
+      if (options.credentialSaveFails) {
+        throw new TypeError('Failed to fetch');
+      }
       return options.credentialRejection === undefined
         ? new Response(JSON.stringify({ credentialId: 'cred-1' }), { status: 200 })
         : new Response(JSON.stringify({ error: options.credentialRejection }), { status: 400 });
@@ -1410,6 +1418,28 @@ describe('editing the picked credential in the connect dialog', () => {
     await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('drops the error of an edit save that never reached the server once the edit is cancelled', async () => {
+    revealPlatformKey.mockResolvedValue({ status: 'ok', values: PROD_VALUES });
+    stubSourcesApi(CONNECTORS, [enumerated(['events'])], {
+      sources: [{ ...sourceRow(null), credentialConnected: false }],
+      available: TWO_STORED,
+      credentialSaveFails: true,
+    });
+    renderPanel();
+    await page.getByRole('button', { name: 'Connect Strapi', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit this credential' }).click();
+    await userEvent.fill(page.getByLabelText('API token', { exact: true }), 'prod-token-cccc');
+    await page.getByRole('button', { name: 'Save changes and connect' }).click();
+
+    await expect.element(page.getByRole('alert')).toHaveTextContent('Failed to fetch');
+
+    // The failed save carried the edit, the same as a refused one: dropping
+    // the edit drops its error.
+    await page.getByRole('button', { name: 'Cancel edit' }).click();
+
+    await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('drops a refused save\'s sentence when another credential is picked', async () => {
     revealPlatformKey.mockResolvedValue({ status: 'ok', values: PROD_VALUES });
     stubSourcesApi(CONNECTORS, [enumerated(['events'])], {
@@ -1458,8 +1488,10 @@ describe('editing the picked credential in the connect dialog', () => {
 
     answer({ status: 'ok', values: PROD_VALUES });
 
-    await expect.element(page.getByRole('button', { name: 'Hide values' })).toHaveFocus();
-    await expect.element(page.getByRole('button', { name: 'Hide values' })).toHaveAttribute('aria-expanded', 'true');
+    // The words stay "Show values": aria-expanded says the values are out, and
+    // "Hide values, expanded" contradicted itself to a screen reader.
+    await expect.element(page.getByRole('button', { name: 'Show values' })).toHaveFocus();
+    await expect.element(page.getByRole('button', { name: 'Show values' })).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('says the credential was updated when the dialog saves an edit', async () => {
@@ -1480,6 +1512,44 @@ describe('editing the picked credential in the connect dialog', () => {
     await page.getByRole('button', { name: 'Save changes and connect' }).click();
 
     await expect.element(page.getByText('Credential updated')).toBeVisible();
+  });
+
+  it('says nothing about an update when the dialog only links a stored credential, which changed nothing', async () => {
+    const posts = stubSourcesApi(CONNECTORS, [enumerated(['events'])], {
+      sources: [{ ...sourceRow(null), credentialConnected: false }],
+      available: TWO_STORED,
+    });
+    renderPanel();
+    await page.getByRole('button', { name: 'Connect Strapi', exact: true }).click();
+    await page.getByRole('button', { name: 'Use this credential' }).click();
+
+    await vi.waitFor(() => expect(posts.filter(post => post.url === '/rpc/sources/1/credentials')).toHaveLength(1));
+
+    // The dialog closes after any toast is raised, so by now one would be in
+    // the store. Read the store, not the screen: a toast on screen lapses on a
+    // timer, and a check for its absence would pass once it had.
+    await expect.element(page.getByRole('button', { name: 'Use this credential' })).not.toBeInTheDocument();
+
+    expect(__toasts().map(raised => raised.title)).not.toContain('Credential updated');
+  });
+
+  it('says nothing about an update when the dialog stores a new credential, which updated none', async () => {
+    const posts = stubSourcesApi(CONNECTORS, [enumerated(['events'])], {
+      sources: [{ ...sourceRow(null), credentialConnected: false }],
+      available: TWO_STORED,
+    });
+    renderPanel();
+    await page.getByRole('button', { name: 'Connect Strapi', exact: true }).click();
+    await page.getByRole('radio', { name: 'Add a new credential' }).click();
+    await userEvent.fill(page.getByLabelText('Instance URL'), 'https://cms.staging.example');
+    await userEvent.fill(page.getByLabelText('API token', { exact: true }), 'staging-token');
+    await page.getByRole('button', { name: 'Save credential' }).click();
+
+    await vi.waitFor(() => expect(posts.filter(post => post.url === '/rpc/sources/1/credentials')).toHaveLength(1));
+
+    await expect.element(page.getByRole('button', { name: 'Save credential' })).not.toBeInTheDocument();
+
+    expect(__toasts().map(raised => raised.title)).not.toContain('Credential updated');
   });
 
   it('keeps a refused link on screen after Cancel edit, since the next Save links the same credential', async () => {

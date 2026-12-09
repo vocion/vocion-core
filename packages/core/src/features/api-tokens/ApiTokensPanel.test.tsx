@@ -507,15 +507,17 @@ const ZENDESK_ROW = tokenRow({ id: 'tok-zd', name: 'Zendesk — Northwind', plat
 const ZENDESK_STORED = { subdomain: 'northwind', clientSecret: 'zd-oauth-secret-1111', conversationsAppId: 'app_5f2c1e' };
 
 /**
- * A promise held open until the test answers it, for a call whose timing the
- * test controls.
+ * A promise held open until the test answers or refuses it, for a call whose
+ * timing the test controls.
  */
-function heldAnswer(): { promise: Promise<unknown>; answer: (value: unknown) => void } {
+function heldAnswer(): { promise: Promise<unknown>; answer: (value: unknown) => void; refuse: (reason: unknown) => void } {
   let answer: (value: unknown) => void = () => {};
-  const promise = new Promise((resolve) => {
+  let refuse: (reason: unknown) => void = () => {};
+  const promise = new Promise((resolve, reject) => {
     answer = resolve;
+    refuse = reject;
   });
-  return { promise, answer };
+  return { promise, answer, refuse };
 }
 
 /** Render the Zendesk row and open its edit form. */
@@ -733,6 +735,19 @@ describe('editing a connector credential in place', () => {
     reveal.answer({ status: 'ok', values: ZENDESK_STORED });
 
     await expect.element(page.getByLabelText('Subdomain')).toHaveValue('northwind');
+    await expect.element(page.getByRole('button', { name: 'Revoke' })).toHaveFocus();
+  });
+
+  it('leaves focus where the admin moved it when the stored values are refused late', async () => {
+    const reveal = heldAnswer();
+    revealPlatformKey.mockReturnValueOnce(reveal.promise);
+    await openZendeskEdit();
+    // While the values load, the admin moves on to another control.
+    page.getByRole('button', { name: 'Revoke' }).element().focus();
+
+    reveal.refuse(new TypeError('Failed to fetch'));
+
+    await expect.element(page.getByRole('alert')).toHaveTextContent('Cancel the edit, then open it again to retry.');
     await expect.element(page.getByRole('button', { name: 'Revoke' })).toHaveFocus();
   });
 
