@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { runSkillTurn, SKILL_TURN_DEFAULT_TIMEOUT_MS } from '@/services/agents/skillTurn';
-import { boundedMessage, parseSkillTurnRequest, SKILL_TURN_LIMITS, skillTurnFailureKind } from '@/services/agents/skillTurnRequest';
+import { boundedMessage, lazyOutputSchema, readSkillTurnRequest, SKILL_TURN_LIMITS, skillTurnFailureKind } from '@/services/agents/skillTurnRequest';
 import { assertWorkspaceRunning, WorkspacePausedError } from '@/services/workspacePause';
 import { authApi, isErrorResponse, jsonError, readJsonBodyWithin } from '../_shared';
 
@@ -65,6 +65,15 @@ import { authApi, isErrorResponse, jsonError, readJsonBodyWithin } from '../_sha
  * broken rule); 504 when a model call was cut off at `timeoutMs`. Every 4xx
  * message is at most 500 characters and quotes at most 100 characters of
  * anything the caller sent.
+ *
+ * The checks run cheapest first, and when a request has two faults the
+ * first in this order answers: 401 or 429 (credentials and rate limits);
+ * 413 size; 400 for the body and every bounded rule (sizes, slugs, the
+ * schema's length and subset walk); 409 paused; 404 agent, then skill; 400 for a schema the validator refuses when
+ * it compiles it; 402 budget; then the model's 422 or 504. So a schema that
+ * passes the subset walk but fails to compile, sent while the workspace is
+ * paused or naming a missing skill, is answered 409 or 404: the compile is
+ * the costliest check before the model and runs only for a turn that can run.
  * Auth: tenant API token or dashboard session.
  * @param req - The request.
  */
@@ -77,7 +86,7 @@ export async function POST(req: Request) {
   if (isErrorResponse(body)) {
     return body;
   }
-  const parsed = parseSkillTurnRequest({
+  const parsed = readSkillTurnRequest({
     skillSlug: body.skillSlug,
     agentSlug: body.agentSlug,
     task: body.task,
@@ -98,6 +107,9 @@ export async function POST(req: Request) {
     await assertWorkspaceRunning(caller.orgId, 'skill_turn');
     const { output, toolCalls, durationMs } = await runSkillTurn({
       ...parsed.request,
+      // Compiled inside the turn, once the agent and skill are found: a turn
+      // that cannot run never pays for the compile.
+      outputSchema: lazyOutputSchema(parsed.request.outputSchema),
       orgId: caller.orgId,
       toolAllowlist: [],
       userId: caller.actorId,
@@ -113,6 +125,8 @@ export async function POST(req: Request) {
     }
     const message = boundedMessage(error instanceof Error ? error.message : String(error));
     switch (skillTurnFailureKind(error)) {
+      case 'invalid_request':
+        return jsonError('VALIDATION_FAILED', message, 400);
       case 'not_found':
         return jsonError('NOT_FOUND', message, 404);
       case 'budget_exceeded':

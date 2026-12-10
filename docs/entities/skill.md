@@ -82,7 +82,7 @@ say what is missing rather than guessing intent.
 
    | Field | Limit |
    |---|---|
-   | The body as sent | 512 KB (524 288 bytes), counted as it arrives whatever `Content-Length` says; over it is a 413 `PAYLOAD_TOO_LARGE`, nothing parsed |
+   | The body as sent | 512 KB (524 288 bytes), counted as it arrives whatever `Content-Length` says; over it is a 413 `PAYLOAD_TOO_LARGE`, nothing parsed. The route copies the body into one buffer of at most 512 KB however it is chunked (twice that for the moment the buffer grows), and the proxy matcher leaves the route out, so Next does not buffer the body before the route reads it |
    | `skillSlug`, `agentSlug` | 100 characters, a workspace slug (lowercase, starting with a letter; letters, digits, dashes, underscores) |
    | `task` | 1–8 000 characters |
    | `outputInstruction` | 1–4 000 characters |
@@ -91,6 +91,10 @@ say what is missing rather than guessing intent.
    | `timeoutMs` | 1 000–120 000 (default 60 000) |
 
    A batch of 20 items with 600-character descriptions plus 40 categories with 300-character descriptions is about 24 000 characters of context. Every field at its limit in three-byte UTF-8 characters still fits in the 512 KB body. A 400 names at most five problems; every 4xx message is at most 500 characters and quotes at most 100 characters of anything the caller sent. The turn borrows an agent's settings: the one `agentSlug` names, or else the first agent whose `skills:` names the skill — with neither, it answers 404.
+
+   **Order of the checks.** Cheapest first, and when a request has two faults the first in this order answers: 401 or 429 (credentials and the rate limits every `/api/v1` route shares); 413 size; 400 for the body and every limit above (including the schema's subset walk); 409 paused; 404 agent, then skill; 400 for a schema the validator refuses when it compiles it; 402 budget; then the model's 422 or 504. The compile (a median of about 10 ms, up to about 50 ms, for the largest schema accepted) therefore runs only for a turn that can run.
+
+   **Cost the limits still allow.** Checking one answer of 32 000 characters against a schema with about 900 `maxLength` rules takes up to about 70 ms, on every attempt (`maxAnswerRetries` + 1). One token sending in-limit requests at the per-caller rate limit can keep roughly a fifth of a core busy; the route has the same rate-limit-only protection as the other `/api/v1` routes, with no separate concurrency cap.
 
 ## Rules
 

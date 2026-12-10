@@ -245,14 +245,23 @@ export async function readJsonBody(req: Request): Promise<Record<string, unknown
   }
 }
 
+/** What {@link readJsonBodyWithin} first sets aside when the request states no length; it doubles as the body arrives. */
+const BODY_BUFFER_START_BYTES = 16 * 1024;
+
 /**
  * Parse a request body as a JSON object of at most `maxBytes` bytes, or
  * return the error body to send back: 413 over the limit, 400 when it is not
  * JSON or not an object.
  *
  * The limit holds whatever the client says: a `Content-Length` over it is
- * refused unread, and the body is counted as it streams in and abandoned the
- * moment it passes the limit, so a missing or false header buys nothing.
+ * refused unread, and the body is counted as it streams in and the read
+ * stopped at the first chunk that passes the limit, so a missing or false
+ * header buys nothing. Each chunk is copied into one buffer of at most
+ * `maxBytes` and not kept, so this reader holds at most the limit (twice it
+ * for the moment the buffer grows) however the body is cut up; a body sent a
+ * byte at a time once cost a chunk object per byte. It bounds this reader only: whatever the framework
+ * buffers before the handler runs (Next clones the body of every request the
+ * proxy matcher covers) is outside it — see `config.matcher` in `proxy.ts`.
  * Nothing in the answer quotes the body.
  * @param req - The request.
  * @param maxBytes - The most bytes the body may have.
@@ -263,7 +272,9 @@ export async function readJsonBodyWithin(req: Request, maxBytes: number): Promis
   if (Number.isFinite(declared) && declared > maxBytes) {
     return tooLarge();
   }
-  const chunks: Uint8Array[] = [];
+  // Sized from the header when there is one; a header that lied short only
+  // costs a regrowth, never more than the limit.
+  let buffer = new Uint8Array(Math.min(maxBytes, Number.isFinite(declared) && declared > 0 ? declared : BODY_BUFFER_START_BYTES));
   let total = 0;
   if (req.body) {
     const reader = req.body.getReader();
@@ -272,23 +283,22 @@ export async function readJsonBodyWithin(req: Request, maxBytes: number): Promis
       if (done) {
         break;
       }
-      total += value.byteLength;
-      if (total > maxBytes) {
+      if (total + value.byteLength > maxBytes) {
         await reader.cancel().catch(() => {});
         return tooLarge();
       }
-      chunks.push(value);
+      if (total + value.byteLength > buffer.byteLength) {
+        const grown = new Uint8Array(Math.min(maxBytes, Math.max(total + value.byteLength, buffer.byteLength * 2)));
+        grown.set(buffer.subarray(0, total));
+        buffer = grown;
+      }
+      buffer.set(value, total);
+      total += value.byteLength;
     }
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
   }
   let body: unknown;
   try {
-    body = JSON.parse(new TextDecoder().decode(bytes));
+    body = JSON.parse(new TextDecoder().decode(buffer.subarray(0, total)));
   } catch (error) {
     // The error's name only, as `readJsonBody`: a parse error quotes the body.
     console.error('[api/v1] request body was not valid JSON', { errorName: error instanceof Error ? error.name : 'unknown' });

@@ -15,7 +15,7 @@ vi.mock('./services/ProjectService', () => ({ resolveProjectForUser: vi.fn(), ac
 
 const { auth } = await import('./libs/Auth');
 const { activeWorkspaceForUser, resolveProjectForUser } = await import('./services/ProjectService');
-const proxy = (await import('./proxy')).default;
+const { config: proxyConfig, default: proxy } = await import('./proxy');
 
 const mockAuth = vi.mocked(auth);
 const mockResolve = vi.mocked(resolveProjectForUser);
@@ -225,6 +225,25 @@ describe('a bare /dashboard/… URL', () => {
     expect(res.headers.get('location')).toBeNull();
     expect(res.headers.get('x-i18n')).toBeNull();
     expect(mockAuth).not.toHaveBeenCalled();
+  });
+});
+
+describe('the matcher', () => {
+  // Read as a plain regular expression, which is what its one group is: the
+  // routes it leaves out are never run through the proxy, so Next never
+  // buffers their bodies first.
+  const matched = (path: string) => new RegExp(`^${proxyConfig.matcher[0]}$`).test(path);
+
+  it('leaves out the routes that read their own body against their own limit', () => {
+    expect(matched('/api/v1/skill-turns')).toBe(false);
+    expect(matched('/api/v1/artifacts/video')).toBe(false);
+    expect(matched('/api/chat/attachments')).toBe(false);
+  });
+
+  it('still covers pages and the other API routes', () => {
+    expect(matched('/dashboard')).toBe(true);
+    expect(matched('/api/v1/records')).toBe(true);
+    expect(matched('/api/v1/conversations/1/turns/2')).toBe(true);
   });
 });
 

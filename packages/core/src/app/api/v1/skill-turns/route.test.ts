@@ -13,6 +13,11 @@ vi.mock('@/libs/Auth', () => ({ clerkAuth: vi.fn() }));
 vi.mock('@/services/playbooks/mount', () => ({ mountSkills: vi.fn() }));
 vi.mock('@/services/agents/tools/registry', () => ({ buildDomainTools: vi.fn(() => []) }));
 vi.mock('@/libs/llm', () => ({ buildChatModelForOrg: vi.fn() }));
+// The real compile, counted: a turn that cannot run must never pay for it.
+vi.mock('@/services/agents/jsonSchemaSupport', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/services/agents/jsonSchemaSupport')>();
+  return { ...actual, compileOutputSchema: vi.fn(actual.compileOutputSchema) };
+});
 
 const { db } = await import('@/libs/DB');
 const { eq } = await import('drizzle-orm');
@@ -23,6 +28,7 @@ const { clerkAuth } = await import('@/libs/Auth');
 const { mountSkills } = await import('@/services/playbooks/mount');
 const { buildDomainTools } = await import('@/services/agents/tools/registry');
 const { buildChatModelForOrg } = await import('@/libs/llm');
+const { compileOutputSchema } = await import('@/services/agents/jsonSchemaSupport');
 const { logger } = await import('@/libs/Logger');
 const { POST } = await import('./route');
 
@@ -514,6 +520,71 @@ describe('POST /api/v1/skill-turns', () => {
     await db.update(projectSchema).set({ pausedAt: new Date('2026-12-01T09:00:00Z'), pausedBy: 'token:t9' }).where(eq(projectSchema.id, OTHER_ORG));
 
     expect((await call(request())).status).toBe(200);
+  });
+
+  describe('the order of the checks', () => {
+    /** A schema near the 20 000-character limit with 500-odd `oneOf` branches: the costliest compile the route accepts. */
+    function maximalSchema() {
+      const branches: unknown[] = [];
+      const schema = { type: 'object', oneOf: branches };
+      for (let i = 0; JSON.stringify(schema).length < 19_950; i++) {
+        branches.push({ required: [`p${i}`], properties: { [`p${i}`]: { const: i } } });
+      }
+      return schema;
+    }
+    /** Passes the bounded subset walk; only the validator's own compile refuses it. */
+    const UNCOMPILABLE = { type: 'object', properties: { a: { type: 'strng' } } };
+
+    it('never compiles the schema for a turn that cannot run: a missing skill or agent, a paused workspace', async () => {
+      mockBearer.mockResolvedValue(token(ORG) as never);
+      const model = scriptedModel([]);
+      const outputSchema = maximalSchema();
+
+      expect(JSON.stringify(outputSchema).length).toBeLessThanOrEqual(20_000);
+      expect((await call(request({ skillSlug: 'nobody-mounts-this', outputSchema }))).status).toBe(404);
+      expect((await call(request({ agentSlug: 'no-such-agent', outputSchema }))).status).toBe(404);
+
+      await db.update(agentSchema).set({ skillSlugs: ['grade-items', 'retired-skill'] }).where(eq(agentSchema.orgId, ORG));
+
+      expect((await call(request({ skillSlug: 'retired-skill', outputSchema }))).status).toBe(404);
+
+      await db.update(projectSchema).set({ pausedAt: new Date('2026-12-01T09:00:00Z'), pausedBy: 'token:t9' }).where(eq(projectSchema.id, ORG));
+
+      expect((await call(request({ outputSchema }))).status).toBe(409);
+      expect(vi.mocked(compileOutputSchema)).not.toHaveBeenCalled();
+      expect(model.invoke).not.toHaveBeenCalled();
+    });
+
+    it('compiles once for a turn that runs, and holds the answer to that schema', async () => {
+      mockBearer.mockResolvedValue(token(ORG) as never);
+      scriptedModel(['{"p3":3}']);
+
+      const res = await call(request({ outputSchema: maximalSchema() }));
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ output: { p3: 3 } });
+      expect(vi.mocked(compileOutputSchema)).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers a schema only the compile refuses with the same 400 as before, unless an earlier check answers first', async () => {
+      mockBearer.mockResolvedValue(token(ORG) as never);
+      const model = scriptedModel([]);
+
+      const alone = await call(request({ outputSchema: UNCOMPILABLE }));
+
+      expect(alone.status).toBe(400);
+      expect(await alone.json()).toMatchObject({ error: { code: 'VALIDATION_FAILED', message: expect.stringMatching(/^outputSchema: cannot be used \(schema is invalid/) } });
+
+      // Two faults: the missing skill answers, then the pause, each ahead of the compile.
+      expect((await call(request({ skillSlug: 'nobody-mounts-this', outputSchema: UNCOMPILABLE }))).status).toBe(404);
+
+      await db.update(projectSchema).set({ pausedAt: new Date('2026-12-01T09:00:00Z'), pausedBy: 'token:t9' }).where(eq(projectSchema.id, ORG));
+
+      expect((await call(request({ outputSchema: UNCOMPILABLE }))).status).toBe(409);
+      // A malformed body is still a 400 ahead of everything, the pause included.
+      expect((await call(request({ task: undefined }))).status).toBe(400);
+      expect(model.invoke).not.toHaveBeenCalled();
+    });
   });
 
   it('lets any other fault surface as a server error', async () => {

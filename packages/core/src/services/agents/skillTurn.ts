@@ -45,6 +45,7 @@ export type SkillTurnFailure
   = | 'agent_not_found'
     | 'no_agent_mounts_skill'
     | 'skill_not_applied'
+    | 'output_schema_invalid'
     | 'budget_exceeded'
     | 'tools_unsupported'
     | 'answer_invalid'
@@ -73,8 +74,14 @@ export type SkillTurnOptions<T> = {
    * to fetch.
    */
   context?: Array<{ title: string; body: string }>;
-  /** The shape the turn must answer with; the caller saves it server-side. */
-  outputSchema: z.ZodType<T>;
+  /**
+   * The shape the turn must answer with; the caller saves it server-side.
+   * A function is called once, after the agent and the skill are found and
+   * before the budget check, for a caller whose schema is costly to build and
+   * should not be built for a turn that cannot run (the HTTP route compiles
+   * the caller's JSON Schema there). Whatever it throws, the turn throws.
+   */
+  outputSchema: z.ZodType<T> | (() => z.ZodType<T>);
   /** Plain-language description of the output fields, shown with the JSON-only rule. */
   outputInstruction: string;
   /**
@@ -242,6 +249,7 @@ export async function runSkillTurn<T>(opts: SkillTurnOptions<T>): Promise<SkillT
   if (!entry) {
     throw new SkillTurnError(`skill "${opts.skillSlug}" is not applied to this workspace (no mounted SKILL.md)`, 'skill_not_applied');
   }
+  const outputSchema = typeof opts.outputSchema === 'function' ? opts.outputSchema() : opts.outputSchema;
   if (opts.refuseOverBudget) {
     const budget = await preflightCheck({ orgId: opts.orgId, agentSlug: agent.slug, feature: FEATURES.SKILL_TURN });
     if (!budget.ok) {
@@ -366,7 +374,7 @@ export async function runSkillTurn<T>(opts: SkillTurnOptions<T>): Promise<SkillT
     // failed; a second failure is the caller's error to handle.
     const stripped = stripAnswerFences(raw);
     try {
-      const output = opts.outputSchema.parse(JSON.parse(stripped));
+      const output = outputSchema.parse(JSON.parse(stripped));
       trace.update({ output: { toolCallsUsed, durationMs: Date.now() - started } });
       return { output, toolCalls: toolCallsUsed, durationMs: Date.now() - started };
     } catch (err) {

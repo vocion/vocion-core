@@ -1,5 +1,7 @@
 import type { Mode, Principal, Resource } from '@/services/authz';
 
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clerkAuth } from '@/libs/Auth';
 import { authenticateBearer } from '@/services/ApiTokenService';
@@ -9,6 +11,7 @@ import {
   isErrorResponse,
   jsonError,
   readJsonBody,
+  readJsonBodyWithin,
   readPagination,
   requireCapability,
   requireWorkspaceAdmin,
@@ -347,6 +350,86 @@ describe('readJsonBody', () => {
 
     logged.mockRestore();
   });
+});
+
+describe('readJsonBodyWithin', () => {
+  const encode = (text: string) => new TextEncoder().encode(text);
+
+  /**
+   * A body streamed in pieces of `size` bytes, with no Content-Length, as a chunked upload arrives.
+   * @param bytes - The whole body.
+   * @param size - The most bytes one chunk carries.
+   * @param onLastPull - Called once every byte has been handed over, before the stream closes.
+   */
+  function streamed(bytes: Uint8Array, size: number, onLastPull?: () => void): Request {
+    let offset = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (offset >= bytes.length) {
+          onLastPull?.();
+          controller.close();
+          return;
+        }
+        controller.enqueue(bytes.slice(offset, offset + size));
+        offset += size;
+      },
+    });
+    return new Request('https://vocion.test/api/v1/skill-turns', { method: 'POST', body, duplex: 'half' } as RequestInit);
+  }
+
+  it('reads a body the same whole or a byte at a time: multi-byte characters split across chunks, a BOM, invalid UTF-8', async () => {
+    const text = `{"task":"${'€😀é'.repeat(50)}","n":1}`;
+    const cases: Uint8Array[] = [
+      encode(text),
+      new Uint8Array([0xEF, 0xBB, 0xBF, ...encode(text)]),
+      new Uint8Array([...encode('{"task":"'), 0xFF, 0xFE, 0xC3, ...encode('"}')]),
+    ];
+    const expected = [
+      { task: '€😀é'.repeat(50), n: 1 },
+      { task: '€😀é'.repeat(50), n: 1 },
+      // The decoder replaces what is not UTF-8, as `Request.json()` does, rather than refusing it.
+      { task: '���' },
+    ];
+    for (const [index, bytes] of cases.entries()) {
+      await expect(readJsonBodyWithin(streamed(bytes, 1), 1024)).resolves.toEqual(expected[index]);
+      await expect(readJsonBodyWithin(streamed(bytes, 65_536), 1024)).resolves.toEqual(expected[index]);
+    }
+  });
+
+  it('413s a streamed body past the limit, and reads one exactly at it, whatever Content-Length claims', async () => {
+    const atLimit = encode(`{"a":"${'x'.repeat(1024 - 8)}"}`);
+
+    expect(atLimit.length).toBe(1024);
+    await expect(readJsonBodyWithin(streamed(atLimit, 7), 1024)).resolves.toEqual({ a: 'x'.repeat(1016) });
+
+    const over = await readJsonBodyWithin(streamed(new Uint8Array([...atLimit, 0x20]), 7), 1024);
+
+    expect((over as Response).status).toBe(413);
+
+    // A Content-Length that lies short sizes the first buffer only; the body still reads whole.
+    const lying = new Request('https://vocion.test/x', { method: 'POST', body: atLimit, headers: { 'content-length': '10' } });
+
+    await expect(readJsonBodyWithin(lying, 1024)).resolves.toEqual({ a: 'x'.repeat(1016) });
+  });
+
+  it('holds memory bounded by the limit, not by the number of chunks the body arrived in', async () => {
+    // A body sent a byte at a time once kept one chunk object per byte:
+    // 500 KB in 1-byte chunks held about 170 MB until the read ended.
+    v8.setFlagsFromString('--expose-gc');
+    const gc = vm.runInNewContext('gc') as () => void;
+    const bytes = encode(`{"pad":"${'a'.repeat(500_000 - 10)}"}`);
+    gc();
+    const before = process.memoryUsage().heapUsed;
+    let during = 0;
+    const result = await readJsonBodyWithin(streamed(bytes, 1, () => {
+      // Every byte has arrived and the reader still holds whatever it kept.
+      gc();
+      during = process.memoryUsage().heapUsed;
+    }), 512 * 1024);
+
+    expect(result).toMatchObject({ pad: expect.any(String) });
+    expect(during - before).toBeLessThan(32 * 1024 * 1024);
+  }, 30_000);
 });
 
 describe('isErrorResponse', () => {
