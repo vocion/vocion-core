@@ -608,6 +608,15 @@ the code is `services/liveChat/` with Zendesk's part in
       { "ticketId": "{{ticket.id}}", "tags": "{{ticket.tags}}" }
       ```
 
+      When more than one Vocion install (dev and production, say) uses the
+      same Zendesk account, give each its own `liveChat.environmentTag`
+      (below) and add a third condition to each install's trigger: "Tags
+      contain at least one of" that install's tag, such as `vocion_env_dev`.
+      Each install numbers its chats on its own, so both have a chat 6 and
+      both tag a ticket `vocion_chat_6`; without the condition, every
+      install's trigger fires on every solved chat ticket, and solving one
+      install's chat 6 ends the other's.
+
       `{{ticket.tags}}` is every tag on the ticket
       ([placeholder reference](https://support.zendesk.com/hc/en-us/articles/4408886858138)).
       Zendesk doesn't say how it joins them, so Vocion splits the text on
@@ -617,9 +626,10 @@ the code is `services/liveChat/` with Zendesk's part in
    source only, ends as `rep`. The webhook answers without calling Zendesk;
    the live chat sweep releases the conversation on its next run, within about
    two minutes.
-   This trigger and webhook have not been run against a live Zendesk account
-   yet (the tags landing on the ticket were); test one solve after setting it
-   up, and check the chat reads `endedReason: rep`.
+   This trigger and webhook were checked end to end on a dev install
+   (10 Dec 2026): a solve ended the chat as `rep` within 2 seconds. The
+   environment tag condition has not been run live yet. Test one solve after
+   setting it up, and check the chat reads `endedReason: rep`.
 6. **The switch**, in the workspace's source file:
 
    ```yaml
@@ -632,6 +642,7 @@ the code is `services/liveChat/` with Zendesk's part in
        idleMinutes: 15 # optional; 5 to 1440. A connected chat with no message either way this long ends.
        waitingMinutes: 60 # optional; 5 to 1440. A chat no rep has answered this long after it started ends.
        concurrency: 5 # optional; 1 to 25. How many closes the sweep sends this source at once.
+       environmentTag: vocion_env_dev # optional; lowercase letters, digits, _ and -, up to 50. Put on every chat's ticket; this install's Solved trigger requires it (step 5).
        retry: # optional; each field has a default in code
          maxAttempts: 3 # 1 to 5
          baseDelayMs: 500 # first backoff's ceiling, 50 to 10000
@@ -817,12 +828,12 @@ on.
   (Edit keeps the credential the source names; adding a new Zendesk
   credential would replace it), or fix the source's credential. Until then no
   rep reply reaches the app, and a waiting chat ends as `no_rep`.
+  `live chat webhook could not be checked` means something else failed while
+  checking it (the database, for one), and Zendesk is answered 503.
 - If solved tickets stop ending chats while rep replies still arrive, the
   Support webhook's API key (step 5) no longer matches the credential's
   webhook secret. Its deliveries are answered 401; Zendesk lists them as the
   webhook's invocations. Paste the current secret into that webhook's API key.
-  `live chat webhook could not be checked` means something else failed while
-  checking it (the database, for one), and Zendesk is answered 503.
 - `liveChat.enabled: false` stops new chats. Open ones still end, by the
   person, the rep or the sweep, and are still closed on Zendesk.
 - Before reverting this feature's code, run

@@ -124,6 +124,13 @@ for scripted answers while keeping its webhook check and parsing
   rep reply stored after the solve, in the late-reply window, leaves
   `updated_at` alone, so it does not push that close back by the ten minute
   retry spacing.
+- Two installs on one Zendesk account (dev and production) each number their
+  chats from 1, so a `vocion_chat_<id>` tag alone can name a chat in either.
+  The source's optional `liveChat.environmentTag` is added to the ticket's
+  tags at handoff (`ticketTagsFor`), and each install's Solved trigger also
+  requires its own tag, so a solve only reaches the install that opened the
+  chat. The desk-rules route itself does not check the tag; the trigger's
+  condition is what keeps the installs apart.
 - Before each message the provider is asked whether a rep still holds the
   conversation (Zendesk: `GET /conversations/{id}`, held while
   `activeSwitchboardIntegration.name` is `zd-agentWorkspace`). A message

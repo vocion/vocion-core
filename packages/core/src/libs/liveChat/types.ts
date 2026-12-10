@@ -112,9 +112,11 @@ export type LiveChatConnection = {
    * always opens with a message, because a desk may refuse to hold an empty
    * one (Zendesk's Agent Workspace lets it go at once). The first message is
    * never posted twice, as {@link sendUserMessage}. Resolves only once a
-   * message sent next would reach a rep.
+   * message sent next would reach a rep. `environmentTag` (the source's
+   * `liveChat.environmentTag`, or null) names this install on the provider's
+   * case, so a desk shared by two installs can tell their chats apart.
    */
-  start: (input: { chatId: string; person: LiveChatPerson; firstMessage: string }, progress: LiveChatStartProgress) => Promise<void>;
+  start: (input: { chatId: string; person: LiveChatPerson; firstMessage: string; environmentTag: string | null }, progress: LiveChatStartProgress) => Promise<void>;
   /** Post the end user's message. Never retried once it may have left: a rep would read it twice. Resolves with the provider's id for it. */
   sendUserMessage: (input: { conversationId: string; userId: string | null; text: string }) => Promise<{ id: string }>;
   /**
