@@ -12,14 +12,18 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '@/libs/DB';
 import { liveChatMessageSchema, liveChatSchema } from '@/models/Schema';
-import { LiveChatError, liveChatHttpStatus, liveChatLogDetail } from './chats';
+import { endChat, LiveChatError, liveChatHttpStatus, liveChatLogDetail } from './chats';
+import { closeEndedChat } from './close';
 import { endLiveChat, getLiveChat, sendLiveChatMessage, startLiveChat } from './liveChat';
 import { runLiveChatSweep } from './sweep';
 import {
   CALLER,
+  CONVERSATION,
   CONVERSATIONS,
   delivery,
   deps,
+  FIRST_MESSAGE,
+  heldBy,
   MESSAGES,
   messagesOf,
   MINUTE,
@@ -73,6 +77,31 @@ async function hookThenSend(before: (path: string) => Promise<void>, fake: FakeZ
 }
 
 /**
+ * A hook that runs one sweep, a millisecond later, the first time a message is
+ * posted: a sweep landing while the person's end is posting the rep's note.
+ * @param state - Whether it has run.
+ * @param state.ran - Set once it has.
+ * @param fake - The fake Zendesk the sweep calls.
+ * @param path - The call's pathname.
+ */
+async function sweepOnFirstNote(state: { ran: boolean }, fake: FakeZendesk, path: string): Promise<void> {
+  if (state.ran || path !== MESSAGES) {
+    return;
+  }
+  state.ran = true;
+  await runLiveChatSweep(deps(fake, { at: START + 1 }));
+}
+
+/**
+ * Zendesk's answer to a message post, with this id: the start's first message
+ * already took the default one, and a chat's message ids are unique.
+ * @param id - Zendesk's message id.
+ */
+function postedAs(id: string) {
+  return { [MESSAGES]: [{ status: 201, body: { messages: [{ id }] } }] };
+}
+
+/**
  * Try to send on the workspace's open chat when `now` is true, keeping what it threw.
  * @param orgId - The workspace.
  * @param now - Whether to do it on this call.
@@ -87,39 +116,90 @@ async function trySendingAt(orgId: string, now: boolean, refusals: unknown[]): P
 }
 
 /**
- * End a workspace's open chats as the person would, closed already, when `now` is true.
+ * End a workspace's open chats as the person's end route would have, its note
+ * posted and its close made (so `updated_at` is past `ended_at`), when `now`
+ * is true.
  * @param orgId - The workspace.
  * @param now - Whether to do it on this call.
  */
 async function endOpenChatsAt(orgId: string, now: boolean): Promise<void> {
   if (now) {
     await db.update(liveChatSchema)
-      .set({ state: 'ended', endedReason: 'user', endedAt: new Date(START), providerClosedAt: new Date(START), providerCloseOutcome: 'closed' })
+      .set({ state: 'ended', endedReason: 'user', endedAt: new Date(START), updatedAt: new Date(START + 1), providerClosedAt: new Date(START), providerCloseOutcome: 'closed' })
       .where(eq(liveChatSchema.orgId, orgId));
   }
 }
 
+/**
+ * `db.transaction`, after ending the workspace's open chats first: a person
+ * holding a racing start's chat id ended it in the moment before the start
+ * stored its first message.
+ * @param orgId - The workspace.
+ * @param realTransaction - The real `db.transaction`.
+ * @param work - The transaction's work.
+ */
+async function endChatsThenTransact(orgId: string, realTransaction: typeof db.transaction, work: Parameters<typeof db.transaction>[0]) {
+  await endOpenChatsAt(orgId, true);
+  return realTransaction(work);
+}
+
 describe('startLiveChat', () => {
-  it('makes the user, opens the conversation, passes it to Agent Workspace, and only then posts the first message', async () => {
+  it('posts the first message before passing the conversation to Agent Workspace, which lets go of an empty one, and tags the ticket with the chat', async () => {
     const orgId = await workspace();
     const fake = zendesk();
 
     const { created, chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: 'My cart will not charge' }, deps(fake));
 
     expect(created).toBe(true);
-    expect(order(fake)).toEqual([`POST ${USERS}`, `POST ${CONVERSATIONS}`, `POST ${PASS}`, `POST ${MESSAGES}`]);
-    expect(JSON.parse(String(fake.sentTo(PASS)[0]!.init.body))).toEqual({ switchboardIntegration: 'zd:agentWorkspace', metadata: { vocionChatId: String(chat.chatId) } });
+    expect(order(fake)).toEqual([`POST ${USERS}`, `POST ${CONVERSATIONS}`, `POST ${MESSAGES}`, `POST ${PASS}`]);
+    expect(JSON.parse(String(fake.sentTo(MESSAGES)[0]!.init.body))).toEqual({ author: { type: 'user', userId: 'user_1' }, content: { type: 'text', text: 'My cart will not charge' } });
+    expect(JSON.parse(String(fake.sentTo(PASS)[0]!.init.body))).toEqual({
+      switchboardIntegration: 'zd:agentWorkspace',
+      metadata: { 'vocionChatId': String(chat.chatId), 'dataCapture.systemField.tags': `vocion_live_chat vocion_chat_${chat.chatId}` },
+    });
     expect(JSON.parse(String(fake.sentTo(USERS)[0]!.init.body))).toEqual({ externalId: `vocion:${orgId}:golfer-7`, profile: { givenName: 'Pat Example', email: 'pat@example.com' } });
     expect(chat).toMatchObject({ state: 'waiting', messages: [{ direction: 'user', body: 'My cart will not charge', status: 'sent' }] });
     expect(await row(chat.chatId)).toMatchObject({ provider: 'zendesk', sourceSlug: 'zendesk', providerUserId: 'user_1', providerConversationId: 'conv_1', providerOpenedAt: new Date(START) });
+    expect(await messagesOf(chat.chatId)).toMatchObject([{ direction: 'user', status: 'sent', providerMessageId: 'zd_msg_1' }]);
+  });
+
+  it('marks the first message as never reaching a rep when the hand-off to Agent Workspace fails after it was posted, keeping Zendesk\'s id for it', async () => {
+    const orgId = await workspace();
+    const refusing = zendesk({ [PASS]: [{ status: 400, body: { errors: [{ code: 'bad_request', title: 'No such integration' }] } }] });
+
+    const failure = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(refusing)).catch(err => err);
+
+    expect(await messagesOf(failure.chatId)).toMatchObject([{ status: 'failed', lastError: 'The chat did not open, so this message did not reach a rep.', providerMessageId: 'zd_msg_1' }]);
+    expect(await row(failure.chatId)).toMatchObject({ state: 'failed' });
+  });
+
+  it('marks the first message failed, never sent, when the start fails before posting it', async () => {
+    const orgId = await workspace();
+    const refusing = zendesk({ [CONVERSATIONS]: [{ status: 400, body: { errors: [{ code: 'bad_request', title: 'Invalid participant' }] } }] });
+
+    const failure = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(refusing)).catch(err => err);
+
+    expect(refusing.sentTo(MESSAGES)).toHaveLength(0);
+    expect(await messagesOf(failure.chatId)).toMatchObject([{ body: FIRST_MESSAGE, status: 'failed', lastError: 'The chat did not open, so this message did not reach a rep.' }]);
+  });
+
+  it('marks a first message whose post timed out as not reaching a rep, and never posts it twice', async () => {
+    const orgId = await workspace();
+    const dropping = zendesk({ [MESSAGES]: [Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } })] });
+
+    const failure = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(dropping)).catch(err => err);
+
+    expect(failure).toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
+    expect([dropping.sentTo(MESSAGES).length, dropping.sentTo(PASS).length]).toEqual([1, 0]);
+    expect(await messagesOf(failure.chatId)).toMatchObject([{ status: 'failed', lastError: 'The chat did not open, so this message did not reach a rep.' }]);
   });
 
   it('copies the source\'s timeouts onto the chat, the defaults when the YAML sets none, so the sweep needs no source to end it', async () => {
     const custom = await workspace({ config: { liveChat: { enabled: true, idleMinutes: 25, waitingMinutes: 45 } } });
     const defaults = await workspace();
 
-    const a = await startLiveChat({ orgId: custom, caller: CALLER, idempotencyKey: 'k1' }, deps(zendesk()));
-    const b = await startLiveChat({ orgId: defaults, caller: CALLER, idempotencyKey: 'k1' }, deps(zendesk()));
+    const a = await startLiveChat({ orgId: custom, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(zendesk()));
+    const b = await startLiveChat({ orgId: defaults, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(zendesk()));
 
     expect(await row(a.chat.chatId)).toMatchObject({ idleMinutes: 25, waitingMinutes: 45 });
     expect(await row(b.chat.chatId)).toMatchObject({ idleMinutes: 15, waitingMinutes: 60 });
@@ -128,11 +208,11 @@ describe('startLiveChat', () => {
   it('returns the same chat for a repeated key and for a second key while one is open, opening nothing new', async () => {
     const orgId = await workspace();
     const fake = zendesk();
-    const first = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1' }, deps(fake));
+    const first = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(fake));
     const callsAfterFirst = fake.calls.length;
 
-    const repeat = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1' }, deps(fake));
-    const otherKey = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k2' }, deps(fake));
+    const repeat = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(fake));
+    const otherKey = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k2', message: FIRST_MESSAGE }, deps(fake));
 
     expect([repeat.created, otherKey.created]).toEqual([false, false]);
     expect([repeat.chat.chatId, otherKey.chat.chatId]).toEqual([first.chat.chatId, first.chat.chatId]);
@@ -144,8 +224,8 @@ describe('startLiveChat', () => {
     const fake = zendesk();
 
     const [a, b] = await Promise.all([
-      startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'race-a' }, deps(fake)),
-      startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'race-b' }, deps(fake)),
+      startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'race-a', message: FIRST_MESSAGE }, deps(fake)),
+      startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'race-b', message: FIRST_MESSAGE }, deps(fake)),
     ]);
 
     expect(a.chat.chatId).toBe(b.chat.chatId);
@@ -155,10 +235,10 @@ describe('startLiveChat', () => {
   it('returns the chat a key made even after it ended, rather than opening another', async () => {
     const orgId = await workspace();
     const fake = zendesk();
-    const first = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1' }, deps(fake));
+    const first = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(fake));
     await endLiveChat({ orgId, callerId: CALLER.id, chatId: first.chat.chatId }, deps(fake));
 
-    const repeat = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1' }, deps(fake));
+    const repeat = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(fake));
 
     expect(repeat).toMatchObject({ created: false, chat: { chatId: first.chat.chatId, state: 'ended' } });
     expect(fake.sentTo(CONVERSATIONS)).toHaveLength(1);
@@ -167,13 +247,13 @@ describe('startLiveChat', () => {
   it('posts a start\'s message only on a new chat, so a repeated start never sends it twice', async () => {
     const orgId = await workspace();
     const fake = zendesk();
-    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1' }, deps(fake));
+    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(fake));
 
     const repeat = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k2', message: 'Still there?' }, deps(fake));
 
     expect(repeat).toMatchObject({ created: false, chat: { chatId: chat.chatId } });
-    expect(fake.sentTo(MESSAGES)).toHaveLength(0);
-    expect(await messagesOf(chat.chatId)).toHaveLength(0);
+    expect(fake.sentTo(MESSAGES)).toHaveLength(1);
+    expect((await messagesOf(chat.chatId)).map(m => m.body)).toEqual([FIRST_MESSAGE]);
   });
 
   it('refuses a start when no source has live chat enabled, and when the only one is a kind with no live chat provider', async () => {
@@ -183,7 +263,7 @@ describe('startLiveChat', () => {
     const noProvider = await workspace({ kind: 'web', config: { liveChat: { enabled: true } } });
 
     for (const orgId of [off, absent, unparsable, noProvider]) {
-      await expect(startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1' }, deps(zendesk()))).rejects.toMatchObject({ code: 'LIVE_CHAT_OFF' });
+      await expect(startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(zendesk()))).rejects.toMatchObject({ code: 'LIVE_CHAT_OFF' });
     }
   });
 
@@ -192,7 +272,7 @@ describe('startLiveChat', () => {
     const fake = zendesk();
     const insert = vi.spyOn(db, 'insert').mockReturnValueOnce(new InsertThatConflicted() as never);
 
-    await expect(startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1' }, deps(fake))).rejects.toMatchObject({ code: 'START_IN_PROGRESS' });
+    await expect(startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(fake))).rejects.toMatchObject({ code: 'START_IN_PROGRESS' });
 
     insert.mockRestore();
 
@@ -203,7 +283,7 @@ describe('startLiveChat', () => {
     const orgId = await workspace({ credential: { subdomain: 'acme', clientId: 'c', clientSecret: 's' } });
     const fake = zendesk();
 
-    await expect(startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1' }, deps(fake))).rejects.toMatchObject({
+    await expect(startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(fake))).rejects.toMatchObject({
       code: 'LIVE_CHAT_NOT_CONFIGURED',
       message: 'Live chat is not set up for this workspace yet, so the chat could not be opened. Try again later or contact support.',
     });
@@ -215,7 +295,7 @@ describe('startLiveChat', () => {
     const orgId = await workspace();
     const refusing = zendesk({ [CONVERSATIONS]: [{ status: 400, body: { errors: [{ code: 'bad_request', title: 'Invalid participant for app_0001' }] } }] });
 
-    const failure = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1' }, deps(refusing)).catch(err => err);
+    const failure = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(refusing)).catch(err => err);
     const stored = await row(failure.chatId);
 
     expect(failure).toBeInstanceOf(LiveChatError);
@@ -228,7 +308,7 @@ describe('startLiveChat', () => {
     expect(refusing.sentTo(PASS)).toHaveLength(0);
     expect(refusing.sentTo(RELEASE)).toHaveLength(0);
 
-    const retry = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k2' }, deps(zendesk()));
+    const retry = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k2', message: FIRST_MESSAGE }, deps(zendesk()));
 
     expect(retry).toMatchObject({ created: true, chat: { state: 'waiting' } });
   });
@@ -238,7 +318,7 @@ describe('startLiveChat', () => {
     const refusing = zendesk({ [CONVERSATIONS]: [{ status: 400, body: { errors: [{ code: 'bad_request', title: 'Invalid participant' }] } }] });
     const clock = new TickingClock(START);
 
-    const failure = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1' }, { ...deps(refusing), now: () => clock.next() }).catch(err => err);
+    const failure = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, { ...deps(refusing), now: () => clock.next() }).catch(err => err);
     const stored = await row(failure.chatId);
 
     expect(stored.state).toBe('failed');
@@ -249,7 +329,7 @@ describe('startLiveChat', () => {
     const orgId = await workspace();
     const failing = zendesk({ [USERS]: [{ status: 503 }] });
 
-    const failure = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1' }, deps(failing)).catch(err => err);
+    const failure = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(failing)).catch(err => err);
 
     expect(failure).toMatchObject({ code: 'PROVIDER_UNAVAILABLE', message: 'The support desk could not be reached, so the chat was not opened. Try again.' });
   });
@@ -258,10 +338,12 @@ describe('startLiveChat', () => {
     const orgId = await workspace();
     const refusing = zendesk({ [PASS]: [{ status: 400, body: { errors: [{ code: 'bad_request', title: 'No such integration' }] } }] });
 
-    const failure = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1' }, deps(refusing)).catch(err => err);
+    const failure = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(refusing)).catch(err => err);
 
     expect(await row(failure.chatId)).toMatchObject({ state: 'failed', providerConversationId: 'conv_1', providerClosedAt: expect.any(Date), providerCloseOutcome: 'closed' });
     expect(JSON.parse(String(refusing.sentTo(RELEASE)[0]!.init.body))).toEqual({ metadata: { vocionChatId: String(failure.chatId), endedReason: 'failed' } });
+    // No rep ever had it, so no note goes before the release: the one message is the person's.
+    expect(refusing.sentTo(MESSAGES)).toHaveLength(1);
   });
 });
 
@@ -272,13 +354,27 @@ describe('startLiveChat, while it runs', () => {
     const refusals: unknown[] = [];
     const sendDuringPass = depsWithHook(deps(fake), fake, path => trySendingAt(orgId, path === PASS, refusals));
 
-    await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1' }, sendDuringPass);
+    await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, sendDuringPass);
 
     expect(refusals).toEqual([expect.objectContaining({ code: 'CHAT_NOT_READY' })]);
-    expect(fake.sentTo(MESSAGES)).toHaveLength(0);
+    // Only the start's own first message was posted.
+    expect(fake.sentTo(MESSAGES)).toHaveLength(1);
   });
 
-  it('closes the conversation again when the chat ended before control reached Agent Workspace, and posts nothing', async () => {
+  it('opens nothing, and answers with the ended chat, when the person ended it before its first message was stored', async () => {
+    const orgId = await workspace();
+    const fake = zendesk();
+    const transaction = vi.spyOn(db, 'transaction').mockImplementationOnce(endChatsThenTransact.bind(null, orgId, db.transaction.bind(db)) as never);
+
+    const { created, chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(fake));
+    transaction.mockRestore();
+
+    expect(created).toBe(true);
+    expect(chat).toMatchObject({ state: 'ended', endedReason: 'user', messages: [] });
+    expect(order(fake)).toEqual([]);
+  });
+
+  it('closes the conversation again when the chat ended before control reached Agent Workspace', async () => {
     const orgId = await workspace();
     const fake = zendesk();
     const endedMidStart = depsWithHook(deps(fake), fake, path => endOpenChatsAt(orgId, path === PASS));
@@ -286,14 +382,72 @@ describe('startLiveChat, while it runs', () => {
     const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: 'Hello?' }, endedMidStart);
 
     expect(chat.state).toBe('ended');
-    expect(order(fake)).toEqual([`POST ${USERS}`, `POST ${CONVERSATIONS}`, `POST ${PASS}`, `POST ${RELEASE}`]);
+    expect(order(fake).slice(0, 4)).toEqual([`POST ${USERS}`, `POST ${CONVERSATIONS}`, `POST ${MESSAGES}`, `POST ${PASS}`]);
+    expect(order(fake).at(-1)).toBe(`POST ${RELEASE}`);
+    // The end route already noted the rep; the start's second close does not again.
+    expect(fake.sentTo(MESSAGES)).toHaveLength(1);
+  });
+});
+
+describe('sendLiveChatMessage, checking a rep still holds the conversation', () => {
+  it('reads the conversation before posting, and posts only while Agent Workspace holds it', async () => {
+    const orgId = await workspace();
+    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(zendesk()));
+    const fake = zendesk(postedAs('zd_msg_2'));
+
+    const message = await sendLiveChatMessage({ orgId, callerId: CALLER.id, chatId: chat.chatId, text: 'Any update?' }, deps(fake));
+
+    expect(order(fake)).toEqual([`GET ${CONVERSATION}`, `POST ${MESSAGES}`]);
+    expect(message.status).toBe('sent');
+  });
+
+  it.each([
+    ['nothing holds it, as after the rep\'s End session', heldBy(null)],
+    ['Zendesk\'s default responder holds it', heldBy('zd-answerBot')],
+    ['Zendesk no longer has it', { status: 404, body: { errors: [{ code: 'conversation_not_found', title: 'Conversation not found' }] } }],
+  ] as const)('refuses the message without posting it and ends the chat as rep when %s, so no new ticket opens', async (_case, answer) => {
+    const orgId = await workspace();
+    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(zendesk()));
+    const released = zendesk({ [CONVERSATION]: [answer] });
+
+    const refusal = await sendLiveChatMessage({ orgId, callerId: CALLER.id, chatId: chat.chatId, text: 'Are you still there?' }, deps(released)).catch(err => err);
+
+    expect(refusal).toMatchObject({ code: 'CHAT_CLOSED', message: 'This chat has ended, so this message was not sent. Start a new chat to talk to a rep.' });
+    expect(released.sentTo(MESSAGES)).toHaveLength(0);
+    expect(released.sentTo(RELEASE)).toHaveLength(0);
+    expect(await row(chat.chatId)).toMatchObject({ state: 'ended', endedReason: 'rep', providerCloseOutcome: 'closed' });
+    expect((await messagesOf(chat.chatId)).at(-1)).toMatchObject({ body: 'Are you still there?', status: 'failed', lastError: 'This chat has ended, so this message was not sent. Start a new chat to talk to a rep.' });
+  });
+
+  it('posts the message when a first read says no rep holds the conversation but the second, a moment later, says Agent Workspace does', async () => {
+    const orgId = await workspace();
+    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(zendesk()));
+    const settling = zendesk({ [CONVERSATION]: [heldBy(null), heldBy('zd-agentWorkspace')], ...postedAs('zd_msg_2') });
+
+    const message = await sendLiveChatMessage({ orgId, callerId: CALLER.id, chatId: chat.chatId, text: 'Hello?' }, deps(settling));
+
+    expect(message.status).toBe('sent');
+    expect(order(settling)).toEqual([`GET ${CONVERSATION}`, `GET ${CONVERSATION}`, `POST ${MESSAGES}`]);
+    expect((await row(chat.chatId)).state).toBe('waiting');
+  });
+
+  it('does not post, and says it was not sent, when the conversation cannot be read', async () => {
+    const orgId = await workspace();
+    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(zendesk()));
+    const failing = zendesk({ [CONVERSATION]: [{ status: 503 }] });
+
+    const message = await sendLiveChatMessage({ orgId, callerId: CALLER.id, chatId: chat.chatId, text: 'Hello?' }, deps(failing));
+
+    expect(message).toMatchObject({ status: 'failed', error: 'The support desk did not take this message. Try sending it again.' });
+    expect(failing.sentTo(MESSAGES)).toHaveLength(0);
+    expect((await row(chat.chatId)).state).toBe('waiting');
   });
 });
 
 describe('sendLiveChatMessage', () => {
   it('marks a message whose send may have left as failed, says it may have arrived, and sends it once', async () => {
     const orgId = await workspace();
-    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1' }, deps(zendesk()));
+    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(zendesk()));
     const dropping = zendesk({ [MESSAGES]: [Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } })] });
 
     const message = await sendLiveChatMessage({ orgId, callerId: CALLER.id, chatId: chat.chatId, text: 'Still there?' }, deps(dropping));
@@ -304,7 +458,7 @@ describe('sendLiveChatMessage', () => {
 
   it('says plainly that a refused message was not taken, without Zendesk\'s words', async () => {
     const orgId = await workspace();
-    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1' }, deps(zendesk()));
+    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(zendesk()));
     const refusing = zendesk({ [MESSAGES]: [{ status: 400, body: { errors: [{ code: 'bad_request', title: 'Conversation conv_1 is locked' }] } }] });
 
     const message = await sendLiveChatMessage({ orgId, callerId: CALLER.id, chatId: chat.chatId, text: 'Hello?' }, deps(refusing));
@@ -314,9 +468,9 @@ describe('sendLiveChatMessage', () => {
 
   it('moves the idle clock when the person writes, which is what keeps a connected chat open', async () => {
     const orgId = await workspace();
-    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1' }, deps(zendesk()));
+    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(zendesk()));
 
-    await sendLiveChatMessage({ orgId, callerId: CALLER.id, chatId: chat.chatId, text: 'Hello?' }, deps(zendesk(), { at: START + 7 * MINUTE }));
+    await sendLiveChatMessage({ orgId, callerId: CALLER.id, chatId: chat.chatId, text: 'Hello?' }, deps(zendesk(postedAs('zd_msg_2')), { at: START + 7 * MINUTE }));
 
     expect((await row(chat.chatId)).lastActivityAt).toEqual(new Date(START + 7 * MINUTE));
   });
@@ -324,7 +478,7 @@ describe('sendLiveChatMessage', () => {
   it('reads another person\'s chat as not found and an ended chat as closed', async () => {
     const orgId = await workspace();
     const fake = zendesk();
-    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1' }, deps(fake));
+    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(fake));
 
     await expect(sendLiveChatMessage({ orgId, callerId: 'someone-else', chatId: chat.chatId, text: 'hi' }, deps(fake))).rejects.toMatchObject({ code: 'CHAT_NOT_FOUND' });
     await expect(sendLiveChatMessage({ orgId, callerId: CALLER.id, chatId: 99_999_999_999, text: 'hi' }, deps(fake))).rejects.toMatchObject({ code: 'CHAT_NOT_FOUND' });
@@ -339,7 +493,7 @@ describe('endLiveChat', () => {
   it('ends a waiting chat, closes it on Zendesk at once, and a second end changes nothing', async () => {
     const orgId = await workspace();
     const fake = zendesk();
-    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1' }, deps(fake));
+    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(fake));
 
     const ended = await endLiveChat({ orgId, callerId: CALLER.id, chatId: chat.chatId }, deps(fake));
     await endLiveChat({ orgId, callerId: CALLER.id, chatId: chat.chatId }, deps(fake));
@@ -349,9 +503,82 @@ describe('endLiveChat', () => {
     expect(await row(chat.chatId)).toMatchObject({ providerClosedAt: new Date(START), providerCloseOutcome: 'closed' });
   });
 
+  it('tells the rep the customer left before releasing the conversation, since the release alone leaves the ticket looking live', async () => {
+    const orgId = await workspace();
+    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(zendesk()));
+    const fake = zendesk();
+
+    await endLiveChat({ orgId, callerId: CALLER.id, chatId: chat.chatId }, deps(fake));
+    await endLiveChat({ orgId, callerId: CALLER.id, chatId: chat.chatId }, deps(fake));
+
+    expect(order(fake)).toEqual([`POST ${MESSAGES}`, `POST ${RELEASE}`]);
+    expect(JSON.parse(String(fake.sentTo(MESSAGES)[0]!.init.body))).toEqual({
+      author: { type: 'business', displayName: 'Vocion' },
+      content: { type: 'text', text: 'The customer left the chat. Replies here will not reach them.' },
+    });
+  });
+
+  it('still releases the conversation when the note to the rep fails', async () => {
+    const orgId = await workspace();
+    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(zendesk()));
+    const noteRefused = zendesk({ [MESSAGES]: [{ status: 400, body: { errors: [{ code: 'bad_request', title: 'Bad message' }] } }] });
+
+    await endLiveChat({ orgId, callerId: CALLER.id, chatId: chat.chatId }, deps(noteRefused));
+
+    expect(order(noteRefused)).toEqual([`POST ${MESSAGES}`, `POST ${RELEASE}`]);
+    expect(await row(chat.chatId)).toMatchObject({ providerCloseOutcome: 'closed' });
+  });
+
+  it('notes the rep once when the person\'s end and a sweep close the chat at the same moment', async () => {
+    const orgId = await workspace();
+    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(zendesk()));
+    const fake = zendesk();
+    const sweepMidNote = depsWithHook(deps(fake), fake, sweepOnFirstNote.bind(null, { ran: false }, fake));
+
+    await endLiveChat({ orgId, callerId: CALLER.id, chatId: chat.chatId }, sweepMidNote);
+
+    expect(fake.sentTo(MESSAGES)).toHaveLength(1);
+    expect(await row(chat.chatId)).toMatchObject({ providerCloseOutcome: 'closed' });
+  });
+
+  it('notes the rep once when two closes of the same ended chat run at once from the same stale read', async () => {
+    const orgId = await workspace();
+    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(zendesk()));
+    const ended = await endChat(chat.chatId, 'user', new Date(START));
+    const fake = zendesk();
+
+    await Promise.all([closeEndedChat(ended!, deps(fake)), closeEndedChat(ended!, deps(fake))]);
+
+    expect(fake.sentTo(MESSAGES)).toHaveLength(1);
+    expect(fake.sentTo(RELEASE)).toHaveLength(2);
+  });
+
+  it('notes the rep once when a chat is closed a second time on the same clock tick, as when a start finishes after its chat ended', async () => {
+    const orgId = await workspace();
+    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(zendesk()));
+    const fake = zendesk();
+    await endLiveChat({ orgId, callerId: CALLER.id, chatId: chat.chatId }, deps(fake));
+
+    await closeEndedChat(await row(chat.chatId), deps(fake));
+
+    expect(order(fake)).toEqual([`POST ${MESSAGES}`, `POST ${RELEASE}`, `POST ${RELEASE}`]);
+  });
+
+  it('does not note the rep again when the sweep retries a close that failed', async () => {
+    const orgId = await workspace();
+    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(zendesk()));
+    const releaseDown = zendesk({ [RELEASE]: [{ status: 503 }] });
+    await endLiveChat({ orgId, callerId: CALLER.id, chatId: chat.chatId }, deps(releaseDown));
+
+    const later = zendesk();
+    await runLiveChatSweep(deps(later, { at: START + 11 * MINUTE }));
+
+    expect([releaseDown.sentTo(MESSAGES).length, later.sentTo(MESSAGES).length, later.sentTo(RELEASE).length]).toEqual([1, 0, 1]);
+  });
+
   it('still ends the chat when the close fails, and the sweep closes it ten minutes later', async () => {
     const orgId = await workspace();
-    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1' }, deps(zendesk()));
+    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(zendesk()));
 
     const ended = await endLiveChat({ orgId, callerId: CALLER.id, chatId: chat.chatId }, deps(zendesk({ [RELEASE]: [{ status: 503 }] })));
 
@@ -383,7 +610,7 @@ describe('getLiveChat', () => {
 
   it('holds the cursor before a message still pending, so the next read shows how it ended', async () => {
     const orgId = await workspace();
-    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1' }, deps(zendesk()));
+    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(zendesk()));
     const [pending] = await db.insert(liveChatMessageSchema).values({ chatId: chat.chatId, direction: 'user', body: 'Sending', status: 'pending' }).returning();
     await applyLiveChatWebhook(orgId, 'zendesk', delivery(repReply('zd_rep_1', 'Meanwhile')));
 

@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeZendesk } from '@/libs/zendesk/fakeZendesk';
 
 vi.mock('@/libs/DB');
+// The check before a message reads the conversation again after a second when the first read says no rep holds it; tests don't wait it out.
+vi.mock('@/libs/zendesk/conversations', async importOriginal => ({ ...await importOriginal<typeof import('@/libs/zendesk/conversations')>(), sleepFor: async () => {} }));
 vi.mock('@/services/ApiTokenService', () => ({ authenticateBearer: vi.fn() }));
 vi.mock('@/libs/Auth', () => ({ clerkAuth: vi.fn() }));
 
@@ -32,6 +34,7 @@ const { GET: READ } = await import('./[id]/route');
 const { POST: SEND } = await import('./[id]/messages/route');
 const { POST: END } = await import('./[id]/end/route');
 const { POST: WEBHOOK } = await import('../../../webhooks/live-chat/[project]/[source]/route');
+const { POST: DESK_RULES } = await import('../../../webhooks/live-chat/[project]/[source]/desk-rules/route');
 const { hit } = await import('@/libs/rateLimit');
 const { logger } = await import('@/libs/Logger');
 
@@ -97,11 +100,28 @@ function repDelivery(secret: string, text: string): Request {
   });
 }
 
+/**
+ * A Zendesk Support trigger's delivery for a solved ticket.
+ * @param secret - What to send as X-API-Key.
+ * @param tags - The ticket's tags, as `{{ticket.tags}}` renders them.
+ */
+function solvedDelivery(secret: string, tags: string): Request {
+  return new Request('https://vocion.test/api/webhooks/live-chat/x/zendesk/desk-rules', {
+    method: 'POST',
+    headers: { 'x-api-key': secret, 'content-type': 'application/json' },
+    body: JSON.stringify({ ticketId: '1001', tags }),
+  });
+}
+
+/** Zendesk's answer to reading conv_1 while Agent Workspace holds it. */
+const HELD_BY_REPS = { status: 200, body: { conversation: { id: 'conv_1', activeSwitchboardIntegration: { name: 'zd-agentWorkspace', integrationType: 'zd:agentWorkspace' } } } };
+
 beforeEach(() => {
   vi.mocked(clerkAuth).mockResolvedValue({ userId: null, orgId: null } as never);
   fake = new FakeZendesk({
     [`${APP}/users`]: [{ status: 201, body: { user: { id: 'user_1' } } }],
     [`${APP}/conversations`]: [{ status: 201, body: { conversation: { id: 'conv_1' } } }],
+    [`${APP}/conversations/conv_1`]: [HELD_BY_REPS],
     [`${APP}/conversations/conv_1/passControl`]: [{ status: 200, body: {} }],
     [`${APP}/conversations/conv_1/messages`]: [{ status: 201, body: { messages: [{ id: 'zd_msg_1' }] } }, { status: 201, body: { messages: [{ id: 'zd_msg_2' }] } }],
     [`${APP}/conversations/conv_1/releaseControl`]: [{ status: 200, body: {} }],
@@ -144,21 +164,25 @@ describe('/api/v1/live-chats', () => {
 
   it('answers a second tap with the open chat and 200, not a new one', async () => {
     await workspace();
-    const first = await START(api('POST', '/api/v1/live-chats', { caller: CALLER, idempotencyKey: 'tap-1' }));
-    const second = await START(api('POST', '/api/v1/live-chats', { caller: CALLER, idempotencyKey: 'tap-2' }));
+    const first = await START(api('POST', '/api/v1/live-chats', { caller: CALLER, idempotencyKey: 'tap-1', message: 'Need help' }));
+    const second = await START(api('POST', '/api/v1/live-chats', { caller: CALLER, idempotencyKey: 'tap-2', message: 'Need help' }));
 
     expect([first.status, second.status]).toEqual([201, 200]);
     expect((await second.json()).chat.chatId).toBe((await first.json()).chat.chatId);
   });
 
-  it('refuses a start without a caller, a read without callerId, a cursor past the largest message id, and a limit of 0', async () => {
-    await workspace();
-    const noCaller = await START(api('POST', '/api/v1/live-chats', { idempotencyKey: 'tap-1' }));
+  it('refuses a start without a caller or a first message, a read without callerId, a cursor past the largest message id, and a limit of 0', async () => {
+    const orgId = await workspace();
+    const noCaller = await START(api('POST', '/api/v1/live-chats', { idempotencyKey: 'tap-1', message: 'Need help' }));
+    const noMessage = await START(api('POST', '/api/v1/live-chats', { caller: CALLER, idempotencyKey: 'tap-1' }));
+    const blankMessage = await START(api('POST', '/api/v1/live-chats', { caller: CALLER, idempotencyKey: 'tap-1', message: '   ' }));
     const noCallerId = await READ(api('GET', '/api/v1/live-chats/1'), params({ id: '1' }));
     const hugeCursor = await READ(api('GET', `/api/v1/live-chats/1?callerId=${CALLER.id}&after=2147483648`), params({ id: '1' }));
     const noMessages = await READ(api('GET', `/api/v1/live-chats/1?callerId=${CALLER.id}&limit=0`), params({ id: '1' }));
 
-    expect([noCaller.status, noCallerId.status, hugeCursor.status, noMessages.status]).toEqual([400, 400, 400, 400]);
+    expect([noCaller.status, noMessage.status, blankMessage.status, noCallerId.status, hugeCursor.status, noMessages.status]).toEqual([400, 400, 400, 400, 400, 400]);
+    // Without a first message nothing opens, since Agent Workspace lets go of an empty conversation at once.
+    expect([fake.sentTo(`${APP}/conversations`).length, (await db.select().from(liveChatSchema).where(eq(liveChatSchema.orgId, orgId))).length]).toEqual([0, 0]);
   });
 
   it('turns away a webhook delivery over the size limit, and an address over the rate limit, before checking the secret', async () => {
@@ -177,20 +201,24 @@ describe('/api/v1/live-chats', () => {
 
     await WEBHOOK(repDelivery('not-the-secret', 'x'), params({ project: 'p'.repeat(500), source: 's'.repeat(500) }));
 
-    expect(warn).toHaveBeenCalledWith('live chat webhook refused', { orgId: 'p'.repeat(64), sourceSlug: 's'.repeat(64) });
+    expect(warn).toHaveBeenCalledWith('live chat webhook refused', { orgId: 'p'.repeat(64), sourceSlug: 's'.repeat(64), channel: 'conversations' });
 
     warn.mockRestore();
   });
 
   it('refuses an empty message and one over 4000 characters, and answers 409 on an ended chat and 502 when the support desk does not take one', async () => {
     const orgId = await workspace();
-    const { chat } = await (await START(api('POST', '/api/v1/live-chats', { caller: CALLER, idempotencyKey: 'tap-1' }))).json();
+    const { chat } = await (await START(api('POST', '/api/v1/live-chats', { caller: CALLER, idempotencyKey: 'tap-1', message: 'Need help' }))).json();
     const send = (text: string) => SEND(api('POST', `/api/v1/live-chats/${chat.chatId}/messages`, { callerId: CALLER.id, text }), params({ id: String(chat.chatId) }));
 
     const empty = await send('');
     const tooLong = await send('x'.repeat(4001));
     const longest = await send('x'.repeat(4000));
-    fake = new FakeZendesk({ [`${APP}/conversations/conv_1/messages`]: [{ status: 400, body: { errors: [{ code: 'bad_request', title: 'Locked' }] } }], [`${APP}/conversations/conv_1/releaseControl`]: [{ status: 200, body: {} }] });
+    fake = new FakeZendesk({
+      [`${APP}/conversations/conv_1`]: [HELD_BY_REPS],
+      [`${APP}/conversations/conv_1/messages`]: [{ status: 400, body: { errors: [{ code: 'bad_request', title: 'Locked' }] } }],
+      [`${APP}/conversations/conv_1/releaseControl`]: [{ status: 200, body: {} }],
+    });
     const refused = await send('Hello');
     await END(api('POST', `/api/v1/live-chats/${chat.chatId}/end`, { callerId: CALLER.id }), params({ id: String(chat.chatId) }));
     const closed = await send('Hello?');
@@ -212,7 +240,7 @@ describe('/api/v1/live-chats', () => {
 
   it('applies every event of a delivery past 100, the last included, and logs its size', async () => {
     const orgId = await workspace();
-    const { chat } = await (await START(api('POST', '/api/v1/live-chats', { caller: CALLER, idempotencyKey: 'tap-1' }))).json();
+    const { chat } = await (await START(api('POST', '/api/v1/live-chats', { caller: CALLER, idempotencyKey: 'tap-1', message: 'Need help' }))).json();
     const others = Array.from({ length: 119 }, (_, n) => ({ type: 'switchboard:releaseControl', payload: { conversation: { id: `conv_other_${n}` } } }));
     const reply = JSON.parse(await repDelivery(WEBHOOK_SECRET, 'Last one in').text()).events[0];
     const large = new Request('https://vocion.test/api/webhooks/live-chat/x/zendesk', { method: 'POST', headers: { 'x-api-key': WEBHOOK_SECRET }, body: JSON.stringify({ events: [...others, reply] }) });
@@ -250,10 +278,66 @@ describe('/api/v1/live-chats', () => {
 
   it('answers 404 to a chat read with another person\'s callerId', async () => {
     await workspace();
-    const { chat } = await (await START(api('POST', '/api/v1/live-chats', { caller: CALLER, idempotencyKey: 'tap-1' }))).json();
+    const { chat } = await (await START(api('POST', '/api/v1/live-chats', { caller: CALLER, idempotencyKey: 'tap-1', message: 'Need help' }))).json();
 
     const read = await READ(api('GET', `/api/v1/live-chats/${chat.chatId}?callerId=golfer-12`), params({ id: String(chat.chatId) }));
 
     expect(read.status).toBe(404);
+  });
+
+  it('answers 409 to a message sent after the rep ended the session on the desk, before Vocion heard, and keeps it as not sent', async () => {
+    const orgId = await workspace();
+    const { chat } = await (await START(api('POST', '/api/v1/live-chats', { caller: CALLER, idempotencyKey: 'tap-1', message: 'Need help' }))).json();
+    fake = new FakeZendesk({ [`${APP}/conversations/conv_1`]: [{ status: 200, body: { conversation: { id: 'conv_1', activeSwitchboardIntegration: null } } }] });
+
+    const refused = await SEND(api('POST', `/api/v1/live-chats/${chat.chatId}/messages`, { callerId: CALLER.id, text: 'Still there?' }), params({ id: String(chat.chatId) }));
+    const read = await (await READ(api('GET', `/api/v1/live-chats/${chat.chatId}?callerId=${CALLER.id}`), params({ id: String(chat.chatId) }))).json();
+
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { code: 'CHAT_CLOSED', message: 'This chat has ended, so this message was not sent. Start a new chat to talk to a rep.' } });
+    expect(read.chat).toMatchObject({ state: 'ended', endedReason: 'rep' });
+    expect(read.chat.messages.at(-1)).toMatchObject({ body: 'Still there?', status: 'failed' });
+    expect(fake.sentTo(`${APP}/conversations/conv_1/messages`)).toHaveLength(0);
+    expect((await db.select().from(liveChatSchema).where(eq(liveChatSchema.orgId, orgId)))[0]).toMatchObject({ providerCloseOutcome: 'closed' });
+  });
+});
+
+describe('/api/webhooks/live-chat/<project>/<source>/desk-rules', () => {
+  it('ends the chat a solved ticket names as the rep\'s, only with the source\'s secret, leaving its close to the sweep', async () => {
+    const orgId = await workspace();
+    const { chat } = await (await START(api('POST', '/api/v1/live-chats', { caller: CALLER, idempotencyKey: 'tap-1', message: 'Need help' }))).json();
+    const tags = `vocion_live_chat vocion_chat_${chat.chatId}`;
+
+    const refused = await DESK_RULES(solvedDelivery('not-the-secret', tags), params({ project: orgId, source: 'zendesk' }));
+    const stillOpen = (await db.select().from(liveChatSchema).where(eq(liveChatSchema.id, chat.chatId)))[0]!.state;
+    const accepted = await DESK_RULES(solvedDelivery(WEBHOOK_SECRET, tags), params({ project: orgId, source: 'zendesk' }));
+    const read = await (await READ(api('GET', `/api/v1/live-chats/${chat.chatId}?callerId=${CALLER.id}`), params({ id: String(chat.chatId) }))).json();
+
+    expect([refused.status, stillOpen]).toEqual([401, 'waiting']);
+    expect(await accepted.json()).toEqual({ ok: true, events: 1, applied: 1 });
+    expect(read.chat).toMatchObject({ state: 'ended', endedReason: 'rep' });
+    // The webhook answers without calling Zendesk; the sweep owes the close.
+    expect(fake.sentTo(`${APP}/conversations/conv_1/releaseControl`)).toHaveLength(0);
+    expect((await db.select().from(liveChatSchema).where(eq(liveChatSchema.id, chat.chatId)))[0]).toMatchObject({ providerClosedAt: null });
+  });
+
+  it('applies a solved ticket only on the desk-rules address, never on the conversation webhook\'s', async () => {
+    const orgId = await workspace();
+    const { chat } = await (await START(api('POST', '/api/v1/live-chats', { caller: CALLER, idempotencyKey: 'tap-1', message: 'Need help' }))).json();
+
+    const answer = await WEBHOOK(solvedDelivery(WEBHOOK_SECRET, `vocion_live_chat vocion_chat_${chat.chatId}`), params({ project: orgId, source: 'zendesk' }));
+
+    expect(await answer.json()).toEqual({ ok: true, events: 0, applied: 0 });
+    expect((await db.select().from(liveChatSchema).where(eq(liveChatSchema.id, chat.chatId)))[0]!.state).toBe('waiting');
+  });
+
+  it('logs a refused desk-rules delivery with its channel', async () => {
+    const warn = vi.spyOn(logger, 'warn');
+
+    await DESK_RULES(solvedDelivery('not-the-secret', 'vocion_chat_1'), params({ project: 'org_none', source: 'zendesk' }));
+
+    expect(warn).toHaveBeenCalledWith('live chat webhook refused', { orgId: 'org_none', sourceSlug: 'zendesk', channel: 'desk_rules' });
+
+    warn.mockRestore();
   });
 });

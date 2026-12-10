@@ -14,14 +14,16 @@
  *   each chat copied from its source when it started. There is no cap on how
  *   many chats a run looks at.
  * - THE ONLY OUTBOUND CALL IS THE CLOSE, once per ended chat, through the
- *   chat's own provider. A provider with a bulk close gets batches; otherwise
- *   closes run in parallel, at most `liveChat.concurrency` at once per source
- *   (the provider's default, 5 for Zendesk) and {@link MAX_CLOSES_AT_ONCE}
- *   across all sources.
+ *   chat's own provider, after a note to the rep on its first try when the
+ *   chat ended on Vocion's side (the person, idle, no rep; `close.ts`). A provider with a bulk close gets batches;
+ *   otherwise closes run in parallel, at most `liveChat.concurrency` at once
+ *   per source (the provider's default, 5 for Zendesk) and
+ *   {@link MAX_CLOSES_AT_ONCE} across all sources.
  * - IT IS BOUNDED. One sweep at a time (an advisory lock; a run that finds it
  *   held does nothing). New closes start only within {@link SWEEP_BUDGET_MS},
  *   and the rest wait for the next run. A source that does not answer, refuses
- *   its key or rate limits (`source_failing`) gets no more calls this run.
+ *   its key or rate limits the account (`source_failing`) gets no more calls
+ *   this run; a limit on one conversation (`try_again`) holds up only its chat.
  * - IT REPORTS WHAT TUNES IT. Each run that did anything logs one line with its
  *   counts, the close calls' count, median and longest time, and how many were
  *   answered 429, so both caps can be set from real numbers.
@@ -78,7 +80,10 @@ const ABANDONED_START_MS = 5 * 60_000;
 /**
  * A user message still `pending` this long after it was stored was cut off
  * mid-send: the sweep marks it failed, so the poll cursor, which waits on
- * pending messages, moves on. A live send gives up long before this.
+ * pending messages, moves on. This is the floor: a provider whose send (or
+ * start, which posts the first message) can take longer under the most
+ * patient retry policy the YAML allows sets a longer window
+ * ({@link stuckPendingMs}), so a send still running is never failed.
  */
 const STUCK_PENDING_MS = 5 * 60_000;
 /** The most chat ids one log line lists. */
@@ -276,13 +281,26 @@ export function abandonedStartMs(): number {
 }
 
 /**
+ * How old a `pending` user message must be before it counts as cut off: the
+ * longest any registered provider's send, or start (which posts the first
+ * message), can take, and never under five minutes.
+ */
+export function stuckPendingMs(): number {
+  let longest = STUCK_PENDING_MS;
+  for (const provider of listLiveChatProviders()) {
+    longest = Math.max(longest, provider.longestSendMs, provider.longestStartMs);
+  }
+  return longest;
+}
+
+/**
  * Mark failed every user message a crash left `pending`, saying it may have arrived.
  * @param now - The sweep's time.
  */
 async function failStuckMessages(now: Date): Promise<number> {
   const stuck = await db.update(liveChatMessageSchema)
     .set({ status: 'failed', lastError: MAY_HAVE_SENT_SENTENCE })
-    .where(and(eq(liveChatMessageSchema.status, 'pending'), lt(liveChatMessageSchema.createdAt, new Date(now.getTime() - STUCK_PENDING_MS))))
+    .where(and(eq(liveChatMessageSchema.status, 'pending'), lt(liveChatMessageSchema.createdAt, new Date(now.getTime() - stuckPendingMs()))))
     .returning({ id: liveChatMessageSchema.id });
   return stuck.length;
 }
@@ -369,6 +387,8 @@ async function closeOwedConversations(now: Date, result: LiveChatSweepResult, de
       providerConversationId: liveChatSchema.providerConversationId,
       endedReason: liveChatSchema.endedReason,
       state: liveChatSchema.state,
+      updatedAt: liveChatSchema.updatedAt,
+      endedAt: liveChatSchema.endedAt,
     })
     .from(liveChatSchema)
     .where(and(

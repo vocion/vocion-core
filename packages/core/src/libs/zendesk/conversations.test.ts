@@ -8,6 +8,7 @@ import type { ConversationsCredentials, ConversationsDeps } from './conversation
 import { Buffer } from 'node:buffer';
 import { describe, expect, it } from 'vitest';
 import {
+  activeSwitchboardIntegrationName,
   backoffMs,
   conversationsCredentialsFrom,
   ConversationsError,
@@ -120,6 +121,38 @@ describe('conversationsRequest', () => {
     expect(fake.sentTo(MESSAGES)).toHaveLength(3);
   });
 
+  it('reports a per-conversation switchboard 429 at once instead of retrying a call that cannot succeed for a minute', async () => {
+    const tally = { answered: 0 };
+    const fake = new FakeZendesk({ [`${APP}/conversations/conv_1/passControl`]: [{ status: 429, body: { errors: [{ code: 'switchboard_too_many_actions', title: 'A maximum of 10 switchboard actions in the span of 60 seconds is allowed per conversation.' }] } }, { status: 200, body: {} }] });
+
+    const failure = await passControl(KEY, 'conv_1', 'zd-agentWorkspace', { chat: 'fixture' }, { ...depsFor(fake), rateLimits: tally }, RETRY).catch(err => err);
+
+    expect(failure).toBeInstanceOf(ConversationsError);
+    expect(failure).toMatchObject({ status: 429, code: 'switchboard_too_many_actions' });
+    expect(fake.sentTo(`${APP}/conversations/conv_1/passControl`)).toHaveLength(1);
+    expect(fake.waits).toEqual([]);
+    expect(tally.answered).toBe(1);
+  });
+
+  it('still retries a 429 with another code and no Retry-After', async () => {
+    const fake = new FakeZendesk({ [MESSAGES]: [{ status: 429, body: { errors: [{ code: 'too_many_requests', title: 'Slow down' }] } }, { status: 201, body: { messages: [{ id: 'msg_1' }] } }] });
+
+    const posted = await postUserMessage(KEY, 'conv_1', 'user_1', 'Hello', depsFor(fake), RETRY);
+
+    expect(posted).toEqual({ id: 'msg_1' });
+    expect(fake.sentTo(MESSAGES)).toHaveLength(2);
+    expect(fake.waits).toHaveLength(1);
+  });
+
+  it('still waits out a switchboard 429 that does send Retry-After', async () => {
+    const fake = new FakeZendesk({ [MESSAGES]: [{ status: 429, headers: { 'retry-after': '1' }, body: { errors: [{ code: 'switchboard_too_many_actions' }] } }, { status: 201, body: { messages: [{ id: 'msg_1' }] } }] });
+
+    await postUserMessage(KEY, 'conv_1', 'user_1', 'Hello', depsFor(fake), RETRY);
+
+    expect(fake.sentTo(MESSAGES)).toHaveLength(2);
+    expect(fake.waits).toEqual([1000]);
+  });
+
   it('never sends a message twice after a connection that dropped once it was sent', async () => {
     const fake = new FakeZendesk({ [MESSAGES]: [networkError('ECONNRESET'), { status: 201, body: { messages: [{ id: 'msg_1' }] } }] });
 
@@ -192,6 +225,46 @@ describe('conversationsRequest', () => {
 
     expect(failure.message).toContain('Bad key [redacted] sent');
     expect(failure.message).not.toContain('fixture-key-secret-0001');
+  });
+});
+
+describe('activeSwitchboardIntegrationName', () => {
+  it('reads which integration holds the conversation, and null when none does', async () => {
+    const fake = new FakeZendesk({
+      [`${APP}/conversations/conv_1`]: [
+        { status: 200, body: { conversation: { id: 'conv_1', activeSwitchboardIntegration: { name: 'zd-agentWorkspace' } } } },
+        { status: 200, body: { conversation: { id: 'conv_1', activeSwitchboardIntegration: null } } },
+      ],
+    });
+
+    const held = await activeSwitchboardIntegrationName(KEY, 'conv_1', depsFor(fake), RETRY);
+    const released = await activeSwitchboardIntegrationName(KEY, 'conv_1', depsFor(fake), RETRY);
+
+    expect([held, released]).toEqual(['zd-agentWorkspace', null]);
+  });
+
+  it('retries the read after a dropped connection, since reading changes nothing', async () => {
+    const fake = new FakeZendesk({
+      [`${APP}/conversations/conv_1`]: [
+        networkError('ECONNRESET'),
+        { status: 200, body: { conversation: { id: 'conv_1', activeSwitchboardIntegration: { name: 'zd-agentWorkspace' } } } },
+      ],
+    });
+
+    expect(await activeSwitchboardIntegrationName(KEY, 'conv_1', depsFor(fake), RETRY)).toBe('zd-agentWorkspace');
+    expect(fake.sentTo(`${APP}/conversations/conv_1`)).toHaveLength(2);
+  });
+
+  it('throws on an answer with no conversation in it, rather than reading it as released', async () => {
+    const fake = new FakeZendesk({ [`${APP}/conversations/conv_1`]: [{ status: 200, body: {} }] });
+
+    await expect(activeSwitchboardIntegrationName(KEY, 'conv_1', depsFor(fake), RETRY)).rejects.toBeInstanceOf(ConversationsError);
+  });
+
+  it('keeps Zendesk\'s error code, so a limit on one conversation can be told from one on the account', async () => {
+    const fake = new FakeZendesk({ [`${APP}/conversations/conv_1`]: [{ status: 404, body: { errors: [{ code: 'conversation_not_found', title: 'Conversation not found' }] } }] });
+
+    await expect(activeSwitchboardIntegrationName(KEY, 'conv_1', depsFor(fake), RETRY)).rejects.toMatchObject({ status: 404, code: 'conversation_not_found' });
   });
 });
 

@@ -10,7 +10,9 @@
  * The credential document names the account (`accountId`) and the webhook
  * secret (`signingSecret`). A delivery is `{ items: [{ kind: 'agent_message' |
  * 'agent_closed', thread, messageId?, text?, at? }] }` with the secret in
- * `x-fake-desk-signature`.
+ * `x-fake-desk-signature`; a desk-rules delivery is `{ resolvedChats: [12] }`.
+ * A conversation counts as with the reps until a test puts it in
+ * {@link FakeLiveChatProvider.notWithReps}.
  */
 import type {
   LiveChatBulkCloseResult,
@@ -45,10 +47,15 @@ export class FakeLiveChatProvider implements LiveChatProvider {
   readonly defaultRetry: LiveChatRetryPolicy = { maxAttempts: 1, baseDelayMs: 50, maxDelayMs: 100 };
   readonly maxPerBulkClose: number;
   readonly longestStartMs = 60_000;
+  readonly longestSendMs = 60_000;
   /** Whether connections offer `closeMany`. */
   readonly bulk: boolean;
-  /** Every call, in order: `start <chatId>`, `send <conversation>`, `close <conversation>`, `closeMany <conversation,...>`. */
+  /** Every call, in order: `start <chatId>`, `check <conversation>`, `send <conversation>`, `tell <conversation>`, `close <conversation>`, `closeMany <conversation,...>`. */
   readonly calls: string[] = [];
+  /** Each start's first message and each note to the rep, in order, as `<conversation>: <text>`. */
+  readonly texts: string[] = [];
+  /** Conversations the reps no longer hold: `stillWithReps` answers false for them. */
+  readonly notWithReps = new Set<string>();
   /** How each conversation's close answers; `ok` when not set. */
   readonly closeAnswers = new Map<string, FakeCloseAnswer>();
   /** How long each close takes on {@link clockMs}. */
@@ -110,6 +117,22 @@ export class FakeLiveChatProvider implements LiveChatProvider {
       }
     }
     return { events, received: items.length };
+  }
+
+  /**
+   * The fake's desk-rules shape: `{ resolvedChats: [chat ids] }`.
+   * @param body - The parsed delivery.
+   */
+  deskRuleEvents(body: unknown): { events: LiveChatWebhookEvent[]; received: number } {
+    const raw = (body as { resolvedChats?: unknown } | null)?.resolvedChats;
+    const chatIds = Array.isArray(raw) ? raw : [];
+    const events: LiveChatWebhookEvent[] = [];
+    for (const chatId of chatIds) {
+      if (Number.isSafeInteger(chatId)) {
+        events.push({ type: 'rep_resolved', chatId: chatId as number });
+      }
+    }
+    return { events, received: chatIds.length };
   }
 
   /**
@@ -198,16 +221,41 @@ class FakeConnection implements LiveChatConnection {
   }
 
   /**
-   * A user and a conversation named after the chat.
-   * @param input - The chat and the person.
+   * A user and a conversation named after the chat, with the first message in it.
+   * @param input - The chat, the person and the first message.
    * @param input.chatId - Our chat id.
    * @param input.person - The end user.
+   * @param input.firstMessage - Kept in {@link FakeLiveChatProvider.texts}.
    * @param progress - Told each id.
    */
-  async start(input: { chatId: string; person: LiveChatPerson }, progress: LiveChatStartProgress): Promise<void> {
+  async start(input: { chatId: string; person: LiveChatPerson; firstMessage: string }, progress: LiveChatStartProgress): Promise<void> {
     this.desk.calls.push(`start ${input.chatId}`);
     await progress.userCreated(`fake-user-${input.person.externalId}`);
-    await progress.conversationCreated(`fake-thread-${input.chatId}`);
+    const conversationId = `fake-thread-${input.chatId}`;
+    await progress.conversationCreated(conversationId);
+    this.desk.texts.push(`${conversationId}: ${input.firstMessage}`);
+    await progress.firstMessagePosted(`fake-first-message-${input.chatId}`);
+  }
+
+  /**
+   * Whether the test has not taken the conversation from the reps.
+   * @param input - The conversation.
+   * @param input.conversationId - The conversation.
+   */
+  async stillWithReps(input: { conversationId: string }): Promise<boolean> {
+    this.desk.calls.push(`check ${input.conversationId}`);
+    return !this.desk.notWithReps.has(input.conversationId);
+  }
+
+  /**
+   * Keep the note.
+   * @param input - The conversation and the note.
+   * @param input.conversationId - The conversation.
+   * @param input.text - The note.
+   */
+  async tellRep(input: { conversationId: string; text: string }): Promise<void> {
+    this.desk.calls.push(`tell ${input.conversationId}`);
+    this.desk.texts.push(`${input.conversationId}: ${input.text}`);
   }
 
   /**

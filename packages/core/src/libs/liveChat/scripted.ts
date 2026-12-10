@@ -24,6 +24,9 @@
  * Script shape (each call defaults to `ok`; the others are `refuse`, as a desk
  * that says no, and `unavailable`, as one that does not answer):
  *   { "providers": { "zendesk": { "start": "ok", "send": "ok", "close": "unavailable" } } }
+ * A start's first message answers as `start` does, and a note to the rep as
+ * `close` does. A scripted desk always still holds its conversations, so the
+ * check before each message passes.
  */
 import type {
   LiveChatCloseRequest,
@@ -68,16 +71,37 @@ class ScriptedLiveChatConnection implements LiveChatConnection {
   }
 
   /**
-   * Report a user and a conversation named after the chat, or fail as scripted.
-   * @param input - Our chat id and the end user.
+   * Report a user, a conversation named after the chat and its first message, or fail as scripted.
+   * @param input - Our chat id, the end user and the first message.
    * @param input.chatId - Names the conversation.
    * @param input.person - Names the user.
+   * @param input.firstMessage - The text, unused.
    * @param progress - Told each id.
    */
-  async start(input: { chatId: string; person: LiveChatPerson }, progress: LiveChatStartProgress): Promise<void> {
+  async start(input: { chatId: string; person: LiveChatPerson; firstMessage: string }, progress: LiveChatStartProgress): Promise<void> {
     playPart('start', this.part.start);
     await progress.userCreated(`scripted-user-${input.person.externalId}`);
     await progress.conversationCreated(`scripted-conversation-${input.chatId}`);
+    await progress.firstMessagePosted(`scripted-message-scripted-conversation-${input.chatId}-first`);
+  }
+
+  /**
+   * Always true: a scripted desk keeps its conversations with the reps.
+   * @param _input - The conversation, unused.
+   * @param _input.conversationId - Its id.
+   */
+  async stillWithReps(_input: { conversationId: string }): Promise<boolean> {
+    return true;
+  }
+
+  /**
+   * Nothing, or a failure as the script's `close` says.
+   * @param _input - The conversation and the note, unused.
+   * @param _input.conversationId - The conversation.
+   * @param _input.text - The note.
+   */
+  async tellRep(_input: { conversationId: string; text: string }): Promise<void> {
+    playPart('tell', this.part.close);
   }
 
   /**
@@ -124,6 +148,7 @@ class ScriptedLiveChatProvider implements LiveChatProvider {
   readonly defaultRetry: LiveChatRetryPolicy;
   readonly maxPerBulkClose: number;
   readonly longestStartMs: number;
+  readonly longestSendMs: number;
   private readonly real: LiveChatProvider;
   private readonly part: ScriptedPart;
 
@@ -135,6 +160,7 @@ class ScriptedLiveChatProvider implements LiveChatProvider {
     this.defaultRetry = real.defaultRetry;
     this.maxPerBulkClose = real.maxPerBulkClose;
     this.longestStartMs = real.longestStartMs;
+    this.longestSendMs = real.longestSendMs;
   }
 
   /** A scripted connection, whatever the credential holds. */
@@ -157,6 +183,14 @@ class ScriptedLiveChatProvider implements LiveChatProvider {
    */
   webhookEvents(body: unknown): { events: LiveChatWebhookEvent[]; received: number } {
     return this.real.webhookEvents(body);
+  }
+
+  /**
+   * The real provider's desk-rules parsing, or nothing when it has none.
+   * @param body - The parsed delivery.
+   */
+  deskRuleEvents(body: unknown): { events: LiveChatWebhookEvent[]; received: number } {
+    return this.real.deskRuleEvents ? this.real.deskRuleEvents(body) : { events: [], received: 0 };
   }
 
   /**

@@ -1,11 +1,22 @@
 /**
  * Zendesk as a live chat provider, without a network: how each failure is
  * sorted (which the sweep and the start both act on), which webhook events
- * change a chat, and the webhook secret check. Fixtures are fictional.
+ * change a chat (only a rep's own release ends one), which solved tickets
+ * name a chat, whether Agent Workspace still holds a conversation, and the
+ * webhook secret check. Fixtures are fictional.
  */
 import { describe, expect, it } from 'vitest';
 import { ConversationsError } from '@/libs/zendesk/conversations';
 import { zendeskLiveChatProvider } from './zendesk';
+
+describe('how long a Zendesk start or send can run under the most patient retry the YAML allows', () => {
+  it('allows five calls for a start and three, with the one-second second read, for a send, each call up to 5 tries of 15 s with 30 s between', () => {
+    const worstCall = 5 * 15_000 + 4 * 30_000;
+
+    expect(zendeskLiveChatProvider.longestStartMs).toBe(5 * worstCall);
+    expect(zendeskLiveChatProvider.longestSendMs).toBe(3 * worstCall + 1_000);
+  });
+});
 
 /**
  * A Conversations API webhook event.
@@ -46,6 +57,13 @@ describe('zendeskLiveChatProvider.failureOf', () => {
     expect(failure).toMatchObject({ close, refused, logDetail: `Zendesk answered HTTP ${status}.` });
   });
 
+  it('sorts Zendesk\'s limit on one conversation as that chat\'s close to try later, not the whole source failing', () => {
+    const perConversation = zendeskLiveChatProvider.failureOf(new ConversationsError('Zendesk rate limited releasing the conversation.', 429, false, 'switchboard_too_many_actions'));
+    const forTheAccount = zendeskLiveChatProvider.failureOf(new ConversationsError('Zendesk rate limited releasing the conversation.', 429, false, 'too_many_requests'));
+
+    expect([perConversation.close, forTheAccount.close]).toEqual(['try_again', 'source_failing']);
+  });
+
   it('keeps the client\'s word that a send may have left', () => {
     expect(zendeskLiveChatProvider.failureOf(new ConversationsError('reset', null, true)).mayHaveSent).toBe(true);
   });
@@ -56,7 +74,7 @@ describe('zendeskLiveChatProvider.failureOf', () => {
 });
 
 describe('zendeskLiveChatProvider.webhookEvents', () => {
-  it('reads a rep\'s text reply from Agent Workspace and the conversation being let go, and counts every event received', () => {
+  it('reads a rep\'s text reply from Agent Workspace and the rep ending the session, and counts every event received', () => {
     const delivery = {
       events: [
         event('conversation:message', message('business', 'zd:agentWorkspace')),
@@ -64,8 +82,8 @@ describe('zendeskLiveChatProvider.webhookEvents', () => {
         event('conversation:message', message('business', 'zd:answerBot')),
         event('conversation:message', message('business', 'zd:agentWorkspace', { type: 'image', mediaUrl: 'https://example.com/a.png' })),
         event('conversation:read', { conversation: { id: 'conv_1' } }),
-        event('switchboard:releaseControl', { conversation: { id: 'conv_1' } }),
-        event('switchboard:releaseControl', { conversation: {} }),
+        event('switchboard:releaseControl', release('conv_1', 'zd:agentWorkspace', 'AGENT_END_SESSION')),
+        event('switchboard:releaseControl', { ...release('conv_1', 'zd:agentWorkspace', 'AGENT_END_SESSION'), conversation: {} }),
         null,
       ],
     };
@@ -79,11 +97,47 @@ describe('zendeskLiveChatProvider.webhookEvents', () => {
     });
   });
 
+  it.each([
+    ['Vocion\'s own release coming back', release('conv_1', 'api', null)],
+    ['Agent Workspace letting go of a conversation with no messages', release('conv_1', 'zd:agentWorkspace', 'empty_history_on_passcontrol')],
+    ['a release that names no source', { conversation: { id: 'conv_1' }, metadata: { '__zendesk.reason': 'AGENT_END_SESSION' } }],
+  ])('ignores %s, which no rep did', (_case, payload) => {
+    expect(zendeskLiveChatProvider.webhookEvents({ events: [event('switchboard:releaseControl', payload)] })).toEqual({ events: [], received: 1 });
+  });
+
   it('reads a body with no events as an empty delivery', () => {
     expect([zendeskLiveChatProvider.webhookEvents({}), zendeskLiveChatProvider.webhookEvents(null), zendeskLiveChatProvider.webhookEvents({ events: 'x' })]).toEqual([
       { events: [], received: 0 },
       { events: [], received: 0 },
       { events: [], received: 0 },
+    ]);
+  });
+});
+
+describe('zendeskLiveChatProvider.deskRuleEvents', () => {
+  it('reads every chat a solved ticket\'s tags name, once each, whether the tags come as text (split on spaces or commas) or a list', () => {
+    expect([
+      zendeskLiveChatProvider.deskRuleEvents!({ ticketId: '1001', tags: 'vip vocion_live_chat vocion_chat_12 VOCION_CHAT_12 vocion_chat_30' }),
+      zendeskLiveChatProvider.deskRuleEvents!({ ticketId: '1001', tags: ['vocion_live_chat', 'vocion_chat_7', 3] }),
+      zendeskLiveChatProvider.deskRuleEvents!({ ticketId: '1001', tags: 'vocion_live_chat,vocion_chat_8, vip' }),
+    ]).toEqual([
+      { events: [{ type: 'rep_resolved', chatId: 12 }, { type: 'rep_resolved', chatId: 30 }], received: 1 },
+      { events: [{ type: 'rep_resolved', chatId: 7 }], received: 1 },
+      { events: [{ type: 'rep_resolved', chatId: 8 }], received: 1 },
+    ]);
+  });
+
+  it('names no chat from a tag that is not exactly a chat tag', () => {
+    const tags = 'vocion_live_chat vocion_chat_ vocion_chat_abc vocion_chat_12345678901 old_vocion_chat_5 vocion_chat_5x';
+
+    expect(zendeskLiveChatProvider.deskRuleEvents!({ ticketId: '1001', tags })).toEqual({ events: [], received: 1 });
+  });
+
+  it('reads a body that is not a trigger\'s as nothing received', () => {
+    expect([zendeskLiveChatProvider.deskRuleEvents!(null), zendeskLiveChatProvider.deskRuleEvents!('vocion_chat_1'), zendeskLiveChatProvider.deskRuleEvents!({ ticketId: '1001' })]).toEqual([
+      { events: [], received: 0 },
+      { events: [], received: 0 },
+      { events: [], received: 1 },
     ]);
   });
 });
@@ -125,7 +179,74 @@ describe('zendeskLiveChatProvider.connect', () => {
 
     expect([connected.connection.rateLimitedAnswers(), answers.length]).toEqual([2, 0]);
   });
+
+  it.each([
+    ['Agent Workspace holds it', { status: 200, body: { conversation: { id: 'conv_1', activeSwitchboardIntegration: { name: 'zd-agentWorkspace', integrationType: 'zd:agentWorkspace' } } } }, true],
+    ['nothing holds it', { status: 200, body: { conversation: { id: 'conv_1', activeSwitchboardIntegration: null } } }, false],
+    ['the default responder holds it', { status: 200, body: { conversation: { id: 'conv_1', activeSwitchboardIntegration: { name: 'zd-answerBot', integrationType: 'zd:answerBot' } } } }, false],
+    ['Zendesk no longer has it', { status: 404, body: { errors: [{ code: 'conversation_not_found', title: 'Conversation not found' }] } }, false],
+  ] as const)('says a rep still has the conversation only when Agent Workspace holds it: %s', async (_case, answer, held) => {
+    // The same answer twice: a "not held" is read again before it counts.
+    const connection = connectionAnswering([new Response(JSON.stringify(answer.body), { status: answer.status }), new Response(JSON.stringify(answer.body), { status: answer.status })]);
+
+    expect(await connection.stillWithReps({ conversationId: 'conv_1' })).toBe(held);
+  });
+
+  it('reads a conversation again before saying no rep holds it, so a hand-off still settling does not end the chat', async () => {
+    const released = { conversation: { id: 'conv_1', activeSwitchboardIntegration: null } };
+    const held = { conversation: { id: 'conv_1', activeSwitchboardIntegration: { name: 'zd-agentWorkspace' } } };
+    const answers = [new Response(JSON.stringify(released), { status: 200 }), new Response(JSON.stringify(held), { status: 200 })];
+    const waits: Array<{ ms: number; answersLeft: number }> = [];
+
+    expect(await connectionAnswering(answers, recordWait.bind(null, waits, answers)).stillWithReps({ conversationId: 'conv_1' })).toBe(true);
+    expect(answers).toHaveLength(0);
+    // One wait of a second, after the first read and before the second.
+    expect(waits).toEqual([{ ms: 1_000, answersLeft: 1 }]);
+  });
+
+  it('says no rep holds a conversation Zendesk no longer has on the first read, with no wait and no second read', async () => {
+    const answers = [new Response(JSON.stringify({ errors: [{ code: 'conversation_not_found' }] }), { status: 404 }), new Response('{}', { status: 200 })];
+    const waits: Array<{ ms: number; answersLeft: number }> = [];
+
+    expect(await connectionAnswering(answers, recordWait.bind(null, waits, answers)).stillWithReps({ conversationId: 'conv_1' })).toBe(false);
+    expect(answers).toHaveLength(1);
+    expect(waits).toEqual([]);
+  });
+
+  it('throws, rather than guessing, when the conversation cannot be read', async () => {
+    const connection = connectionAnswering([new Response('{}', { status: 503 })]);
+
+    await expect(connection.stillWithReps({ conversationId: 'conv_1' })).rejects.toBeInstanceOf(ConversationsError);
+  });
 });
+
+/**
+ * A Zendesk connection whose calls get these answers, in order, with no retry.
+ * @param answers - The answers.
+ * @param sleep - Its waits; none by default.
+ */
+function connectionAnswering(answers: Response[], sleep: (ms: number) => Promise<void> = noWait) {
+  const connected = zendeskLiveChatProvider.connect(
+    { subdomain: 'northwind', conversationsAppId: 'app_fixture_0001', conversationsKeyId: 'app_key_fixture_0002', conversationsKeySecret: 'fixture-key-secret-0003' },
+    { maxAttempts: 1, baseDelayMs: 1, maxDelayMs: 1 },
+    { fetch: nextAnswerFrom(answers), sleep },
+  );
+  if (!connected.ok) {
+    throw new Error(connected.message);
+  }
+  return connected.connection;
+}
+
+/**
+ * A `switchboard:releaseControl` payload.
+ * @param conversationId - The conversation.
+ * @param sourceType - Who released it: `zd:agentWorkspace` for a rep, `api` for Vocion.
+ * @param reason - Zendesk's `__zendesk.reason`, or null for none.
+ */
+function release(conversationId: string, sourceType: string, reason: string | null) {
+  const metadata: Record<string, string> = reason === null ? { vocionChatId: '12' } : { '__zendesk.reason': reason };
+  return { conversation: { id: conversationId }, metadata, source: { type: sourceType } };
+}
 
 /**
  * A fetch that answers with the next of `answers`, removing it.
@@ -149,3 +270,14 @@ async function fetchNextOf(answers: Response[]): Promise<Response> {
 
 /** A sleep that returns at once. */
 async function noWait(): Promise<void> {}
+
+/**
+ * A wait that returns at once and records how long it was asked for and how
+ * many answers were still unread, so a test can see where it fell between calls.
+ * @param waits - Where each wait is recorded.
+ * @param answers - The connection's answers still unread.
+ * @param ms - How long it was asked to wait.
+ */
+async function recordWait(waits: Array<{ ms: number; answersLeft: number }>, answers: Response[], ms: number): Promise<void> {
+  waits.push({ ms, answersLeft: answers.length });
+}

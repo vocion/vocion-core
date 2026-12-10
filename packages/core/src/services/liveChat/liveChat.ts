@@ -45,16 +45,27 @@
  * - A MESSAGE IS NEVER SENT TWICE. A provider never retries a send that may
  *   have left; its row is marked failed with a reason that says it may still
  *   have arrived.
+ *
+ * - A CHAT OPENS WITH THE PERSON'S FIRST MESSAGE. The provider posts it before
+ *   handing the conversation to its reps, because a desk may let go of an
+ *   empty one at once (Zendesk's Agent Workspace does: AG-3688 spike). So a
+ *   start always carries a message, stored first like any other.
+ *
+ * - A MESSAGE GOES ONLY WHERE A REP STILL HOLDS THE CONVERSATION. Before each
+ *   send the provider is asked (`stillWithReps`). When the rep's side has let
+ *   the conversation go and Vocion has not heard yet (a webhook still on its
+ *   way, or lost), posting would open a new case the person never sees
+ *   answered, so the message is refused and the chat ends as `rep`.
  */
 import type { ChatRow, LiveChatDeps, LiveChatEndedReason, LiveChatState } from './chats';
 import type { ActionCaller } from '@/libs/actions/types';
 import type { DbTransaction } from '@/libs/DbTransaction';
 import type { LiveChatConnection, LiveChatProvider, LiveChatStartProgress } from '@/libs/liveChat/types';
-import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray } from 'drizzle-orm';
 import { db } from '@/libs/DB';
 import { logger } from '@/libs/Logger';
 import { liveChatMessageSchema, liveChatSchema } from '@/models/Schema';
-import { chatById, endChat, isOpen, LiveChatError, liveChatLogDetail, nowOf, OPEN_STATES } from './chats';
+import { chatById, endChat, isOpen, LiveChatError, liveChatLogDetail, nowOf, OPEN_STATES, updatedAtWhileOpen } from './chats';
 import { closeEndedChat } from './close';
 import { connectLiveChatSource, enabledLiveChatSource, liveChatSourceOfChat } from './sources';
 
@@ -83,6 +94,14 @@ const START_UNAVAILABLE_SENTENCE = 'The support desk could not be reached, so th
 export const ABANDONED_START_SENTENCE = 'The chat did not finish opening with the support desk. Start a new chat.';
 /** What a message to a chat that is over answers. */
 const CHAT_CLOSED_SENTENCE = 'This chat has ended. Start a new one to talk to a rep.';
+/**
+ * What a message refused because no rep holds the conversation any more
+ * answers, and stores on the message. It doesn't say the rep ended it: the
+ * desk may also have dropped the conversation, and Vocion can't tell which.
+ */
+export const REP_ENDED_SENTENCE = 'This chat has ended, so this message was not sent. Start a new chat to talk to a rep.';
+/** What a start's first message stores when the chat did not open: no rep will see it, whether or not the desk took it. */
+const FIRST_MESSAGE_NOT_DELIVERED_SENTENCE = 'The chat did not open, so this message did not reach a rep.';
 /**
  * What a start or a message answers when the source's credential lacks what
  * live chat needs. The end user may read it, so it names no setting; what is
@@ -116,16 +135,17 @@ export type LiveChatView = {
 };
 
 /**
- * Open a chat for this end user, or hand back the one they already have.
- * @param input - Who, under which key, and an optional first message.
+ * Open a chat for this end user with their first message, or hand back the
+ * one they already have (posting nothing).
+ * @param input - Who, under which key, and their first message.
  * @param input.orgId - The workspace.
  * @param input.caller - The end user, as the calling app knows them.
  * @param input.idempotencyKey - The caller's key for this start; a repeat returns the same chat.
- * @param input.message - Posted once the chat is open for reps.
+ * @param input.message - The first message, posted before the conversation reaches the reps.
  * @param deps - Injected for tests.
  */
 export async function startLiveChat(
-  input: { orgId: string; caller: ActionCaller; idempotencyKey: string; message?: string },
+  input: { orgId: string; caller: ActionCaller; idempotencyKey: string; message: string },
   deps: LiveChatDeps = {},
 ): Promise<{ created: boolean; chat: LiveChatView }> {
   const { orgId, caller, idempotencyKey } = input;
@@ -165,8 +185,15 @@ export async function startLiveChat(
     return { created: false, chat: await viewOf(winner) };
   }
 
+  const firstMessage = await db.transaction(tx => storePendingMessage(tx, inserted.id, input.message, nowOf(deps)));
+  if (!firstMessage) {
+    // Ended before the start reached the provider (the person, holding the id
+    // a racing start handed back, ended it): there is nothing to open.
+    return { created: true, chat: await viewOf((await chatById(inserted.id)) ?? inserted) };
+  }
+
   try {
-    await openOnProvider(inserted, caller, connected.connection, deps);
+    await openOnProvider(inserted, caller, connected.connection, { id: firstMessage.id, text: input.message }, deps);
   } catch (err) {
     const failure = source.provider.failureOf(err);
     const code = failure.refused ? 'PROVIDER_REFUSED' : 'PROVIDER_UNAVAILABLE';
@@ -178,6 +205,11 @@ export async function startLiveChat(
       .set({ state: 'failed', lastError: sentence, endedAt: failedAt, updatedAt: failedAt })
       .where(and(eq(liveChatSchema.id, inserted.id), inArray(liveChatSchema.state, [...OPEN_STATES])))
       .returning();
+    // Whatever the desk did with it (a posted one keeps its provider id), the
+    // conversation never reached a rep, so the person is told it did not either.
+    await db.update(liveChatMessageSchema)
+      .set({ status: 'failed', lastError: FIRST_MESSAGE_NOT_DELIVERED_SENTENCE })
+      .where(eq(liveChatMessageSchema.id, firstMessage.id));
     if (failed) {
       // A conversation made before the failure may already be with the reps.
       await closeEndedChat(failed, deps);
@@ -185,19 +217,15 @@ export async function startLiveChat(
     throw new LiveChatError(code, sentence, inserted.id);
   }
 
-  if (input.message) {
-    const opened = await chatById(inserted.id);
-    if (opened && isOpen(opened.state) && opened.providerConversationId) {
-      await postOnChat(opened, opened.providerConversationId, connected.connection, source.provider, input.message, deps);
-    }
-  }
   const fresh = await chatById(inserted.id);
   return { created: true, chat: await viewOf(fresh ?? inserted) };
 }
 
 /**
  * Send the end user's message to the rep. The message is stored first, so the
- * person sees it at once and a failure is kept with its reason.
+ * person sees it at once and a failure is kept with its reason. When the rep's
+ * side has already let the conversation go, the message is kept as failed,
+ * the chat ends as `rep`, and this throws `CHAT_CLOSED`.
  * @param input - The chat and the text.
  * @param input.orgId - The workspace.
  * @param input.callerId - The end user's id.
@@ -265,11 +293,23 @@ export async function getLiveChat(input: { orgId: string; callerId: string; chat
 /** Records each id a start gets from the provider as it goes. Exported for its test. */
 export class StartProgressRecorder implements LiveChatStartProgress {
   private readonly chatId: number;
+  private readonly firstMessageId: number;
   private readonly deps: LiveChatDeps;
 
-  constructor(chatId: number, deps: LiveChatDeps) {
+  constructor(chatId: number, firstMessageId: number, deps: LiveChatDeps) {
     this.chatId = chatId;
+    this.firstMessageId = firstMessageId;
     this.deps = deps;
+  }
+
+  /**
+   * Mark the stored first message sent, with the provider's id for it.
+   * @param providerMessageId - The id.
+   */
+  async firstMessagePosted(providerMessageId: string): Promise<void> {
+    await db.update(liveChatMessageSchema)
+      .set({ status: 'sent', providerMessageId, lastError: null })
+      .where(eq(liveChatMessageSchema.id, this.firstMessageId));
   }
 
   /**
@@ -290,28 +330,20 @@ export class StartProgressRecorder implements LiveChatStartProgress {
 }
 
 /**
- * `updated_at` for a write a start makes as it goes: `now` while the chat is
- * open, and left as it was once the chat ended or failed. The sweep reads a
- * closed chat whose `updated_at` still equals its `ended_at` as owing a close
- * never tried, so a start that finishes after the sweep failed its chat must
- * not move it, or that close would wait out the retry spacing.
- * @param now - The time to stamp while open.
- */
-function updatedAtWhileOpen(now: Date) {
-  return sql`case when ${inArray(liveChatSchema.state, [...OPEN_STATES])} then ${now.toISOString()}::timestamp else ${liveChatSchema.updatedAt} end`;
-}
-
-/**
- * Open the provider's side of a new chat, then mark it open for messages.
+ * Open the provider's side of a new chat with its first message, then mark it
+ * open for messages.
  * @param chat - The new row.
  * @param caller - The end user.
  * @param connection - The source's provider connection.
+ * @param firstMessage - The stored first message.
+ * @param firstMessage.id - Its row.
+ * @param firstMessage.text - What the person wrote.
  * @param deps - Injected for tests.
  */
-async function openOnProvider(chat: ChatRow, caller: ActionCaller, connection: LiveChatConnection, deps: LiveChatDeps): Promise<void> {
+async function openOnProvider(chat: ChatRow, caller: ActionCaller, connection: LiveChatConnection, firstMessage: { id: number; text: string }, deps: LiveChatDeps): Promise<void> {
   await connection.start(
-    { chatId: String(chat.id), person: { externalId: externalIdFor(chat.orgId, caller.id), name: caller.name, email: caller.email } },
-    new StartProgressRecorder(chat.id, deps),
+    { chatId: String(chat.id), person: { externalId: externalIdFor(chat.orgId, caller.id), name: caller.name, email: caller.email }, firstMessage: firstMessage.text },
+    new StartProgressRecorder(chat.id, firstMessage.id, deps),
   );
   const [stillOpen] = await db.update(liveChatSchema)
     .set({ providerOpenedAt: nowOf(deps), lastActivityAt: nowOf(deps), lastError: null, updatedAt: nowOf(deps) })
@@ -328,7 +360,8 @@ async function openOnProvider(chat: ChatRow, caller: ActionCaller, connection: L
 }
 
 /**
- * Store the user's message, post it, and record how that went.
+ * Store the user's message, check the rep's side still holds the
+ * conversation, post it, and record how that went.
  * @param chat - An open chat.
  * @param conversationId - Its provider conversation.
  * @param connection - Its source's provider connection.
@@ -341,18 +374,29 @@ async function postOnChat(chat: ChatRow, conversationId: string, connection: Liv
   if (!row) {
     throw new LiveChatError('CHAT_CLOSED', CHAT_CLOSED_SENTENCE, chat.id);
   }
+  let withReps: boolean;
+  try {
+    withReps = await connection.stillWithReps({ conversationId });
+  } catch (err) {
+    // Nothing was posted, so the person may safely send it again.
+    const failure = provider.failureOf(err);
+    logger.warn('live chat message not sent: could not read whether a rep still holds the conversation', { orgId: chat.orgId, chatId: chat.id, messageId: row.id, provider: chat.provider, error: liveChatLogDetail(err, failure) });
+    return markMessageFailed(row, NOT_SENT_SENTENCE);
+  }
+  if (!withReps) {
+    await markMessageFailed(row, REP_ENDED_SENTENCE);
+    // The rep's side let the conversation go, so there is nothing left to close there.
+    await endChat(chat.id, 'rep', nowOf(deps), 'closed');
+    logger.info('live chat message refused: the rep\'s side had already let the conversation go; chat ended as rep', { orgId: chat.orgId, chatId: chat.id, messageId: row.id, provider: chat.provider });
+    throw new LiveChatError('CHAT_CLOSED', REP_ENDED_SENTENCE, chat.id);
+  }
   let posted: { id: string };
   try {
     posted = await connection.sendUserMessage({ conversationId, userId: chat.providerUserId, text });
   } catch (err) {
     const failure = provider.failureOf(err);
-    const reason = failure.mayHaveSent ? MAY_HAVE_SENT_SENTENCE : NOT_SENT_SENTENCE;
-    const [failed] = await db.update(liveChatMessageSchema)
-      .set({ status: 'failed', lastError: reason })
-      .where(eq(liveChatMessageSchema.id, row.id))
-      .returning();
     logger.warn('live chat message not sent', { orgId: chat.orgId, chatId: chat.id, messageId: row.id, provider: chat.provider, error: liveChatLogDetail(err, failure) });
-    return messageViewOf(failed ?? row);
+    return markMessageFailed(row, failure.mayHaveSent ? MAY_HAVE_SENT_SENTENCE : NOT_SENT_SENTENCE);
   }
   // Outside the try: the provider has the message, so a failure to record that
   // must never be stored as "not sent", which would invite the person to send it again.
@@ -361,6 +405,19 @@ async function postOnChat(chat: ChatRow, conversationId: string, connection: Liv
     .where(eq(liveChatMessageSchema.id, row.id))
     .returning();
   return messageViewOf(sent ?? row);
+}
+
+/**
+ * Mark a stored user message failed with the sentence the person reads.
+ * @param row - The message, as stored.
+ * @param reason - Why it failed.
+ */
+async function markMessageFailed(row: typeof liveChatMessageSchema.$inferSelect, reason: string): Promise<LiveChatMessageView> {
+  const [failed] = await db.update(liveChatMessageSchema)
+    .set({ status: 'failed', lastError: reason })
+    .where(eq(liveChatMessageSchema.id, row.id))
+    .returning();
+  return messageViewOf(failed ?? { ...row, status: 'failed', lastError: reason });
 }
 
 /**

@@ -7,8 +7,11 @@ import { expect, test } from '@playwright/test';
  * Live chat with a rep, end to end over real HTTP: an app starts a chat with a
  * Bearer token, the rep's reply arrives on the webhook (with Zendesk's own
  * payload shape and its secret in X-API-Key), the app sees it on its next
- * poll, sends a message, and ends the chat; a rep closing the ticket ends a
- * chat too; a delivery without the secret changes nothing.
+ * poll, sends a message, and ends the chat; a rep ending the session ends a
+ * chat too (and Vocion's own release coming back does not); a solved ticket
+ * reported by a Zendesk Support trigger to the desk-rules webhook ends one; a
+ * start with no first message is refused; a delivery without the secret
+ * changes nothing.
  *
  * Everything on our side is real: the routes, the token check, the vault that
  * holds the source's credential, the webhook secret check, the chat rows. The
@@ -94,9 +97,9 @@ function auth() {
  * Start a chat as {@link CALLER}.
  * @param request - Playwright's request fixture.
  * @param idempotencyKey - The tap's key.
- * @param message - The first message, if any.
+ * @param message - The first message.
  */
-async function startChat(request: APIRequestContext, idempotencyKey: string, message?: string) {
+async function startChat(request: APIRequestContext, idempotencyKey: string, message: string) {
   const started = await request.post('/api/v1/live-chats', { headers: auth(), data: { caller: CALLER, idempotencyKey, message } });
 
   expect(started.status()).toBe(201);
@@ -181,12 +184,40 @@ test('a chat starts, takes the rep\'s webhook reply on the next poll, sends a me
   });
 });
 
-test('a rep closing the ticket ends the chat, and the app sees it on its next poll', async ({ request }) => {
-  const chat = await startChat(request, 'tap-2');
+test('a rep ending the session ends the chat, and the app sees it on its next poll; Vocion\'s own release coming back changes nothing', async ({ request }) => {
+  const chat = await startChat(request, 'tap-2', 'Where is my order?');
+  const conversation = { id: `scripted-conversation-${chat.chatId}` };
 
-  const closed = await deliver(request, WEBHOOK_SECRET, [{ type: 'switchboard:releaseControl', payload: { conversation: { id: `scripted-conversation-${chat.chatId}` } } }]);
+  const echo = await deliver(request, WEBHOOK_SECRET, [{ type: 'switchboard:releaseControl', payload: { conversation, metadata: { vocionChatId: String(chat.chatId) }, source: { type: 'api' } } }]);
 
-  expect(closed.status()).toBe(200);
+  expect(await echo.json()).toEqual({ ok: true, events: 1, applied: 0 });
+  expect((await poll(request, chat.chatId)).state).toBe('waiting');
+
+  const closed = await deliver(request, WEBHOOK_SECRET, [{ type: 'switchboard:releaseControl', payload: { conversation, metadata: { '__zendesk.reason': 'AGENT_END_SESSION' }, source: { type: 'zd:agentWorkspace' } } }]);
+
+  expect(await closed.json()).toEqual({ ok: true, events: 1, applied: 1 });
   expect(await poll(request, chat.chatId)).toMatchObject({ state: 'ended', endedReason: 'rep' });
   expect(storedChat(chat.chatId)).toMatchObject({ state: 'ended', endedReason: 'rep', providerCloseOutcome: 'closed' });
+});
+
+test('a solved ticket reported to the desk-rules webhook ends the chat its tag names, only with the secret', async ({ request }) => {
+  const chat = await startChat(request, 'tap-3', 'Can I move my lesson?');
+  const solved = { ticketId: '1001', tags: `vocion_live_chat vocion_chat_${chat.chatId}` };
+  const address = `/api/webhooks/live-chat/${fixtures.orgId}/zendesk/desk-rules`;
+
+  const refused = await request.post(address, { headers: { 'x-api-key': 'not-the-secret' }, data: solved });
+  const accepted = await request.post(address, { headers: { 'x-api-key': WEBHOOK_SECRET }, data: solved });
+
+  expect([refused.status(), accepted.status()]).toEqual([401, 200]);
+  expect(await accepted.json()).toEqual({ ok: true, events: 1, applied: 1 });
+  expect(await poll(request, chat.chatId)).toMatchObject({ state: 'ended', endedReason: 'rep' });
+  // The close is left to the live chat sweep (it may or may not have run yet), so it is not asserted here.
+  expect(storedChat(chat.chatId)).toMatchObject({ state: 'ended', endedReason: 'rep', messages: [{ direction: 'user', status: 'sent' }] });
+});
+
+test('a start with no first message is refused and opens nothing', async ({ request }) => {
+  const started = await request.post('/api/v1/live-chats', { headers: auth(), data: { caller: CALLER, idempotencyKey: 'tap-4' } });
+
+  expect(started.status()).toBe(400);
+  expect((await started.json()).error.code).toBe('VALIDATION_FAILED');
 });
