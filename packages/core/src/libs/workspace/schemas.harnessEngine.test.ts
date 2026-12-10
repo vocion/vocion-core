@@ -35,3 +35,17 @@ describe('harness.routeModels survives the parse (ADR 0006)', () => {
     expect(AgentManifestSchema.safeParse({ ...base, harness: { routeModels: Array.from({ length: 13 }, () => ({ engine: 'openhands' })) } }).success).toBe(false);
   });
 });
+
+describe('harness.recommendActions survives the parse (the agent\'s card list)', () => {
+  it('keeps the cards an agent lists, so the tool can hold it to them', () => {
+    expect(AgentManifestSchema.parse({ ...base, harness: { recommendActions: ['zendesk.create_ticket'] } }).harness).toMatchObject({ recommendActions: ['zendesk.create_ticket'] });
+  });
+
+  it('refuses an empty list, which would read as "no cards" but offer every card', () => {
+    expect(AgentManifestSchema.safeParse({ ...base, harness: { recommendActions: [] } }).success).toBe(false);
+  });
+
+  it('says nothing when the agent lists no cards, so it keeps every card it offers today', () => {
+    expect(AgentManifestSchema.parse({ ...base, harness: { model: 'claude-opus-5-5' } }).harness).not.toHaveProperty('recommendActions');
+  });
+});

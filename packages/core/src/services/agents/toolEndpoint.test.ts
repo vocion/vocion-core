@@ -208,3 +208,81 @@ describe('executeToolCall — the context a container turn gets back', () => {
     spy.mockRestore();
   });
 });
+
+/**
+ * A container-run support agent in org A with the given card list, if any.
+ * @param recommendActions - Its `harness.recommendActions`; undefined lists none.
+ */
+async function insertSupportLead(recommendActions?: string[]): Promise<void> {
+  await db.insert(agentSchema).values({
+    orgId: ORG_A,
+    slug: 'support-lead',
+    name: 'Support lead A',
+    systemPrompt: 'You answer members of org A.',
+    skillSlugs: [],
+    connectorSources: [],
+    objectTypeSlugs: [],
+    harnessConfig: { provider: 'runtime', ...(recommendActions ? { recommendActions } : {}) },
+  });
+}
+
+describe('executeToolCall — an agent that lists its cards (harness.recommendActions)', () => {
+  // The container's recommend_action calls land here, so the list has to hold
+  // on this path as well as in process: the tool is rebuilt from the agent
+  // row, never from anything the container sends.
+  const emailCard = {
+    action_id: 'gmail.send',
+    action_input: { to: 'member@northwind.example', subject: 'Your refund', body: 'We refunded the second charge.', draft: true },
+    label: 'Email the member about the refund',
+    rationale: 'The member asked on Dec 3 whether the second charge would come back.',
+  };
+
+  it('refuses a card outside the list and puts nothing up', async () => {
+    await insertSupportLead(['zendesk.create_ticket']);
+    const token = signClaim({ orgId: ORG_A, agentSlug: 'support-lead' });
+
+    const result = await executeToolCall({ token, tool: 'recommend_action', input: emailCard });
+
+    expect(result.ok).toBe(true);
+
+    const outcome = result as Extract<typeof result, { ok: true }>;
+    const answer = JSON.parse(outcome.output) as { ok: boolean; error: string };
+
+    expect(answer.ok).toBe(false);
+    expect(answer.error).toContain('does not offer "gmail.send"');
+    expect(outcome.events.filter(e => e.type === 'recommended_action')).toHaveLength(0);
+  });
+
+  it('puts up a card for a listed action', async () => {
+    await insertSupportLead(['zendesk.create_ticket']);
+    const token = signClaim({ orgId: ORG_A, agentSlug: 'support-lead' });
+
+    const result = await executeToolCall({
+      token,
+      tool: 'recommend_action',
+      input: {
+        action_id: 'zendesk.create_ticket',
+        action_input: { subject: 'Charged twice this month', summary: 'Asks for a refund of a second charge.', topic: 'billing' },
+        label: 'Create a ticket',
+        rationale: 'A refund needs a person who can see the account.',
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    expect((result as Extract<typeof result, { ok: true }>).events).toEqual([
+      expect.objectContaining({ type: 'recommended_action', recommendation: expect.objectContaining({ actionId: 'zendesk.create_ticket' }) }),
+    ]);
+  });
+
+  it('puts up any card for an agent with no list, as before the field existed', async () => {
+    await insertSupportLead();
+    const token = signClaim({ orgId: ORG_A, agentSlug: 'support-lead' });
+
+    const result = await executeToolCall({ token, tool: 'recommend_action', input: emailCard });
+
+    expect(result.ok).toBe(true);
+    expect((result as Extract<typeof result, { ok: true }>).events).toEqual([
+      expect.objectContaining({ type: 'recommended_action', recommendation: expect.objectContaining({ actionId: 'gmail.send' }) }),
+    ]);
+  });
+});
