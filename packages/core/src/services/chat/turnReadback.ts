@@ -125,17 +125,29 @@ const isSecondRow = or(
 );
 
 /**
+ * The query for the row that names the cut turn `turnId` as the one it ends.
+ * Its `continues_message_id = <id>` is what lets Postgres use the partial
+ * index on that column (`migrations/concurrent/0210`) instead of scanning
+ * every message on every poll; `turnReadback.test.ts` checks the plan.
+ * @param conversationId - The turn's conversation.
+ * @param turnId - The cut turn's `truncated` row.
+ */
+export function linkedRestOfCutQuery(conversationId: number, turnId: number) {
+  return db
+    .select({ status: message.status, content: message.content })
+    .from(message)
+    .where(and(eq(message.continuesMessageId, turnId), eq(message.conversationId, conversationId), eq(message.role, 'assistant'), isSecondRow))
+    .orderBy(asc(message.id))
+    .limit(1);
+}
+
+/**
  * The row that names the cut turn `turnId` as the one it ends.
  * @param conversationId - The turn's conversation.
  * @param turnId - The cut turn's `truncated` row.
  */
 async function linkedRestOfCut(conversationId: number, turnId: number): Promise<SecondRow | null> {
-  const [row] = await db
-    .select({ status: message.status, content: message.content })
-    .from(message)
-    .where(and(eq(message.conversationId, conversationId), eq(message.role, 'assistant'), eq(message.continuesMessageId, turnId), isSecondRow))
-    .orderBy(asc(message.id))
-    .limit(1);
+  const [row] = await linkedRestOfCutQuery(conversationId, turnId);
   return row ?? null;
 }
 

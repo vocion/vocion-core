@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@/libs/DB');
 
 const { SkillTurnError } = await import('./skillTurn');
-const { jsonLengthWithin, parseSkillTurnRequest, SKILL_TURN_LIMITS, skillTurnFailureKind } = await import('./skillTurnRequest');
+const { jsonLengthWithin, lazyOutputSchema, parseSkillTurnRequest, readSkillTurnRequest, SKILL_TURN_LIMITS, skillTurnFailureKind } = await import('./skillTurnRequest');
 
 const OUTPUT_SCHEMA = {
   type: 'object',
@@ -237,6 +237,33 @@ describe('parseSkillTurnRequest bounds its own work', () => {
     }
 
     expect(refusal({ outputSchema: { type: 'object', default: deep } })).toBe('outputSchema: must be at most 20000 characters as JSON');
+  });
+});
+
+describe('readSkillTurnRequest and lazyOutputSchema', () => {
+  const UNCOMPILABLE = { type: 'object', properties: { a: { type: 'strng' } } };
+
+  it('passes a schema only the compile would refuse, leaving the compile for later', () => {
+    const read = readSkillTurnRequest(body({ outputSchema: UNCOMPILABLE }));
+
+    expect(read).toMatchObject({ ok: true, request: { outputSchema: UNCOMPILABLE } });
+    // Every bounded rule still refuses here, as in parseSkillTurnRequest.
+    expect(readSkillTurnRequest(body({ outputSchema: { type: 'object', properties: { a: { $ref: '#/x' } } } })).ok).toBe(false);
+  });
+
+  it('compiles when called, and throws the 400\'s message as a SkillTurnError the route answers with VALIDATION_FAILED', () => {
+    expect(lazyOutputSchema(OUTPUT_SCHEMA)().safeParse({ items: [] }).success).toBe(true);
+
+    let thrown: unknown;
+    try {
+      lazyOutputSchema(UNCOMPILABLE)();
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toBeInstanceOf(SkillTurnError);
+    expect((thrown as Error).message).toBe(refusal({ outputSchema: UNCOMPILABLE }));
+    expect(skillTurnFailureKind(thrown)).toBe('invalid_request');
   });
 });
 

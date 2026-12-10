@@ -23,6 +23,7 @@
  * but field names, and is at most {@link MAX_MESSAGE_CHARS} characters.
  */
 
+import type { z } from 'zod';
 import type { SkillTurnOptions } from './skillTurn';
 import { SlugSchema } from '@/libs/workspace/schemas';
 import { compileOutputSchema } from './jsonSchemaSupport';
@@ -58,8 +59,8 @@ export const MAX_MESSAGE_CHARS = 500;
 /** What the route hands the turn, less the org (the caller's) and the belt (always empty). */
 export type SkillTurnRequest = Pick<
   SkillTurnOptions<unknown>,
-  'skillSlug' | 'agentSlug' | 'task' | 'context' | 'outputSchema' | 'outputInstruction' | 'maxAnswerRetries' | 'timeoutMs'
->;
+  'skillSlug' | 'agentSlug' | 'task' | 'context' | 'outputInstruction' | 'maxAnswerRetries' | 'timeoutMs'
+> & { outputSchema: z.ZodType<unknown> };
 
 /** The body fields, as read off the request — the route names each one it reads. */
 export type SkillTurnBody = Record<'skillSlug' | 'agentSlug' | 'task' | 'context' | 'outputSchema' | 'outputInstruction' | 'maxAnswerRetries' | 'timeoutMs', unknown>;
@@ -252,7 +253,8 @@ export function jsonLengthWithin(value: unknown, max: number): number | null {
 
 /**
  * The output schema, cheapest check first: an object, its length as JSON,
- * the subset walk, the root type. Compiling waits until the whole body passed.
+ * the subset walk, the root type. Compiling waits until the whole body passed
+ * and, over HTTP, until the skill and agent are found.
  * @param value - The field's value.
  * @param issues - Where a problem is recorded.
  */
@@ -277,12 +279,19 @@ function readOutputSchema(value: unknown, issues: Issues): Record<string, unknow
   return value;
 }
 
+/** A request that passed every bounded check, its output schema not yet compiled. */
+export type SkillTurnRequestFields = Omit<SkillTurnRequest, 'outputSchema'> & { outputSchema: Record<string, unknown> };
+
 /**
- * Validate a request body and convert its output schema.
+ * Validate a request body against every bounded rule: sizes, slugs, the
+ * schema's length and its subset walk. Compiling the schema, the one step
+ * whose cost grows with the schema's shape, is left to the caller
+ * ({@link lazyOutputSchema}), so a request that fails a cheaper check later
+ * on (a paused workspace, a missing skill) never pays it.
  * @param body - The fields the route read off the request.
- * @returns The turn's options, or at most {@link MAX_ISSUES} problems in one message of at most {@link MAX_MESSAGE_CHARS} characters.
+ * @returns The turn's fields, or at most {@link MAX_ISSUES} problems in one message of at most {@link MAX_MESSAGE_CHARS} characters.
  */
-export function parseSkillTurnRequest(body: SkillTurnBody): { ok: true; request: SkillTurnRequest } | { ok: false; message: string } {
+export function readSkillTurnRequest(body: SkillTurnBody): { ok: true; request: SkillTurnRequestFields } | { ok: false; message: string } {
   const issues = new Issues();
   const skillSlug = readSlug(body.skillSlug, 'skillSlug', issues);
   const agentSlug = isAbsent(body.agentSlug) ? undefined : readSlug(body.agentSlug, 'agentSlug', issues);
@@ -298,10 +307,6 @@ export function parseSkillTurnRequest(body: SkillTurnBody): { ok: true; request:
   ) {
     return { ok: false, message: boundedMessage(issues.list.join('; ')) };
   }
-  const compiled = compileOutputSchema(outputSchema);
-  if (!compiled.ok) {
-    return { ok: false, message: boundedMessage(`outputSchema: ${compiled.message}`) };
-  }
   return {
     ok: true,
     request: {
@@ -309,7 +314,7 @@ export function parseSkillTurnRequest(body: SkillTurnBody): { ok: true; request:
       ...(agentSlug ? { agentSlug } : {}),
       task,
       ...(context ? { context } : {}),
-      outputSchema: compiled.type,
+      outputSchema,
       outputInstruction,
       // Over HTTP a broken answer gets a bounded number of retries even when
       // the body names none; in-app callers keep the executor's own default.
@@ -319,8 +324,43 @@ export function parseSkillTurnRequest(body: SkillTurnBody): { ok: true; request:
   };
 }
 
+/**
+ * The output schema as {@link runSkillTurn} takes it lazily: compiled only
+ * when the turn reaches it, after the skill and agent are found. A schema the
+ * validator refuses throws a `SkillTurnError` with reason
+ * `output_schema_invalid`, carrying the 400's message.
+ * @param schema - A schema that passed {@link readSkillTurnRequest}.
+ */
+export function lazyOutputSchema(schema: Record<string, unknown>): () => z.ZodType<unknown> {
+  return () => {
+    const compiled = compileOutputSchema(schema);
+    if (!compiled.ok) {
+      throw new SkillTurnError(boundedMessage(`outputSchema: ${compiled.message}`), 'output_schema_invalid');
+    }
+    return compiled.type;
+  };
+}
+
+/**
+ * Validate a request body and convert its output schema: {@link readSkillTurnRequest},
+ * then the compile, in one step.
+ * @param body - The fields the route read off the request.
+ * @returns The turn's options, or at most {@link MAX_ISSUES} problems in one message of at most {@link MAX_MESSAGE_CHARS} characters.
+ */
+export function parseSkillTurnRequest(body: SkillTurnBody): { ok: true; request: SkillTurnRequest } | { ok: false; message: string } {
+  const read = readSkillTurnRequest(body);
+  if (!read.ok) {
+    return read;
+  }
+  const compiled = compileOutputSchema(read.request.outputSchema);
+  if (!compiled.ok) {
+    return { ok: false, message: boundedMessage(`outputSchema: ${compiled.message}`) };
+  }
+  return { ok: true, request: { ...read.request, outputSchema: compiled.type } };
+}
+
 /** How a failed turn is answered: each maps to one status. */
-export type SkillTurnFailureKind = 'not_found' | 'budget_exceeded' | 'answer_invalid' | 'timeout';
+export type SkillTurnFailureKind = 'invalid_request' | 'not_found' | 'budget_exceeded' | 'answer_invalid' | 'timeout';
 
 /**
  * Sort a thrown error into a failure the caller can act on, or null for a
@@ -335,6 +375,8 @@ export function skillTurnFailureKind(error: unknown): SkillTurnFailureKind | nul
     return null;
   }
   switch (error.reason) {
+    case 'output_schema_invalid':
+      return 'invalid_request';
     case 'agent_not_found':
     case 'no_agent_mounts_skill':
     case 'skill_not_applied':

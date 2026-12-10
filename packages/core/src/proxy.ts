@@ -209,6 +209,9 @@ export const config = {
     // (`proxyClientMaxBodySize`), so a phone video or a 20 MB chat file arrived
     // truncated and failed to parse. The proxy passes `/api/*` through untouched.
     // `api/v1/artifacts/video` is the factory's recording upload (up to 200 MB).
-    '/((?!_next|_vercel|monitoring|api/auth|api/mobile/share|api/chat/attachments|api/v1/artifacts/video|icon|apple-icon|opengraph-image|twitter-image|manifest|robots|sitemap|.*\\..*).*)',
+    // `api/v1/skill-turns` reads its body against its own 512 KB limit
+    // (`readJsonBodyWithin`); matched here, Next would first buffer up to
+    // 10 MB of it, in whatever chunks it arrived, before the route's auth ran.
+    '/((?!_next|_vercel|monitoring|api/auth|api/mobile/share|api/chat/attachments|api/v1/artifacts/video|api/v1/skill-turns|icon|apple-icon|opengraph-image|twitter-image|manifest|robots|sitemap|.*\\..*).*)',
   ],
 };

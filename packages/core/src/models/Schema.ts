@@ -2055,6 +2055,9 @@ export const conversationMessageSchema = pgTable('conversation_message', {
   // Full-text search over message content for the rail's history search.
   // Built CONCURRENTLY in migrations/concurrent/0094 — declared here for the ORM.
   index('conversation_message_content_fts_idx').using('gin', sql`to_tsvector('simple', ${table.content})`),
+  // The row that ends a cut turn, found by the turn read-back on every poll.
+  // Built CONCURRENTLY in migrations/concurrent/0210 — declared here for the ORM.
+  index('conversation_message_continues_message_idx').on(table.continuesMessageId).where(sql`${table.continuesMessageId} is not null`),
 ]);
 
 /**
