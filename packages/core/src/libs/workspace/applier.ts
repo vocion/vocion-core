@@ -866,6 +866,9 @@ async function upsertAgent(
     teamSlug: effectiveTeamSlug(agent, teams),
     parentAgentSlug: agent.parent ?? null,
   };
+  // Before the offline return, so `workspace:check` says it too.
+  const { unregisteredCardActions } = await import('@/libs/actions/offeredCards');
+  warnUnregisteredCardActions(agent.slug, unregisteredCardActions(agent.harness?.recommendActions), warnings);
   if (mode.offline) {
     return 'unknown';
   }
@@ -925,6 +928,27 @@ function warnKept(resource: string, slug: string, fields: readonly string[], war
 
 /** The agent lists a dropped-to-empty apply is worth warning about. */
 const AGENT_LIST_FIELDS = ['playbookSlugs', 'skillSlugs', 'objectTypeSlugs', 'learningSteps', 'handles'] as const;
+
+/**
+ * Warn about each id in an agent's card list (`harness.recommendActions`)
+ * that no registered action carries: a typo, or an action since removed.
+ * The list still applies as written, and a card for an id on it that no
+ * action carries is refused, so a list made only of these offers no cards
+ * at all. Without this warning the first sign would be an agent that never
+ * puts up a card.
+ * @param slug - The agent's slug.
+ * @param unregistered - The listed ids no registered action carries (`unregisteredCardActions`).
+ * @param warnings - The apply's running warnings list; pushed into in place.
+ */
+function warnUnregisteredCardActions(slug: string, unregistered: readonly string[], warnings: ApplyResult['warnings']): void {
+  if (unregistered.length === 0) {
+    return;
+  }
+  const names = unregistered.map(id => `"${id}"`).join(', ');
+  const message = `harness.recommendActions names ${names}, which no registered action carries; this agent offers no card for ${unregistered.length === 1 ? 'it' : 'them'}. Check the spelling of each id.`;
+  console.warn(`[workspace apply] agent "${slug}": ${message}`);
+  warnings.push({ resource: 'agent', slug, message });
+}
 
 /**
  * Warn when this apply would empty out one of an agent's authored lists

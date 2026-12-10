@@ -17,8 +17,8 @@ import { z } from 'zod';
 import { actionInSourceScope } from '@/libs/actions/availability';
 import { labelWithResolvedRefs } from '@/libs/actions/cardLabel';
 import { cardRunnableOf } from '@/libs/actions/cardRunnable';
-import { notOfferedRefusal, offeredCardActions, offersCardFor } from '@/libs/actions/offeredCards';
-import { actionInputHints, getAction, listActions } from '@/libs/actions/registry';
+import { noOfferableCardsSentence, notOfferedRefusal, offerableActionIds, offeredCardActions, offersCardFor } from '@/libs/actions/offeredCards';
+import { actionInputHints, getAction } from '@/libs/actions/registry';
 import { repairActionInput } from '@/libs/actions/repairInput';
 import { restatesLabel } from '@/libs/actions/restatesLabel';
 import { SUGGESTED_DECISIONS } from '@/libs/actions/suggestedDecision';
@@ -91,9 +91,10 @@ async function filingCardRefusal(ctx: RuntimeContext, input: Record<string, unkn
 /**
  * The actions the tool's own description lists: the ones the caller names
  * (the card pass names its card's action up front) that the agent may offer,
- * else the agent's whole `harness.recommendActions`. Empty means the
- * description points at the ACTIONS section of the instructions instead: an
- * agent with no list, or one whose list names no registered action.
+ * else the agent's whole `harness.recommendActions`, as registered actions.
+ * Empty when none of those is a registered action, which includes an agent
+ * with no list whose caller named none (`actionsDescription` tells an agent
+ * with no list from one whose list names nothing it can offer).
  * @param offered - The agent's card list (`offeredCardActions`); null offers every action.
  * @param actionIds - The caller's ids, when it names any.
  */
@@ -103,6 +104,31 @@ function describedActions(offered: ReadonlySet<string> | null, actionIds: readon
   return named
     .map(id => getAction(id))
     .filter((a): a is Action => !!a);
+}
+
+/**
+ * The part of the tool's description that names the actions it takes. The
+ * actions to show are named here with their input fields. With none to show,
+ * an agent with no card list is pointed at the ACTIONS section of its
+ * instructions, which lists every action once; an agent with a list is told
+ * why it has none to offer (`noOfferableCardsSentence`), never sent to a
+ * section full of actions its list refuses.
+ * @param offered - The agent's card list (`offeredCardActions`); null offers every action.
+ * @param shown - The actions to name: on its list or named by the caller, and in reach of its sources.
+ */
+function actionsDescription(offered: ReadonlySet<string> | null, shown: readonly Action[]): string {
+  if (shown.length === 0) {
+    if (offered === null) {
+      return 'Action ids and their input fields are listed under ACTIONS in your instructions.';
+    }
+    return noOfferableCardsSentence(offered);
+  }
+  const available = shown.map(a => `${a.id} — ${a.description}`).join('\n');
+  // The field names, with * on the required ones — read off the schemas, so
+  // a card is not refused for `object_type` where the action says `objectType`
+  // (finding 20, 2026-09-25: every refused card was a guessed field name).
+  const inputs = actionInputHints(shown.map(a => a.id));
+  return `Available actions:\n${available}\n\nEach action's input fields, exactly as named (* = required) — action_input must use these names and nothing else:\n${inputs}`;
 }
 
 /**
@@ -117,12 +143,8 @@ function describedActions(offered: ReadonlySet<string> | null, actionIds: readon
 export function recommendActionTool(ctx: RuntimeContext, opts: { actionIds?: readonly string[] } = {}) {
   const offered = offeredCardActions(ctx.harnessConfig);
   const described = describedActions(offered, opts.actionIds);
-  const shown = (described.length > 0 ? described : listActions().filter(action => offersCardFor(offered, action.id))).filter(action => actionInSourceScope(action, ctx));
-  const available = shown.map(a => `${a.id} — ${a.description}`).join('\n');
-  // The field names, with * on the required ones — read off the schemas, so
-  // a card is not refused for `object_type` where the action says `objectType`
-  // (finding 20, 2026-09-25: every refused card was a guessed field name).
-  const inputs = actionInputHints(shown.map(a => a.id));
+  const shown = described.filter(action => actionInSourceScope(action, ctx));
+  const actionsText = actionsDescription(offered, shown);
 
   return tool(
     async (input) => {
@@ -141,7 +163,7 @@ export function recommendActionTool(ctx: RuntimeContext, opts: { actionIds?: rea
       // it may not offer is never sent back for a better rationale first.
       if (action_id && offered && !offersCardFor(offered, action_id)) {
         console.warn('recommend_action refused: not one of the agent\'s cards', { agentSlug: ctx.agentSlug, actionId: action_id, offered: [...offered] });
-        return JSON.stringify({ ok: false, error: notOfferedRefusal(offered, action_id) });
+        return JSON.stringify({ ok: false, error: notOfferedRefusal(offered, action_id, ctx) });
       }
       // Repaired below when the repair has one right answer.
       let action_input = given;
@@ -171,7 +193,13 @@ export function recommendActionTool(ctx: RuntimeContext, opts: { actionIds?: rea
           // Said out loud: a refused card is a card nobody saw, and for a day
           // (2026-09-24/25) every one of them counted as emitted (finding 20).
           console.warn('recommend_action refused: no such action', { agentSlug: ctx.agentSlug, actionId: action_id, label });
-          return JSON.stringify({ ok: false, error: `No registered action "${action_id}". Registered: ${listActions().filter(a => offersCardFor(offered, a.id)).map(a => a.id).join(', ')}. Pick one of these, or recommend without an action id when the next step is a person's, not a system's.` });
+          // An agent with a list is named the same actions its description
+          // shows; one with none, every registered action, as before the list.
+          const offerable = offerableActionIds(offered, offered ? ctx : undefined);
+          const error = offered && offerable.length === 0
+            ? `No registered action "${action_id}". ${noOfferableCardsSentence(offered)}`
+            : `No registered action "${action_id}". Registered: ${offerable.join(', ')}. Pick one of these, or recommend without an action id when the next step is a person's, not a system's.`;
+          return JSON.stringify({ ok: false, error });
         }
         // One right answer is applied, not asked for (a title from the
         // label, a workspace path made absolute): `libs/actions/repairInput.ts`.
@@ -251,7 +279,7 @@ export function recommendActionTool(ctx: RuntimeContext, opts: { actionIds?: rea
     },
     {
       name: 'recommend_action',
-      description: `Put a recommended action in front of the person as ONE DECISION docked above their composer (not dead text): Approve runs it as them, Reject drops it, and their answer comes back to you. Use this for every concrete next action you suggest that maps to a connector action; nothing sends without their approval. Prefer this over spelling the action out in prose. ${described.length > 0 ? `Available actions:\n${available}\n\nEach action's input fields, exactly as named (* = required) — action_input must use these names and nothing else:\n${inputs}` : 'Action ids and their input fields are listed under ACTIONS in your instructions.'}`,
+      description: `Put a recommended action in front of the person as ONE DECISION docked above their composer (not dead text): Approve runs it as them, Reject drops it, and their answer comes back to you. Use this for every concrete next action you suggest that maps to a connector action; nothing sends without their approval. Prefer this over spelling the action out in prose. ${actionsText}`,
       schema: z.object({
         action_id: z.string().describe('Registered action id, e.g. "gmail.send"'),
         action_input: z.record(z.string(), z.unknown()).describe('Pre-filled payload for the action — for a reply, gmail.send: { to: "Name <address>", cc (everyone still copied on the thread), subject: "Re: <thread subject>", threadId (the thread being answered), body (the reply only), signature (how the sender signs, when known), draft: true }'),

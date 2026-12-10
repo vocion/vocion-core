@@ -367,6 +367,16 @@ export async function runCardBackstop(input: { answer: string; already: readonly
   const result: CardBackstopResult = { listed: 0, emitted: 0, refused: 0, typed: 0, drafts: 0, notes: [] };
   const rules = cardRulesOf(input.agentPrompt);
   const onScreen = [...input.already];
+  // NOTHING TO OFFER, NOTHING TO LIST. An agent whose card list
+  // (`harness.recommendActions`) leaves no action it can offer here would
+  // pay for a list pass whose every card is refused. An agent with no list
+  // always has actions in scope (those that name no source kind), so only a
+  // listed agent stops here.
+  const catalog = deps.actionCatalog();
+  if (!catalog) {
+    log('card backstop: skipped, the agent has no card action it can offer', {});
+    return result;
+  }
 
   // 1. LIST — small and fast: labels and a line of why, never a body.
   deps.emit({ type: 'status', label: 'Finding the decisions in the answer' });
@@ -376,7 +386,7 @@ export async function runCardBackstop(input: { answer: string; already: readonly
 Reply with JSON only, no prose: [{"label": "<button label, under 80 chars, starts with the verb>", "why": "<one line: why now>", "action": "<one action id from the list>"}]
 
 Registered actions:
-${deps.actionCatalog()}${rules ? `\n\nThe agent's own rules, for what counts as a card:\n${rules.slice(0, 4_000)}` : ''}`;
+${catalog}${rules ? `\n\nThe agent's own rules, for what counts as a card:\n${rules.slice(0, 4_000)}` : ''}`;
   const already = onScreen.length > 0 ? `Already carded (do NOT list these): ${onScreen.map(l => `"${l}"`).join(', ')}\n\n` : '';
   const listed = await lister.invoke([new SystemMessage(listSys), new HumanMessage(`LIST THE DECISIONS\n\n${already}THE ANSWER:\n${input.answer}`)], { signal: AbortSignal.timeout(LIST_TIMEOUT_MS), callbacks: deps.callbacks } as never);
   await deps.charge('classifier', listed);
@@ -585,7 +595,7 @@ export async function realCardBackstopDeps(opts: { ctx: RuntimeContext; orgId: s
     },
     precheck: async (actionId, input) => {
       if (offered && !offersCardFor(offered, actionId)) {
-        return notOfferedRefusal(offered, actionId);
+        return notOfferedRefusal(offered, actionId, ctx);
       }
       const action = registry.getAction(actionId);
       if (!action) {

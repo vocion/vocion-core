@@ -1478,7 +1478,8 @@ export const AgentManifestSchema = z.object({
      * recommend_action describes only these and refuses any other id, in
      * process and from the agent runtime container alike, and the zero-card
      * backstop writes only these. A former id of a renamed action still
-     * matches. Covers recommend_action and the backstop, not propose_action
+     * matches; an id no registered action carries offers no card and is
+     * warned about at apply (`libs/workspace/applier.ts`). Covers recommend_action and the backstop, not propose_action
      * and not a purpose-built tool that offers its own fixed card. To offer
      * no cards at all, exclude the tool (`excludeTools: [recommend_action]`),
      * which is why the list cannot be empty. Optional rather than defaulted
