@@ -9,14 +9,16 @@
  * The caller states the answer's shape as JSON Schema, because a client in
  * another language cannot hand over a zod type. Every answer is checked
  * against that schema itself by a JSON Schema validator
- * (`jsonSchemaSupport.ts`); a schema with a keyword the validator would not
- * check, or that is not valid JSON Schema, is the caller's error (400), never
- * a turn that runs and then validates against something less.
+ * (`jsonSchemaSupport.ts`). A schema outside the bounded subset
+ * (`outputSchemaSubset.ts`), with a keyword the validator would not check, or
+ * that is not valid JSON Schema, is the caller's error (400), never a turn
+ * that runs and then validates against something less.
  */
 
 import type { SkillTurnOptions } from './skillTurn';
 import { z } from 'zod';
 import { compileOutputSchema } from './jsonSchemaSupport';
+import { checkOutputSchemaShape } from './outputSchemaSubset';
 import { SkillTurnError } from './skillTurn';
 
 /** The bounds a request is held to. */
@@ -58,7 +60,16 @@ const bodySchema = z.object({
     )
     .nullish(),
   outputSchema: z.record(z.string(), z.unknown())
-    .refine(schema => JSON.stringify(schema).length <= SKILL_TURN_LIMITS.outputSchemaChars, `must be at most ${SKILL_TURN_LIMITS.outputSchemaChars} characters as JSON`)
+    .superRefine((schema, ctx) => {
+      // The shape first: its walk stops at the depth limit, where serializing
+      // a schema nested thousands deep would overflow the stack.
+      const shape = checkOutputSchemaShape(schema);
+      if (!shape.ok) {
+        ctx.addIssue({ code: 'custom', message: `cannot be used (${shape.message})` });
+      } else if (JSON.stringify(schema).length > SKILL_TURN_LIMITS.outputSchemaChars) {
+        ctx.addIssue({ code: 'custom', message: `must be at most ${SKILL_TURN_LIMITS.outputSchemaChars} characters as JSON` });
+      }
+    })
     .refine(schema => schema.type === 'object', 'must be a JSON Schema with "type": "object" at the root'),
   outputInstruction: nonBlank(SKILL_TURN_LIMITS.outputInstructionChars),
   maxAnswerRetries: z.number().int().min(0).max(SKILL_TURN_LIMITS.maxAnswerRetries).nullish(),

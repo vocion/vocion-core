@@ -5,37 +5,46 @@
  * The check is the caller's own schema, run by a JSON Schema validator (Ajv,
  * draft 2020-12), not a conversion of it into another type system: a
  * converter that drops what it cannot represent lets an answer through that
- * the schema forbids, and a list of what it drops can never be shown to be
- * complete. So every keyword in the schema, at any depth, is one of:
+ * the schema forbids. The schema must first fit the bounded subset in
+ * `outputSchemaSubset.ts` (no regular expressions, no references, no
+ * `uniqueItems`, at most 32 levels, 2 000 schemas, 200 of them under a
+ * keyword that repeats them per item), because the validator
+ * runs in the process every workspace shares. Within it, every keyword at
+ * every depth is one of:
  *
- *   - an assertion of JSON Schema 2020-12, checked on every answer (the
- *     applicator, validation, unevaluated and format-free core keywords:
- *     `type`, `enum`, `const`, `properties`, `required`, `items`, `minItems`,
- *     `allOf`, `$ref`, …, plus the draft-07 `definitions` / `dependencies`
- *     and OpenAPI's `nullable`, which the validator also checks);
+ *   - an assertion, checked on every answer: `type`, `enum`, `const`,
+ *     `nullable`, `properties`, `required`, `additionalProperties`,
+ *     `unevaluatedProperties`, `minProperties`, `maxProperties`,
+ *     `dependentRequired`, `dependentSchemas`, the draft-07 `dependencies`,
+ *     `items`, `prefixItems`, `unevaluatedItems`, `contains`, `minContains`,
+ *     `maxContains`, `minItems`, `maxItems`, `minLength`, `maxLength`,
+ *     `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`,
+ *     `multipleOf`, `allOf`, `anyOf`, `oneOf`, `not`, `if` / `then` / `else`;
  *   - an annotation the specification itself never checks: `title`,
  *     `description`, `default`, `examples`, `readOnly`, `writeOnly`,
- *     `deprecated`, `$comment`, and the identifiers `$id`, `$anchor`,
- *     `$schema` (2020-12 only), `$vocabulary`;
- *   - or the caller's error, a 400 before any model call: an unknown keyword
- *     (strict mode), a keyword that would have no effect where it stands
- *     (`then` with no `if`, `minContains` with no `contains`), any `format`
- *     (no format is registered, so none could be checked), the content
- *     keywords (`contentMediaType`, `contentEncoding`, `contentSchema`, which
- *     2020-12 makes annotations a reader may take for checks), a `$ref` the
- *     schema cannot resolve on its own, and a schema that is not valid JSON
- *     Schema.
+ *     `deprecated`, `$comment`, and `$schema` (2020-12, root only);
+ *   - or the caller's error, a 400 before any model call: anything else, a
+ *     keyword that would have no effect where it stands (`then` with no
+ *     `if`, `minContains` with no `contains`), and a schema that is not valid
+ *     JSON Schema.
  *
- * The validator's findings reach the model as the corrective retry's reason,
- * so an answer that breaks a deep rule is told which path and why.
+ * The validator stops at the first failing rule, and at most
+ * {@link MAX_FINDINGS} findings, each cut to {@link MAX_FINDING_CHARS}
+ * characters, reach the model as the corrective retry's reason, so an answer
+ * that breaks a deep rule is told which path and why without the text
+ * growing with the answer.
  */
 
 import type { ErrorObject } from 'ajv';
 import Ajv2020 from 'ajv/dist/2020';
 import { z } from 'zod';
+import { checkOutputSchemaShape } from './outputSchemaSubset';
 
-/** 2020-12 annotations a reader could take for checks; removed so using one is a 400. */
-const UNCHECKED_ANNOTATIONS = ['contentMediaType', 'contentEncoding', 'contentSchema'] as const;
+/** The most findings one failed answer reports. */
+const MAX_FINDINGS = 5;
+/** The longest one finding's message and each key of its path may be. */
+const MAX_FINDING_CHARS = 200;
+const MAX_PATH_KEY_CHARS = 60;
 
 /**
  * A validator that refuses anything it would not check. A new instance per
@@ -44,7 +53,7 @@ const UNCHECKED_ANNOTATIONS = ['contentMediaType', 'contentEncoding', 'contentSc
  */
 function strictValidator(): Ajv2020 {
   const ajv = new Ajv2020({
-    // Unknown keywords, unknown formats and keywords with no effect throw.
+    // Keywords with no effect throw; unknown keywords too, behind the subset walk.
     strict: true,
     // Legal JSON Schema that strict mode would also refuse: `properties`
     // without `type`, a tuple without `maxItems`, `required` naming a
@@ -52,13 +61,26 @@ function strictValidator(): Ajv2020 {
     strictTypes: false,
     strictTuples: false,
     strictRequired: false,
-    allErrors: true,
+    // The first failing rule only: with every finding, one rule broken by
+    // each item of a long answer made an error text of megabytes.
+    allErrors: false,
+    // The subset has no `$ref`; kept off so one could never be inlined per use.
+    inlineRefs: false,
+    // The optimizer's passes grow faster than the code: 1 400 oneOf branches
+    // took 480 ms to compile with it and 130 ms without.
+    code: { optimize: false },
     logger: false,
   });
-  for (const keyword of UNCHECKED_ANNOTATIONS) {
-    ajv.removeKeyword(keyword);
-  }
   return ajv;
+}
+
+/**
+ * Text cut to `max` characters, marked where it was cut.
+ * @param text - The text.
+ * @param max - The longest it may be.
+ */
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
 /**
@@ -70,7 +92,7 @@ function pathOf(pointer: string): Array<string | number> {
     .split('/')
     .slice(1)
     .map(part => part.replace(/~1/g, '/').replace(/~0/g, '~'))
-    .map(part => (/^(?:0|[1-9]\d*)$/.test(part) ? Number(part) : part));
+    .map(part => (/^(?:0|[1-9]\d*)$/.test(part) ? Number(part) : clip(part, MAX_PATH_KEY_CHARS)));
 }
 
 /**
@@ -81,7 +103,7 @@ function pathOf(pointer: string): Array<string | number> {
 function messageOf(error: ErrorObject): string {
   const message = error.message ?? `fails "${error.keyword}"`;
   const name = error.params.additionalProperty ?? error.params.unevaluatedProperty;
-  return typeof name === 'string' ? `${message} ("${name}")` : message;
+  return clip(typeof name === 'string' ? `${message} ("${clip(name, MAX_PATH_KEY_CHARS)}")` : message, MAX_FINDING_CHARS);
 }
 
 /**
@@ -90,17 +112,21 @@ function messageOf(error: ErrorObject): string {
  * @returns The type (it accepts exactly the values the schema accepts, and returns them unchanged), or why the schema is refused.
  */
 export function compileOutputSchema(schema: Record<string, unknown>): { ok: true; type: z.ZodType<unknown> } | { ok: false; message: string } {
+  const shape = checkOutputSchemaShape(schema);
+  if (!shape.ok) {
+    return { ok: false, message: `cannot be used (${shape.message})` };
+  }
   let validate: ReturnType<Ajv2020['compile']>;
   try {
     validate = strictValidator().compile(schema);
   } catch (error) {
-    return { ok: false, message: `cannot be used (${error instanceof Error ? error.message : String(error)})` };
+    return { ok: false, message: `cannot be used (${clip(error instanceof Error ? error.message : String(error), MAX_FINDING_CHARS * 2)})` };
   }
   const type = z.unknown().superRefine((value, ctx) => {
     if (validate(value)) {
       return;
     }
-    for (const error of validate.errors ?? []) {
+    for (const error of (validate.errors ?? []).slice(0, MAX_FINDINGS)) {
       ctx.addIssue({ code: 'custom', path: pathOf(error.instancePath), message: messageOf(error) });
     }
   });

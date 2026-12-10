@@ -422,6 +422,19 @@ describe('GET /api/v1/conversations/:id/turns/:turnId', () => {
     expect(await read(conv, turnId)).toMatchObject({ status: 'complete', reply: 'Food: checking.\n\nFood: one.' });
   });
 
+  it('keeps an earlier cut turn open when only a row in another conversation names it', async () => {
+    // A row elsewhere that names the earlier turn's id ends nothing here, so
+    // the unlinked rest after both turns could still be the earlier one's.
+    const conv = await conversation();
+    const earlier = await message(conv, { content: `Music: two events.\n\n${NOTICE}`, status: 'truncated' });
+    const later = await message(conv, { content: `Food: checking.\n\n${NOTICE}`, status: 'truncated' });
+    await message(conv, { content: 'Food: one.', status: 'continued' });
+    const elsewhere = await conversation();
+    await message(elsewhere, { content: 'Another thread\'s linked rest.', status: 'continued', continues: earlier });
+
+    expect(await read(conv, later)).toEqual({ conversationId: conv, turnId: later, status: 'answering', reply: 'Food: checking.' });
+  });
+
   it('never pairs two pre-link cut turns whose runs overlapped, even once both ends exist', async () => {
     // Both runs were going at once, so either could have written the first end.
     const conv = await conversation();
