@@ -23,6 +23,7 @@ const { clerkAuth } = await import('@/libs/Auth');
 const { mountSkills } = await import('@/services/playbooks/mount');
 const { buildDomainTools } = await import('@/services/agents/tools/registry');
 const { buildChatModelForOrg } = await import('@/libs/llm');
+const { logger } = await import('@/libs/Logger');
 const { POST } = await import('./route');
 
 const mockBearer = vi.mocked(authenticateBearer);
@@ -184,7 +185,7 @@ describe('POST /api/v1/skill-turns', () => {
     const unconvertible = await call(request({ outputSchema: { type: 'object', properties: { a: { $ref: 'https://schemas.example/a.json' } } } }));
 
     expect(unconvertible.status).toBe(400);
-    expect(await unconvertible.json()).toMatchObject({ error: { message: expect.stringMatching(/^outputSchema: cannot be used \(can't resolve reference/) } });
+    expect(await unconvertible.json()).toMatchObject({ error: { message: expect.stringMatching(/^outputSchema: cannot be used \("\$ref" is not supported/) } });
     expect(vi.mocked(buildChatModelForOrg)).not.toHaveBeenCalled();
   });
 
@@ -284,17 +285,66 @@ describe('POST /api/v1/skill-turns', () => {
     mockBearer.mockResolvedValue(token(ORG) as never);
     scriptedModel([]);
 
-    for (const outputSchema of [
-      { type: 'object', allOf: [{ properties: { keys: { type: 'array', items: { type: 'string', maxLenght: 3 } } } }] },
-      { type: 'object', properties: { when: { type: 'string', format: 'date-time' } } },
-    ]) {
+    let tooDeep: Record<string, unknown> = { type: 'string' };
+    for (let level = 1; level < 33; level++) {
+      tooDeep = { not: tooDeep };
+    }
+    for (const [outputSchema, says] of [
+      [{ type: 'object', allOf: [{ properties: { keys: { type: 'array', items: { type: 'string', maxLenght: 3 } } } }] }, /unknown keyword: "maxLenght"/],
+      [{ type: 'object', properties: { when: { type: 'string', format: 'date-time' } } }, /"format" is not supported/],
+      [{ type: 'object', properties: { a: { type: 'array', items: { type: 'string', pattern: '^(a+)+$' } } } }, /"pattern" runs a regular expression/],
+      [{ type: 'object', $ref: '#' }, /"\$ref" is not supported/],
+      [{ type: 'object', properties: { a: { type: 'array', uniqueItems: true } } }, /"uniqueItems" is not supported/],
+      [{ ...tooDeep, type: 'object' }, /nests deeper than 32 levels/],
+    ] as const) {
       const res = await call(request({ outputSchema }));
 
       expect(res.status).toBe(400);
-      expect(await res.json()).toMatchObject({ error: { code: 'VALIDATION_FAILED', message: expect.stringMatching(/^outputSchema: cannot be used \((strict mode: unknown keyword: "maxLenght"|unknown format "date-time")/) } });
+      expect(await res.json()).toMatchObject({ error: { code: 'VALIDATION_FAILED', message: expect.stringMatching(new RegExp(`^outputSchema: cannot be used \\(.*${says.source}`)) } });
     }
 
     expect(vi.mocked(buildChatModelForOrg)).not.toHaveBeenCalled();
+
+    // Before the pause check too: a paused workspace still hears what is wrong with its schema.
+    await db.update(projectSchema).set({ pausedAt: new Date('2026-12-01T09:00:00Z'), pausedBy: 'token:t9' }).where(eq(projectSchema.id, ORG));
+
+    expect((await call(request({ outputSchema: { type: 'object', $ref: '#' } }))).status).toBe(400);
+  });
+
+  it('keeps the reason a broken answer is told short, in the retry, the log and the 422', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    // Every one of 5 000 items misses a property with a 19 000-character name.
+    const name = 'x'.repeat(19_000);
+    const outputSchema = { type: 'object', properties: { a: { type: 'array', items: { type: 'object', required: [name] } } } };
+    const answer = JSON.stringify({ a: Array.from({ length: 5000 }, () => ({})) });
+    const warn = vi.spyOn(logger, 'warn');
+    const model = scriptedModel([answer, answer]);
+
+    const res = await call(request({ outputSchema, maxAnswerRetries: 1 }));
+
+    expect(res.status).toBe(422);
+
+    const { error } = await res.json() as { error: { message: string } };
+    const reason = error.message.slice(error.message.indexOf('attempt(s): ') + 'attempt(s): '.length);
+
+    expect(reason).toMatch(/^a\.0: must have required property 'xxx/);
+    expect(reason.length).toBeLessThanOrEqual(1000);
+    expect(error.message.length).toBeLessThan(1200);
+
+    const retry = model.invoke.mock.calls[1]![0].at(-1) as { content: string };
+
+    expect(retry.content.length).toBeLessThan(1000 + 'Your answer did not validate: . Answer again with ONLY the JSON object, no prose, no fences. items: one entry per key.'.length + 1);
+
+    const errorLogged = (args: readonly unknown[]): string | null => {
+      const fields = args[1];
+      return fields && typeof fields === 'object' && 'error' in fields && typeof fields.error === 'string' ? fields.error : null;
+    };
+    const logged = warn.mock.calls.map(errorLogged).filter(text => text !== null);
+
+    expect(logged.length).toBe(2);
+    expect(logged.every(text => text.length <= 1000)).toBe(true);
+
+    warn.mockRestore();
   });
 
   it('holds the answer to the keywords a converter drops: minItems with no items, a closed allOf branch', async () => {

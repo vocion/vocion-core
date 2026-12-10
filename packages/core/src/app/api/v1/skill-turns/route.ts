@@ -20,12 +20,26 @@ import { authApi, isErrorResponse, jsonError, readJsonBody } from '../_shared';
  * together. `outputSchema` is a JSON Schema with `"type": "object"` at the
  * root (JSON Schema 2020-12), at most 20 000 characters as JSON. Every
  * answer is checked against that schema itself, at every depth, by a JSON
- * Schema validator: each keyword is either checked or an annotation the
- * specification never checks (`title`, `description`, `default`,
- * `examples`, `readOnly`, `writeOnly`, `deprecated`, `$comment`), and
- * anything else is a 400 — an unknown keyword, any `format`, the content
- * keywords, a keyword with no effect where it stands (`then` with no `if`),
- * a `$ref` outside the schema, or a schema that is not valid JSON Schema.
+ * Schema validator, and the schema must fit a bounded subset. Checked:
+ * `type`, `enum`, `const`, `nullable`, `properties`, `required`,
+ * `additionalProperties`, `unevaluatedProperties`, `minProperties`,
+ * `maxProperties`, `dependentRequired`, `dependentSchemas`, `dependencies`,
+ * `items`, `prefixItems`, `unevaluatedItems`, `contains`, `minContains`,
+ * `maxContains`, `minItems`, `maxItems`, `minLength`, `maxLength`,
+ * `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`,
+ * `multipleOf`, `allOf`, `anyOf`, `oneOf`, `not`, `if`/`then`/`else`.
+ * Annotations: `title`, `description`, `default`, `examples`, `readOnly`,
+ * `writeOnly`, `deprecated`, `$comment`, and `$schema` (2020-12, root only).
+ * Anything else is a 400: the keywords that run a regular expression
+ * (`pattern`, `patternProperties`, `propertyNames`), every reference or
+ * identity keyword (`$ref`, `$defs`, `definitions`, `$dynamicRef`,
+ * `$dynamicAnchor`, `$recursiveRef`, `$recursiveAnchor`, `$anchor`, `$id`,
+ * `$vocabulary`; write a shared schema out where it is used),
+ * `uniqueItems`, `format`, the content keywords, any unknown keyword, a
+ * keyword with no effect where it stands (`then` with no `if`), a schema
+ * that is not valid JSON Schema, and a schema more than 32 levels deep, with
+ * more than 2 000 schemas, or with more than 200 under `items`, `contains`,
+ * `additionalProperties`, `unevaluatedItems` and `unevaluatedProperties`.
  * `outputInstruction` (at most 4000
  * characters) describes the fields in words. `maxAnswerRetries` (0–3) caps the
  * corrective retries an answer that does not validate gets. `timeoutMs` is
@@ -42,7 +56,8 @@ import { authApi, isErrorResponse, jsonError, readJsonBody } from '../_shared';
  * applied to the workspace, the named agent does not exist, or no agent
  * mounts the skill; 402 when the agent's, the skill-turn feature's or the
  * workspace's hard budget cap is spent (no model call is made); 422 when the
- * model's answer never satisfied the schema; 504 when a model call was cut
+ * model's answer never satisfied the schema (the reason names the first
+ * broken rule, at most 1 000 characters); 504 when a model call was cut
  * off at `timeoutMs`.
  * Auth: tenant API token or dashboard session.
  * @param req - The request.

@@ -123,7 +123,7 @@ describe('parseSkillTurnRequest', () => {
   });
 
   it('refuses a schema the validator cannot use, rather than running against something else', () => {
-    expect(refusal({ outputSchema: { type: 'object', properties: { a: { $ref: 'https://schemas.example/a.json' } } } })).toMatch(/^outputSchema: cannot be used \(can't resolve reference/);
+    expect(refusal({ outputSchema: { type: 'object', properties: { a: { $ref: 'https://schemas.example/a.json' } } } })).toBe('outputSchema: cannot be used ("$ref" is not supported: write the schema out where it is used (at #/properties/a))');
     expect(refusal({ outputSchema: { type: 'object', properties: { a: { type: 'strng' } } } })).toMatch(/^outputSchema: cannot be used \(schema is invalid/);
   });
 
@@ -155,7 +155,7 @@ describe('parseSkillTurnRequest limits', () => {
   it('refuses a keyword the validator would not check, naming it', () => {
     const nested = { type: 'object', properties: { tags: { type: 'array', items: { type: 'string', maxLenght: 20 } } } };
 
-    expect(refusal({ outputSchema: nested })).toBe('outputSchema: cannot be used (strict mode: unknown keyword: "maxLenght")');
+    expect(refusal({ outputSchema: nested })).toBe('outputSchema: cannot be used (unknown keyword: "maxLenght" (at #/properties/tags/items))');
   });
 
   it('never hands the turn a tool list from the body', () => {

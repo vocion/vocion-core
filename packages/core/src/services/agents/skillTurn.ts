@@ -126,6 +126,9 @@ export type SkillTurnResult<T> = {
   durationMs: number;
 };
 
+/** The longest an answer's validation failure is told: to the log, the model's retry and the caller. */
+export const MAX_ANSWER_ERROR_CHARS = 1000;
+
 /**
  * A validation failure the MODEL can act on.
  *
@@ -137,13 +140,18 @@ export type SkillTurnResult<T> = {
  * @param err - Whatever the schema or JSON.parse threw.
  */
 function describeAnswerError(err: unknown): string {
+  let text: string;
   if (err && typeof err === 'object' && 'issues' in err && Array.isArray((err as { issues: unknown[] }).issues)) {
     const issues = (err as { issues: Array<{ path?: Array<string | number>; message: string }> }).issues;
-    return issues
+    text = issues
       .map(i => (i.path && i.path.length > 0 ? `${i.path.join('.')}: ${i.message}` : i.message))
       .join('; ');
+  } else {
+    text = err instanceof Error ? err.message : String(err);
   }
-  return err instanceof Error ? err.message : String(err);
+  // The text goes into a log line, the retry message and the caller's error,
+  // so its length must not grow with the answer or the schema.
+  return text.length > MAX_ANSWER_ERROR_CHARS ? `${text.slice(0, MAX_ANSWER_ERROR_CHARS - 1)}…` : text;
 }
 
 const DEFAULT_MAX_TOOL_CALLS = 3;

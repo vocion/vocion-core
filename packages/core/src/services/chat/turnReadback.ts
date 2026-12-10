@@ -155,7 +155,9 @@ async function legacyRestOfCut(conversationId: number, turnId: number): Promise<
   const isOpenCut = and(
     eq(message.status, 'truncated'),
     isNull(message.settledAt),
-    sql`not ${exists(db.select({ one: sql`1` }).from(ender).where(eq(ender.continuesMessageId, message.id)))}`,
+    // Within the conversation, as every second row is: unscoped, each read
+    // scanned the whole table, and a row elsewhere naming this id is no end.
+    sql`not ${exists(db.select({ one: sql`1` }).from(ender).where(and(eq(ender.conversationId, message.conversationId), eq(ender.continuesMessageId, message.id))))}`,
   );
   const isUnlinkedSecondRow = and(isSecondRow, isNull(message.continuesMessageId));
   const ofThisConversation = and(eq(message.conversationId, conversationId), eq(message.role, 'assistant'));

@@ -30,7 +30,7 @@ const { agentBudgetSchema, agentSchema } = await import('@/models/Schema');
 const { mountSkills } = await import('@/services/playbooks/mount');
 const { buildDomainTools } = await import('@/services/agents/tools/registry');
 const { buildChatModelForOrg } = await import('@/libs/llm');
-const { runSkillTurn, SkillTurnError } = await import('./skillTurn');
+const { MAX_ANSWER_ERROR_CHARS, runSkillTurn, SkillTurnError } = await import('./skillTurn');
 
 const ORG = 'org_skill_turn';
 
@@ -198,6 +198,34 @@ describe('runSkillTurn', () => {
     // One answer, one corrective retry, then stop — the third scripted
     // response is never asked for.
     expect(calls).toHaveLength(2);
+  });
+
+  it('cuts what did not validate to 1 000 characters, however many rules the answer broke', async () => {
+    await seedAgent();
+    const answer = JSON.stringify({ tags: Array.from({ length: 5000 }, () => 1) });
+    const { model, calls } = fakeModel([{ content: answer }, { content: answer }]);
+    vi.mocked(buildChatModelForOrg).mockResolvedValue(model as never);
+
+    const failure = await runSkillTurn({
+      orgId: ORG,
+      skillSlug: 'regenerate-sequence-copy',
+      task: 'answer',
+      // A zod schema reports every broken item: 5 000 findings.
+      outputSchema: z.object({ tags: z.array(z.string()) }),
+      outputInstruction: 'tags: strings.',
+      maxAnswerRetries: 1,
+    }).then(() => {
+      throw new Error('expected the turn to fail');
+    }, (error: unknown) => error as Error);
+    const reason = failure.message.slice(failure.message.indexOf('attempt(s): ') + 'attempt(s): '.length);
+
+    expect(reason).toMatch(/^tags\.0: /);
+    expect(reason).toHaveLength(MAX_ANSWER_ERROR_CHARS);
+    expect(reason.endsWith('…')).toBe(true);
+
+    const retry = calls[1]!.at(-1) as { content: string };
+
+    expect(retry.content.length).toBeLessThan(MAX_ANSWER_ERROR_CHARS + 120);
   });
 
   it('still converges when the retry fixes it', async () => {
