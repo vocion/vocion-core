@@ -121,6 +121,38 @@ describe('conversationsRequest', () => {
     expect(fake.sentTo(MESSAGES)).toHaveLength(3);
   });
 
+  it('reports a per-conversation switchboard 429 at once instead of retrying a call that cannot succeed for a minute', async () => {
+    const tally = { answered: 0 };
+    const fake = new FakeZendesk({ [`${APP}/conversations/conv_1/passControl`]: [{ status: 429, body: { errors: [{ code: 'switchboard_too_many_actions', title: 'A maximum of 10 switchboard actions in the span of 60 seconds is allowed per conversation.' }] } }, { status: 200, body: {} }] });
+
+    const failure = await passControl(KEY, 'conv_1', 'zd-agentWorkspace', { chat: 'fixture' }, { ...depsFor(fake), rateLimits: tally }, RETRY).catch(err => err);
+
+    expect(failure).toBeInstanceOf(ConversationsError);
+    expect(failure).toMatchObject({ status: 429, code: 'switchboard_too_many_actions' });
+    expect(fake.sentTo(`${APP}/conversations/conv_1/passControl`)).toHaveLength(1);
+    expect(fake.waits).toEqual([]);
+    expect(tally.answered).toBe(1);
+  });
+
+  it('still retries a 429 with another code and no Retry-After', async () => {
+    const fake = new FakeZendesk({ [MESSAGES]: [{ status: 429, body: { errors: [{ code: 'too_many_requests', title: 'Slow down' }] } }, { status: 201, body: { messages: [{ id: 'msg_1' }] } }] });
+
+    const posted = await postUserMessage(KEY, 'conv_1', 'user_1', 'Hello', depsFor(fake), RETRY);
+
+    expect(posted).toEqual({ id: 'msg_1' });
+    expect(fake.sentTo(MESSAGES)).toHaveLength(2);
+    expect(fake.waits).toHaveLength(1);
+  });
+
+  it('still waits out a switchboard 429 that does send Retry-After', async () => {
+    const fake = new FakeZendesk({ [MESSAGES]: [{ status: 429, headers: { 'retry-after': '1' }, body: { errors: [{ code: 'switchboard_too_many_actions' }] } }, { status: 201, body: { messages: [{ id: 'msg_1' }] } }] });
+
+    await postUserMessage(KEY, 'conv_1', 'user_1', 'Hello', depsFor(fake), RETRY);
+
+    expect(fake.sentTo(MESSAGES)).toHaveLength(2);
+    expect(fake.waits).toEqual([1000]);
+  });
+
   it('never sends a message twice after a connection that dropped once it was sent', async () => {
     const fake = new FakeZendesk({ [MESSAGES]: [networkError('ECONNRESET'), { status: 201, body: { messages: [{ id: 'msg_1' }] } }] });
 

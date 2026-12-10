@@ -20,8 +20,11 @@
  *   - Only a 429 and a connection error are retried, with exponential backoff
  *     and full jitter. A 429's Retry-After wins when Zendesk sends one, unless
  *     it asks for longer than `maxDelayMs`: then the 429 is reported rather
- *     than waited out, because a person is waiting. A 5xx is reported, not
- *     retried.
+ *     than waited out, because a person is waiting. A 429 with the code
+ *     `switchboard_too_many_actions` is reported at once, whatever else it
+ *     says: it is a per-conversation limit of 10 a minute with no
+ *     `Retry-After`, so a retry within seconds cannot succeed. A 5xx is
+ *     reported, not retried.
  *   - A request that may already have reached Zendesk is retried only when
  *     sending it twice cannot do anything twice (`replaySafe`). Posting a
  *     message is not replay-safe: the rep would see it twice. A connection
@@ -71,7 +74,7 @@ export type ConversationsDeps = {
   sleep?: (ms: number) => Promise<void>;
   /** A number in [0, 1), for jitter. */
   random?: () => number;
-  /** When given, counts every 429 answer, the ones retried inside a call included. */
+  /** When given, counts every 429 answer, the ones retried inside a call included (a refused switchboard action counts once, as it is not retried). */
   rateLimits?: RateLimitTally;
 };
 
@@ -249,8 +252,17 @@ export async function conversationsRequest(
     }
     const askedWaitMs = response.status === 429 ? retryAfterMs(response.headers) : null;
     if (response.status === 429 && !isLastAttempt && (askedWaitMs === null || askedWaitMs <= retry.maxDelayMs)) {
+      if (askedWaitMs === null) {
+        // Zendesk's per-conversation switchboard limit is 10 actions a minute and its 429 names no wait, so a
+        // retry a second later cannot succeed and would only add to the 429 count. Report it now.
+        const text = await readTextOrNull(response);
+        if (text !== null && vendorCode(parseJson(text)) === SWITCHBOARD_TOO_MANY_ACTIONS) {
+          return interpretAnswer(response, text, call, credentials, request.replaySafe);
+        }
+      } else {
+        await response.body?.cancel();
+      }
       // A 429 is refused before any work is done, so every request may be sent again.
-      await response.body?.cancel();
       await sleep(askedWaitMs ?? backoffMs(attempt, retry, random));
       continue;
     }
@@ -276,6 +288,30 @@ async function readAnswer(response: Response, call: string, credentials: Convers
     const mayHaveSent = response.ok || (!replaySafe && response.status >= 500);
     throw new ConversationsError(`Zendesk answered ${call} with HTTP ${response.status}, but the body could not be read to the end.`, response.status, mayHaveSent);
   }
+  return interpretAnswer(response, text, call, credentials, replaySafe);
+}
+
+/**
+ * The body of an answer, or null when it cannot be read to the end.
+ * @param response - Zendesk's answer.
+ */
+async function readTextOrNull(response: Response): Promise<string | null> {
+  try {
+    return await response.text();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Turn an answer whose body is already read into the JSON object or a `ConversationsError`.
+ * @param response - Zendesk's answer, for its status.
+ * @param text - Its body.
+ * @param call - `METHOD /path`, for the message.
+ * @param credentials - The key, so its secret can be blanked from Zendesk's words.
+ * @param replaySafe - Whether the call was safe to send twice.
+ */
+function interpretAnswer(response: Response, text: string, call: string, credentials: ConversationsCredentials, replaySafe: boolean): Record<string, unknown> {
   const parsed = parseJson(text);
   if (!response.ok) {
     const mayHaveSent = !replaySafe && response.status >= 500;

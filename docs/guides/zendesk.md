@@ -717,7 +717,8 @@ Zendesk is slow or down, and when thousands of chats end at once:
   reached the rep", not retried. A message is retried only on a 429 or a
   connection that never opened; calls that are safe to repeat (finding the
   user, passing and releasing control) are also retried when a connection
-  drops.
+  drops. The exception is a 429 `switchboard_too_many_actions`, which is
+  reported at once (see Limits).
 - Rep replies that are not plain text (an image, a file) are not shown yet.
 - The Conversations API calls go only to `https://<subdomain>.zendesk.com/sc/v2/apps/<app id>/`,
   checked after the path is resolved, with redirects refused.
@@ -737,9 +738,12 @@ Zendesk is slow or down, and when thousands of chats end at once:
   conversation per 60 seconds, and answers more with 429
   `switchboard_too_many_actions` and no `Retry-After` (measured in the AG-3688
   spike). Vocion makes 2 per chat (6 at most with the default 3 tries, 10 with
-  the YAML's most patient 5) and opens a new conversation for every chat, so
-  it can't pass that, and there is no per-conversation limiter. If it ever happens, only that chat's close waits
-  for the next try. A feature that hands one conversation back and forth (a
+  the YAML's most patient 5, if every one were sent again after a dropped
+  connection) and opens a new conversation for every chat, so it can't pass
+  that, and there is no per-conversation limiter. This 429 is not retried
+  inside the call (a retry seconds later cannot succeed): it is reported at
+  once, and only that chat's close waits for the sweep's next try, ten minutes
+  later. A feature that hands one conversation back and forth (a
   reconnect, a transfer between teams) would need a limiter.
 - Chats and their messages are kept; nothing purges them yet.
 
@@ -777,7 +781,7 @@ on.
   ended, how many closes it owed and made, how long they took
   (`closeMedianMs`, `closeLongestMs`), how many Zendesk rate limited
   (`rateLimited`, every 429 answer, the ones retried inside a call and the
-  per-conversation ones included) and how many it left for the next run
+  per-conversation ones, each counted once, included) and how many it left for the next run
   (`closesDeferred`).
   A `closesDeferred` that stays high run after run means closes are falling
   behind.

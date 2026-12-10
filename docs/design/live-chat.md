@@ -155,7 +155,8 @@ for scripted answers while keeping its webhook check and parsing
   bot) is ignored.
 - `waiting` -> `connected` on the first rep reply, which stamps
   `first_rep_reply_at`: the one event whose meaning is certain.
-- Retries only for 429 and connection errors, with backoff and jitter. A send
+- Retries only for 429 and connection errors, with backoff and jitter (except
+  a 429 `switchboard_too_many_actions`, reported at once). A send
   that times out after the request left is not retried, because the POST is
   not idempotent and the rep would see it twice. Defaults are the provider's;
   the YAML can override them.
@@ -217,8 +218,10 @@ or down.
   actions per conversation per 60 seconds (AG-3688 spike, with no
   `Retry-After`). Vocion makes 2 per chat (`passControl` in start,
   `releaseControl` in close; 6 at most with the default 3 tries, 10 with the
-  YAML's most patient 5) and every chat opens its own conversation, so the
-  limit can't be passed. A feature that hands one
+  YAML's most patient 5, if every one were sent again after a dropped
+  connection) and every chat opens its own conversation, so the limit can't
+  be passed. This 429 is not retried inside the call (it has no `Retry-After`
+  and the window is 60 seconds): it is reported at once. A feature that hands one
   conversation off again (reconnect, transfer) would need one. The same note
   sits by `ZENDESK_CLOSE_CONCURRENCY` in `libs/liveChat/zendesk.ts`.
 - A failed close is retried every ten minutes, not every run: a missing key or

@@ -91,12 +91,15 @@ const SEND_CALLS = 3;
  * conversation" (429 `switchboard_too_many_actions`, no `Retry-After`). Vocion
  * makes 2 switchboard actions per chat, a `passControl` at start and a
  * `releaseControl` at close (6 at most with the default 3 tries, 10 with the
- * YAML's most patient 5), and every chat opens its own new conversation, so it
+ * YAML's most patient 5, if every one were sent again after a dropped connection;
+ * a 429 is not sent again), and every chat opens its own new conversation, so it
  * cannot pass that limit.
  * That is why there is no per-conversation limiter here; a feature that hands
  * the same conversation off again (reconnecting to a rep, a transfer between
- * teams) would need one. A 429 for one conversation is retried for that chat
- * alone ({@link zendeskCloseFailure}).
+ * teams) would need one. A 429 `switchboard_too_many_actions` is not retried inside the
+ * call (it has no `Retry-After` and the window is 60 seconds, so a retry a second
+ * later cannot succeed): it is reported at once, and only that chat's close waits
+ * for the sweep's next try ({@link zendeskCloseFailure}).
  *
  * In the same spike Zendesk did not retry a webhook delivery Vocion answered
  * with a 500 (none in about 16 minutes), so a lost delivery stays lost: a rep
