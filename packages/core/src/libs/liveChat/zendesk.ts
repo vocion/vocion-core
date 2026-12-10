@@ -9,7 +9,8 @@
  *   go of an empty conversation the moment it gets it (`__zendesk.reason:
  *   empty_history_on_passcontrol`, 237 ms later), and Vocion would read that
  *   as the rep closing the chat. The pass also tags the ticket Agent Workspace
- *   opens (`vocion_live_chat vocion_chat_<chat id>`), which is how a ticket
+ *   opens (`vocion_live_chat vocion_chat_<chat id>`, plus the source's
+ *   `liveChat.environmentTag` when set), which is how a ticket
  *   solved by a rep finds its chat ({@link zendeskDeskRuleEvents}).
  * - ONLY A RELEASE FROM AGENT WORKSPACE IS A REP CLOSE. A rep's End session is
  *   a `switchboard:releaseControl` with `source.type: zd:agentWorkspace` and
@@ -160,9 +161,10 @@ class ZendeskLiveChatConnection implements LiveChatConnection {
    * @param input.chatId - Shown to the rep as conversation metadata, and tagged on the ticket.
    * @param input.person - The end user.
    * @param input.firstMessage - Posted as them before the pass.
+   * @param input.environmentTag - Tagged on the ticket too, when the source sets one.
    * @param progress - Told each id as it is made.
    */
-  async start(input: { chatId: string; person: LiveChatPerson; firstMessage: string }, progress: LiveChatStartProgress): Promise<void> {
+  async start(input: { chatId: string; person: LiveChatPerson; firstMessage: string; environmentTag: string | null }, progress: LiveChatStartProgress): Promise<void> {
     const user = await findOrCreateUser(this.credentials, { externalId: input.person.externalId, givenName: input.person.name, email: input.person.email }, this.deps, this.retry);
     await progress.userCreated(user.id);
     const metadata = { vocionChatId: input.chatId };
@@ -170,7 +172,7 @@ class ZendeskLiveChatConnection implements LiveChatConnection {
     await progress.conversationCreated(conversation.id);
     const posted = await postUserMessage(this.credentials, conversation.id, user.id, input.firstMessage, this.deps, this.retry);
     await progress.firstMessagePosted(posted.id);
-    const handoff = { ...metadata, [TICKET_TAGS_METADATA_KEY]: ticketTagsFor(input.chatId) };
+    const handoff = { ...metadata, [TICKET_TAGS_METADATA_KEY]: ticketTagsFor(input.chatId, input.environmentTag) };
     await passControl(this.credentials, conversation.id, AGENT_WORKSPACE_SWITCHBOARD, handoff, this.deps, this.retry);
   }
 
@@ -245,12 +247,20 @@ class ZendeskLiveChatConnection implements LiveChatConnection {
 
 /**
  * The tags the ticket for a chat carries: one every live chat ticket has, for
- * the Solved trigger's condition, and one naming the chat, which the trigger
- * sends back. Space-separated, the way Zendesk's tags field takes them.
+ * the Solved trigger's condition, one naming the chat, which the trigger sends
+ * back, and the install's environment tag when the source sets one, which
+ * that install's trigger also requires (chat numbers repeat across installs
+ * sharing one Zendesk account). Space-separated, the way Zendesk's tags field
+ * takes them.
  * @param chatId - Our chat id.
+ * @param environmentTag - The source's `liveChat.environmentTag`, or null.
  */
-export function ticketTagsFor(chatId: string): string {
-  return `${LIVE_CHAT_TICKET_TAG} ${CHAT_TICKET_TAG_PREFIX}${chatId}`;
+export function ticketTagsFor(chatId: string, environmentTag: string | null): string {
+  const tags = [LIVE_CHAT_TICKET_TAG, `${CHAT_TICKET_TAG_PREFIX}${chatId}`];
+  if (environmentTag) {
+    tags.push(environmentTag);
+  }
+  return tags.join(' ');
 }
 
 /**

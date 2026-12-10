@@ -76,9 +76,10 @@ class ScriptedLiveChatConnection implements LiveChatConnection {
    * @param input.chatId - Names the conversation.
    * @param input.person - Names the user.
    * @param input.firstMessage - The text, unused.
+   * @param input.environmentTag - Unused.
    * @param progress - Told each id.
    */
-  async start(input: { chatId: string; person: LiveChatPerson; firstMessage: string }, progress: LiveChatStartProgress): Promise<void> {
+  async start(input: { chatId: string; person: LiveChatPerson; firstMessage: string; environmentTag: string | null }, progress: LiveChatStartProgress): Promise<void> {
     playPart('start', this.part.start);
     await progress.userCreated(`scripted-user-${input.person.externalId}`);
     await progress.conversationCreated(`scripted-conversation-${input.chatId}`);

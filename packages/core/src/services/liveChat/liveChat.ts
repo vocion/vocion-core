@@ -193,7 +193,7 @@ export async function startLiveChat(
   }
 
   try {
-    await openOnProvider(inserted, caller, connected.connection, { id: firstMessage.id, text: input.message }, deps);
+    await openOnProvider(inserted, caller, connected.connection, { id: firstMessage.id, text: input.message }, source.settings.environmentTag, deps);
   } catch (err) {
     const failure = source.provider.failureOf(err);
     const code = failure.refused ? 'PROVIDER_REFUSED' : 'PROVIDER_UNAVAILABLE';
@@ -338,11 +338,12 @@ export class StartProgressRecorder implements LiveChatStartProgress {
  * @param firstMessage - The stored first message.
  * @param firstMessage.id - Its row.
  * @param firstMessage.text - What the person wrote.
+ * @param environmentTag - The source's `liveChat.environmentTag`, or null.
  * @param deps - Injected for tests.
  */
-async function openOnProvider(chat: ChatRow, caller: ActionCaller, connection: LiveChatConnection, firstMessage: { id: number; text: string }, deps: LiveChatDeps): Promise<void> {
+async function openOnProvider(chat: ChatRow, caller: ActionCaller, connection: LiveChatConnection, firstMessage: { id: number; text: string }, environmentTag: string | null, deps: LiveChatDeps): Promise<void> {
   await connection.start(
-    { chatId: String(chat.id), person: { externalId: externalIdFor(chat.orgId, caller.id), name: caller.name, email: caller.email }, firstMessage: firstMessage.text },
+    { chatId: String(chat.id), person: { externalId: externalIdFor(chat.orgId, caller.id), name: caller.name, email: caller.email }, firstMessage: firstMessage.text, environmentTag },
     new StartProgressRecorder(chat.id, firstMessage.id, deps),
   );
   const [stillOpen] = await db.update(liveChatSchema)

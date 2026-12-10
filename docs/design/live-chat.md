@@ -124,6 +124,13 @@ for scripted answers while keeping its webhook check and parsing
   rep reply stored after the solve, in the late-reply window, leaves
   `updated_at` alone, so it does not push that close back by the ten minute
   retry spacing.
+- Two installs on one Zendesk account (dev and production) each number their
+  chats from 1, so a `vocion_chat_<id>` tag alone can name a chat in either.
+  The source's optional `liveChat.environmentTag` is added to the ticket's
+  tags at handoff (`ticketTagsFor`), and each install's Solved trigger also
+  requires its own tag, so a solve only reaches the install that opened the
+  chat. The desk-rules route itself does not check the tag; the trigger's
+  condition is what keeps the installs apart.
 - Before each message the provider is asked whether a rep still holds the
   conversation (Zendesk: `GET /conversations/{id}`, held while
   `activeSwitchboardIntegration.name` is `zd-agentWorkspace`). A message
@@ -293,13 +300,20 @@ job fails every tick.
   300 ms, and 0 of 165 calls got a 429. The limit found is per conversation
   (above).
 - The Conversations API key worked on that account, which is not on Suite.
+- The Support trigger and desk-rules webhook, end to end on a dev install
+  (10 Dec 2026): a chat's ticket was solved, the chat ended as `rep` 1.8 s
+  later, Zendesk recorded the delivery as a success, and the sweep released
+  the conversation about 87 s after that.
+- The desk-rules webhook sends the same `X-API-Key` as the Conversations
+  webhook (one secret on the credential), and the route accepted it. Kept on
+  purpose; the cost and the three places to change it are in
+  `docs/guides/zendesk.md`, step 5.
 
 ## Not verified yet
 
-- The Support trigger and desk-rules webhook end to end on a live account
-  (built after the spike; the tags landing on the ticket were checked).
-  `{{ticket.tags}}` is split on spaces and commas, or read as a list, since
-  Zendesk doesn't document how it joins them.
+- How Zendesk joins `{{ticket.tags}}`: it is split on spaces and commas, or
+  read as a list, since Zendesk doesn't document it. The live check below
+  worked, so whatever Zendesk sent was read.
 - The note to the rep and the check before each message against a live
   account; both use calls the spike made by hand.
 - A ticket going from Solved to Closed (`ticketClosed` in the API spec): not

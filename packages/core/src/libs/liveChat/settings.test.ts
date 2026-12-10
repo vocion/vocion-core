@@ -15,8 +15,13 @@ describe('liveChatSettingsFrom', () => {
       idleMinutes: 15,
       waitingMinutes: 60,
       concurrency: 5,
+      environmentTag: null,
       retry: { maxAttempts: 3, baseDelayMs: 500, maxDelayMs: 4_000 },
     });
+  });
+
+  it('carries the environment tag a source sets, so its chats\' tickets name the install', () => {
+    expect(liveChatSettingsFrom({ liveChat: { enabled: true, environmentTag: 'vocion_env-dev2' } }, provider).environmentTag).toBe('vocion_env-dev2');
   });
 
   it('takes what the YAML sets over the defaults, a retry field at a time', () => {
@@ -34,6 +39,11 @@ describe('liveChatSettingsFrom', () => {
     ['more than 25 closes at once', { liveChat: { enabled: true, concurrency: 26 } }],
     ['a retry more patient than the sweep allows', { liveChat: { enabled: true, retry: { maxDelayMs: 30_001 } } }],
     ['a misspelt field', { liveChat: { enabled: true, idleMinute: 20 } }],
+    ['an environment tag with a space, which the trigger would read as two tags', { liveChat: { enabled: true, environmentTag: 'vocion env' } }],
+    ['an environment tag with a comma', { liveChat: { enabled: true, environmentTag: 'vocion,env' } }],
+    ['an uppercase environment tag, which Zendesk would lowercase so the trigger never matched', { liveChat: { enabled: true, environmentTag: 'Vocion_Env' } }],
+    ['an empty environment tag', { liveChat: { enabled: true, environmentTag: '' } }],
+    ['an environment tag over 50 characters', { liveChat: { enabled: true, environmentTag: 'x'.repeat(51) } }],
   ])('reads as off with %s, so a broken setting never opens chats', (_label, config) => {
     expect(liveChatSettingsFrom(config, provider).enabled).toBe(false);
   });
