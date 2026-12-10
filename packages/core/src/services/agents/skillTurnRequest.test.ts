@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@/libs/DB');
 
 const { SkillTurnError } = await import('./skillTurn');
-const { parseSkillTurnRequest, skillTurnFailureKind } = await import('./skillTurnRequest');
+const { jsonLengthWithin, parseSkillTurnRequest, SKILL_TURN_LIMITS, skillTurnFailureKind } = await import('./skillTurnRequest');
 
 const OUTPUT_SCHEMA = {
   type: 'object',
@@ -84,8 +84,9 @@ describe('parseSkillTurnRequest', () => {
 
     expect(minimal).not.toHaveProperty('agentSlug');
     expect(minimal).not.toHaveProperty('context');
-    expect(minimal).not.toHaveProperty('maxAnswerRetries');
     expect(minimal).not.toHaveProperty('timeoutMs');
+    // Over HTTP a broken answer gets two retries when the body names none, never the executor's unbounded default.
+    expect(minimal.maxAnswerRetries).toBe(2);
 
     const full = parsed({ agentSlug: ' revenue-lead ', context: [{ title: 'Items', body: '[]' }], maxAnswerRetries: 0, timeoutMs: 1000 });
 
@@ -163,6 +164,104 @@ describe('parseSkillTurnRequest limits', () => {
 
     expect(request).not.toHaveProperty('toolAllowlist');
     expect(request).not.toHaveProperty('maxToolCalls');
+  });
+});
+
+/**
+ * Time a parse and return its refusal.
+ * @param over - The fields that differ from a good body.
+ */
+function timedRefusal(over: Record<string, unknown>): { message: string; ms: number } {
+  const started = performance.now();
+  const message = refusal(over);
+  return { message, ms: performance.now() - started };
+}
+
+describe('parseSkillTurnRequest bounds its own work', () => {
+  it('refuses a 200 000-element context by its length, before reading an element, in a short message', () => {
+    // The body that once made a 12.9-million-character message.
+    for (const context of [Array.from({ length: 200_000 }, () => 1), Array.from({ length: 200_000 }, () => ({ title: 1, body: 'x' }))]) {
+      const { message, ms } = timedRefusal({ context });
+
+      expect(message).toBe('context: must have at most 20 blocks');
+      expect(ms).toBeLessThan(100);
+    }
+  });
+
+  it('names only the first bad block of a context, not one problem per block', () => {
+    expect(refusal({ context: Array.from({ length: 20 }, () => 1) })).toBe('context.0: must be a { title, body } object');
+    expect(refusal({ context: 'not a list' })).toBe('context: must be a list of { title, body } blocks');
+  });
+
+  it('names at most five problems, in at most 500 characters, quoting nothing the caller sent', () => {
+    const long = 'q'.repeat(300_000);
+    const message = refusal({ skillSlug: long, agentSlug: long, task: long, outputInstruction: long, maxAnswerRetries: long, timeoutMs: long, context: long, outputSchema: long });
+
+    expect(message.split('; ')).toHaveLength(5);
+    expect(message.length).toBeLessThanOrEqual(500);
+    expect(message).not.toContain('q');
+  });
+
+  it('holds both slugs to 100 characters and the workspace slug shape, without echoing them', () => {
+    const huge = 'x'.repeat(5_000_000);
+    const { message, ms } = timedRefusal({ skillSlug: huge });
+
+    expect(message).toBe('skillSlug: must be at most 100 characters');
+    expect(ms).toBeLessThan(100);
+    expect(refusal({ agentSlug: huge })).toBe('agentSlug: must be at most 100 characters');
+    expect(parseSkillTurnRequest(body({ skillSlug: `a${'b'.repeat(99)}` })).ok).toBe(true);
+    expect(refusal({ skillSlug: `a${'b'.repeat(100)}` })).toMatch(/^skillSlug: must be at most 100/);
+    expect(refusal({ skillSlug: 'Grade The Brief' })).toMatch(/^skillSlug: must be a slug/);
+    expect(refusal({ agentSlug: '../other' })).toMatch(/^agentSlug: must be a slug/);
+  });
+
+  it('refuses a very wide output schema by its length as JSON, before walking or compiling it', () => {
+    const properties: Record<string, number> = {};
+    for (let i = 0; i < 200_000; i++) {
+      properties[`k${i}`] = 1;
+    }
+    const enumSchema = { type: 'object', properties: { a: { enum: Array.from({ length: 1_000_000 }, () => 1) } } };
+
+    for (const outputSchema of [{ type: 'object', properties }, { type: 'object', default: properties }, enumSchema]) {
+      const { message, ms } = timedRefusal({ outputSchema });
+
+      expect(message).toBe('outputSchema: must be at most 20000 characters as JSON');
+      expect(ms).toBeLessThan(100);
+    }
+  });
+
+  it('refuses a schema nested far deeper than the walk goes, without overflowing', () => {
+    let deep: unknown = {};
+    for (let i = 0; i < 200_000; i++) {
+      deep = [deep];
+    }
+
+    expect(refusal({ outputSchema: { type: 'object', default: deep } })).toBe('outputSchema: must be at most 20000 characters as JSON');
+  });
+});
+
+describe('jsonLengthWithin', () => {
+  it('is the length JSON.stringify gives, for the values JSON.parse makes', () => {
+    for (const text of ['{}', '[]', '""', 'null', 'true', '-0.5e-7', '{"a":[1,"x\\"y",null,{"b\\n":false}],"\\u0001":"é\\ud800"}', JSON.stringify(OUTPUT_SCHEMA)]) {
+      const value: unknown = JSON.parse(text);
+
+      expect(jsonLengthWithin(value, 100_000), text).toBe(JSON.stringify(value).length);
+    }
+  });
+
+  it('answers null as soon as the length passes the limit', () => {
+    const value = { description: 'x'.repeat(10) };
+    const exact = JSON.stringify(value).length;
+
+    expect(jsonLengthWithin(value, exact)).toBe(exact);
+    expect(jsonLengthWithin(value, exact - 1)).toBeNull();
+  });
+
+  it('allows a body that fits every field at its limit in three-byte characters', () => {
+    const fields = SKILL_TURN_LIMITS.taskChars + SKILL_TURN_LIMITS.outputInstructionChars + SKILL_TURN_LIMITS.contextBodyChars
+      + SKILL_TURN_LIMITS.contextBlocks * SKILL_TURN_LIMITS.contextTitleChars + SKILL_TURN_LIMITS.outputSchemaChars + 2 * SKILL_TURN_LIMITS.slugChars;
+
+    expect(fields * 3 + 2000).toBeLessThan(SKILL_TURN_LIMITS.bodyBytes);
   });
 });
 

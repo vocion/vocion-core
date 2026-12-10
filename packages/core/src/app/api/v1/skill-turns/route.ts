@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { runSkillTurn, SKILL_TURN_DEFAULT_TIMEOUT_MS } from '@/services/agents/skillTurn';
-import { parseSkillTurnRequest, skillTurnFailureKind } from '@/services/agents/skillTurnRequest';
+import { boundedMessage, parseSkillTurnRequest, SKILL_TURN_LIMITS, skillTurnFailureKind } from '@/services/agents/skillTurnRequest';
 import { assertWorkspaceRunning, WorkspacePausedError } from '@/services/workspacePause';
-import { authApi, isErrorResponse, jsonError, readJsonBody } from '../_shared';
+import { authApi, isErrorResponse, jsonError, readJsonBodyWithin } from '../_shared';
 
 /**
  * POST /api/v1/skill-turns  { skillSlug, task, outputSchema, outputInstruction }
@@ -12,15 +12,18 @@ import { authApi, isErrorResponse, jsonError, readJsonBody } from '../_shared';
  * without a conversation or a mission around it.
  *
  * Body: `{ skillSlug, agentSlug?, task, context?, outputSchema,
- * outputInstruction, maxAnswerRetries?, timeoutMs? }`. `skillSlug` names a
- * skill of the caller's workspace. `agentSlug` names the agent whose settings
- * the turn borrows; absent, the first agent that mounts the skill. `task` is
- * 1–8000 characters. `context` is at most 20 `{ title, body }` blocks, each
- * title at most 200 characters and the bodies at most 120 000 characters
- * together. `outputSchema` is a JSON Schema with `"type": "object"` at the
- * root (JSON Schema 2020-12), at most 20 000 characters as JSON. Every
- * answer is checked against that schema itself, at every depth, by a JSON
- * Schema validator, and the schema must fit a bounded subset. Checked:
+ * outputInstruction, maxAnswerRetries?, timeoutMs? }`, a JSON object of at
+ * most 524 288 bytes (512 KB) as sent. `skillSlug` names a skill of the
+ * caller's workspace. `agentSlug` names the agent whose settings the turn
+ * borrows; absent, the first agent that mounts the skill. Both are slugs of
+ * at most 100 characters (lowercase, starting with a letter; letters,
+ * digits, dashes, underscores). `task` is 1–8000 characters. `context` is at
+ * most 20 `{ title, body }` blocks, each title at most 200 characters and the
+ * bodies at most 120 000 characters together. `outputSchema` is a JSON
+ * Schema with `"type": "object"` at the root (JSON Schema 2020-12), at most
+ * 20 000 characters as JSON. Every answer is checked against that schema
+ * itself, at every depth, by a JSON Schema validator, and the schema must fit
+ * a bounded subset. Checked:
  * `type`, `enum`, `const`, `nullable`, `properties`, `required`,
  * `additionalProperties`, `unevaluatedProperties`, `minProperties`,
  * `maxProperties`, `dependentRequired`, `dependentSchemas`, `dependencies`,
@@ -28,6 +31,7 @@ import { authApi, isErrorResponse, jsonError, readJsonBody } from '../_shared';
  * `maxContains`, `minItems`, `maxItems`, `minLength`, `maxLength`,
  * `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`,
  * `multipleOf`, `allOf`, `anyOf`, `oneOf`, `not`, `if`/`then`/`else`.
+ * `required` and the dependency keywords read the answer's own keys.
  * Annotations: `title`, `description`, `default`, `examples`, `readOnly`,
  * `writeOnly`, `deprecated`, `$comment`, and `$schema` (2020-12, root only).
  * Anything else is a 400: the keywords that run a regular expression
@@ -40,25 +44,27 @@ import { authApi, isErrorResponse, jsonError, readJsonBody } from '../_shared';
  * that is not valid JSON Schema, and a schema more than 32 levels deep, with
  * more than 2 000 schemas, or with more than 200 under `items`, `contains`,
  * `additionalProperties`, `unevaluatedItems` and `unevaluatedProperties`.
- * `outputInstruction` (at most 4000
- * characters) describes the fields in words. `maxAnswerRetries` (0–3) caps the
- * corrective retries an answer that does not validate gets. `timeoutMs` is
- * 1000–120000 (default 60000).
+ * `outputInstruction` (at most 4000 characters) describes the fields in
+ * words. `maxAnswerRetries` (0–3, default 2) caps the corrective retries an
+ * answer that does not validate gets. `timeoutMs` is 1000–120000 (default
+ * 60000).
  *
  * The turn has no tools: it can look nothing up and write nothing. Its model
  * is the workspace's `skillTurn` role, and what it spends is charged to the
  * workspace's budget like any skill turn.
  *
- * Answers `{ output, toolCalls, durationMs }`. 400 for a body that fails these
- * rules or a schema the validator cannot use or would not fully check;
- * 409 WORKSPACE_PAUSED while the workspace is paused (no model call is made);
- * 404 when the skill is not
+ * Answers `{ output, toolCalls, durationMs }`. 413 for a body over 512 KB
+ * (nothing of it is parsed); 400 for a body that is not a JSON object, fails
+ * these rules (at most five problems named), or a schema the validator cannot
+ * use or would not fully check; 409 WORKSPACE_PAUSED while the workspace is
+ * paused (no model call is made); 404 when the skill is not
  * applied to the workspace, the named agent does not exist, or no agent
  * mounts the skill; 402 when the agent's, the skill-turn feature's or the
  * workspace's hard budget cap is spent (no model call is made); 422 when the
- * model's answer never satisfied the schema (the reason names the first
- * broken rule, at most 1 000 characters); 504 when a model call was cut
- * off at `timeoutMs`.
+ * model's answer never satisfied the schema (the message names the first
+ * broken rule); 504 when a model call was cut off at `timeoutMs`. Every 4xx
+ * message is at most 500 characters and quotes at most 100 characters of
+ * anything the caller sent.
  * Auth: tenant API token or dashboard session.
  * @param req - The request.
  */
@@ -67,7 +73,7 @@ export async function POST(req: Request) {
   if (isErrorResponse(caller)) {
     return caller;
   }
-  const body = await readJsonBody(req);
+  const body = await readJsonBodyWithin(req, SKILL_TURN_LIMITS.bodyBytes);
   if (isErrorResponse(body)) {
     return body;
   }
@@ -97,13 +103,15 @@ export async function POST(req: Request) {
       userId: caller.actorId,
       refuseOverBudget: true,
       reportTimeout: true,
+      // The schema is the caller's: why an answer broke it stays short.
+      capAnswerError: true,
     });
     return NextResponse.json({ output, toolCalls, durationMs });
   } catch (error) {
     if (error instanceof WorkspacePausedError) {
-      return jsonError(error.code, error.message, 409);
+      return jsonError(error.code, boundedMessage(error.message), 409);
     }
-    const message = error instanceof Error ? error.message : String(error);
+    const message = boundedMessage(error instanceof Error ? error.message : String(error));
     switch (skillTurnFailureKind(error)) {
       case 'not_found':
         return jsonError('NOT_FOUND', message, 404);

@@ -104,6 +104,25 @@ describe('GET /api/v1/conversations/:id/turns/:turnId', () => {
     expect((await call(1, 'x')).status).toBe(400);
   });
 
+  it('400s an id past what a row id can be, without sending it to the database, in a message that quotes none of it', async () => {
+    const huge = '9'.repeat(1_000_000);
+    for (const [conversationId, turnId] of [['2147483648', '1'], ['1', '2147483648'], [huge, '1'], ['1', '99999999999999999999']]) {
+      const started = performance.now();
+      const res = await call(conversationId!, turnId!);
+
+      expect(res.status).toBe(400);
+      expect(performance.now() - started).toBeLessThan(100);
+
+      const { error } = await res.json() as { error: { code: string; message: string } };
+
+      expect(error.code).toBe('VALIDATION_FAILED');
+      expect(error.message).toMatch(/^(conversation|turn) id must be a whole number from 0 to 2147483647$/);
+    }
+
+    // The largest id a row can have is read, and names no turn.
+    expect((await call('2147483647', '2147483647')).status).toBe(404);
+  });
+
   it('404s a conversation in another workspace, even with a real turn id, in the API\'s error envelope', async () => {
     const elsewhere = await conversation(OTHER_ORG);
     const turnId = await message(elsewhere, { content: 'Not yours.', status: 'complete' });

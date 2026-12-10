@@ -328,8 +328,9 @@ describe('POST /api/v1/skill-turns', () => {
     const reason = error.message.slice(error.message.indexOf('attempt(s): ') + 'attempt(s): '.length);
 
     expect(reason).toMatch(/^a\.0: must have required property 'xxx/);
-    expect(reason.length).toBeLessThanOrEqual(1000);
-    expect(error.message.length).toBeLessThan(1200);
+    expect(error.message.length).toBeLessThanOrEqual(500);
+    // No more than 100 characters of the caller's 19 000-character name.
+    expect(error.message).not.toContain('x'.repeat(101));
 
     const retry = model.invoke.mock.calls[1]![0].at(-1) as { content: string };
 
@@ -343,6 +344,36 @@ describe('POST /api/v1/skill-turns', () => {
 
     expect(logged.length).toBe(2);
     expect(logged.every(text => text.length <= 1000)).toBe(true);
+
+    warn.mockRestore();
+  });
+
+  it('cuts a reason that grows with the answer\'s depth: the log and retry to 1 000 characters, the 422 to 500', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    // 25 levels of open objects: the one broken value sits under 25 keys of 60 characters each.
+    let outputSchema: Record<string, unknown> = { type: 'string' };
+    let answer: unknown = 1;
+    for (let level = 0; level < 25; level++) {
+      outputSchema = { type: 'object', additionalProperties: outputSchema };
+      answer = { [`${String(level).padStart(2, '0')}${'k'.repeat(58)}`]: answer };
+    }
+    const warn = vi.spyOn(logger, 'warn');
+    const model = scriptedModel([JSON.stringify(answer), JSON.stringify(answer)]);
+
+    const res = await call(request({ outputSchema, maxAnswerRetries: 1 }));
+
+    expect(res.status).toBe(422);
+
+    const { error } = await res.json() as { error: { message: string } };
+
+    expect(error.message).toMatch(/does not validate/);
+    expect(error.message.length).toBeLessThanOrEqual(500);
+
+    const logged = warn.mock.calls.map((args: readonly unknown[]) => (args[1] as { error?: unknown } | undefined)?.error).filter((text): text is string => typeof text === 'string');
+
+    expect(logged.length).toBe(2);
+    expect(logged.every(text => text.length === 1000 && text.endsWith('…'))).toBe(true);
+    expect(String((model.invoke.mock.calls[1]![0].at(-1) as { content: string }).content)).toContain(logged[0]!);
 
     warn.mockRestore();
   });
@@ -373,6 +404,99 @@ describe('POST /api/v1/skill-turns', () => {
     const refused = await call(request({ outputSchema, maxAnswerRetries: 0 }));
 
     expect(refused.status).toBe(422);
+  });
+
+  it('gives a broken answer two retries when the body names none: three answers, then 422', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    const model = scriptedModel(['{}', '{}', '{}', '{}', '{}', '{"items":[]}']);
+
+    const res = await call(request());
+
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ error: { message: expect.stringContaining('after 3 attempt(s)') } });
+    expect(model.invoke).toHaveBeenCalledTimes(3);
+  });
+
+  it('413s a body over 512 KB before parsing it, whether or not it says its length', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    scriptedModel([]);
+    const parse = vi.spyOn(JSON, 'parse');
+    const over = JSON.stringify(request({ task: 'x'.repeat(530_000) }));
+
+    const declared = await call(request({ task: 'x'.repeat(530_000) }));
+
+    expect(declared.status).toBe(413);
+    expect(await declared.json()).toEqual({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body must be at most 524288 bytes.', details: null } });
+
+    // A stream with no Content-Length, and one whose Content-Length lies: counted as it arrives.
+    const stream = () => new ReadableStream<Uint8Array>({
+      start(controller) {
+        const bytes = new TextEncoder().encode(over);
+        for (let at = 0; at < bytes.length; at += 64 * 1024) {
+          controller.enqueue(bytes.slice(at, at + 64 * 1024));
+        }
+        controller.close();
+      },
+    });
+    for (const headers of [{}, { 'content-length': '100' }]) {
+      const res = await POST(new Request('https://vocion.test/api/v1/skill-turns', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': 'Bearer vcn_live_fake_token', ...headers },
+        body: stream(),
+        duplex: 'half',
+      } as RequestInit));
+
+      expect(res.status).toBe(413);
+    }
+
+    expect(parse).not.toHaveBeenCalledWith(expect.stringContaining('xxxxxxxx'));
+
+    parse.mockRestore();
+  });
+
+  it('400s a body that is not a JSON object, quoting none of it', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    scriptedModel([]);
+
+    for (const raw of ['{"task": "secret-ish', '[1,2]', '"text"', 'null']) {
+      const res = await POST(new Request('https://vocion.test/api/v1/skill-turns', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': 'Bearer vcn_live_fake_token' },
+        body: raw,
+      }));
+
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(await res.json())).not.toContain('secret-ish');
+    }
+  });
+
+  it('refuses the verifier\'s bodies fast, in a message of at most 500 characters', async () => {
+    mockBearer.mockResolvedValue(token(ORG) as never);
+    scriptedModel([]);
+    const keys: Record<string, number> = {};
+    for (let i = 0; i < 40_000; i++) {
+      keys[`k${i}`] = 1;
+    }
+
+    for (const body of [
+      request({ context: Array.from({ length: 200_000 }, () => 1) }),
+      request({ context: Array.from({ length: 20_000 }, () => ({ title: 1, body: 'x' })) }),
+      request({ skillSlug: 'x'.repeat(400_000) }),
+      request({ agentSlug: 'x'.repeat(400_000) }),
+      request({ outputSchema: { type: 'object', properties: keys } }),
+    ]) {
+      const started = performance.now();
+      const res = await call(body);
+      const ms = performance.now() - started;
+      const { error } = await res.json() as { error: { message: string } };
+
+      expect(res.status).toBe(400);
+      expect(error.message.length).toBeLessThanOrEqual(500);
+      expect(error.message).not.toContain('xxxx');
+      expect(ms).toBeLessThan(100);
+    }
+
+    expect(vi.mocked(buildChatModelForOrg)).not.toHaveBeenCalled();
   });
 
   it('409s while the workspace is paused, before any model call, and only that workspace', async () => {

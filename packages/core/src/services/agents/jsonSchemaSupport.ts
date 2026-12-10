@@ -42,8 +42,12 @@ import { checkOutputSchemaShape } from './outputSchemaSubset';
 
 /** The most findings one failed answer reports. */
 const MAX_FINDINGS = 5;
-/** The longest one finding's message and each key of its path may be. */
-const MAX_FINDING_CHARS = 200;
+/**
+ * The longest one finding's message, and a refusal's reason, may be: a
+ * finding can quote a name from the caller's schema (`must have required
+ * property '…'`), and no message quotes more than this of anything a caller sent.
+ */
+const MAX_FINDING_CHARS = 100;
 const MAX_PATH_KEY_CHARS = 60;
 
 /**
@@ -69,6 +73,9 @@ function strictValidator(): Ajv2020 {
     // The optimizer's passes grow faster than the code: 1 400 oneOf branches
     // took 480 ms to compile with it and 130 ms without.
     code: { optimize: false },
+    // `required: ["constructor"]` must find the answer's OWN key: by default
+    // the check reads inherited ones too, so `{}` passed it.
+    ownProperties: true,
     logger: false,
   });
   return ajv;
@@ -96,6 +103,22 @@ function pathOf(pointer: string): Array<string | number> {
 }
 
 /**
+ * Why the schema itself is not valid JSON Schema, from the validator's first
+ * finding against the 2020-12 meta-schema: where (the pointer's last part)
+ * and what. Neither can grow with the schema.
+ * @param errors - The validator's findings.
+ */
+function invalidSchemaReason(errors: ErrorObject[] | null | undefined): string {
+  const first = errors?.[0];
+  if (!first) {
+    return 'schema is invalid';
+  }
+  const at = pathOf(first.instancePath).join('/');
+  const where = at.length > MAX_FINDING_CHARS ? `…${at.slice(-MAX_FINDING_CHARS)}` : at;
+  return `schema is invalid: data${where ? `/${where}` : ''} ${clip(first.message ?? `fails "${first.keyword}"`, MAX_FINDING_CHARS)}`;
+}
+
+/**
  * One finding, in words the model can act on: the name of the key a rule
  * refused is in the finding's params, not in its message.
  * @param error - One validator finding.
@@ -118,9 +141,15 @@ export function compileOutputSchema(schema: Record<string, unknown>): { ok: true
   }
   let validate: ReturnType<Ajv2020['compile']>;
   try {
-    validate = strictValidator().compile(schema);
+    // The meta-schema check first, so its reason is told in a bounded form
+    // rather than the validator's text, which lists the schema's own path.
+    const ajv = strictValidator();
+    if (!ajv.validateSchema(schema)) {
+      return { ok: false, message: `cannot be used (${invalidSchemaReason(ajv.errors)})` };
+    }
+    validate = ajv.compile(schema);
   } catch (error) {
-    return { ok: false, message: `cannot be used (${clip(error instanceof Error ? error.message : String(error), MAX_FINDING_CHARS * 2)})` };
+    return { ok: false, message: `cannot be used (${clip(error instanceof Error ? error.message : String(error), MAX_FINDING_CHARS)})` };
   }
   const type = z.unknown().superRefine((value, ctx) => {
     if (validate(value)) {

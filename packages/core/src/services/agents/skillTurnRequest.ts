@@ -13,16 +13,30 @@
  * (`outputSchemaSubset.ts`), with a keyword the validator would not check, or
  * that is not valid JSON Schema, is the caller's error (400), never a turn
  * that runs and then validates against something less.
+ *
+ * Any workspace token may call the route, in the process every workspace
+ * shares, so every check is bounded BEFORE work proportional to its input:
+ * the body by its bytes (the route), a list by its length before its
+ * elements, a string by its length before it is trimmed or matched, the
+ * schema by its length as JSON before it is walked or compiled. A refusal
+ * names at most {@link MAX_ISSUES} problems, quotes nothing the caller sent
+ * but field names, and is at most {@link MAX_MESSAGE_CHARS} characters.
  */
 
 import type { SkillTurnOptions } from './skillTurn';
-import { z } from 'zod';
+import { SlugSchema } from '@/libs/workspace/schemas';
 import { compileOutputSchema } from './jsonSchemaSupport';
 import { checkOutputSchemaShape } from './outputSchemaSubset';
 import { SkillTurnError } from './skillTurn';
 
 /** The bounds a request is held to. */
-const SKILL_TURN_LIMITS = {
+export const SKILL_TURN_LIMITS = {
+  /**
+   * The body as sent, in bytes. Every field at its limit in characters that
+   * take three bytes each in UTF-8 still fits (about 470 000 bytes).
+   */
+  bodyBytes: 512 * 1024,
+  slugChars: 100,
   taskChars: 8000,
   contextBodyChars: 120_000,
   contextBlocks: 20,
@@ -30,9 +44,16 @@ const SKILL_TURN_LIMITS = {
   outputSchemaChars: 20_000,
   outputInstructionChars: 4000,
   maxAnswerRetries: 3,
+  /** Corrective retries when the body names none: three answers in all. */
+  defaultAnswerRetries: 2,
   minTimeoutMs: 1000,
   maxTimeoutMs: 120_000,
 } as const;
+
+/** The most problems one refusal names. */
+const MAX_ISSUES = 5;
+/** The longest message any 4xx of the route carries. */
+export const MAX_MESSAGE_CHARS = 500;
 
 /** What the route hands the turn, less the org (the caller's) and the belt (always empty). */
 export type SkillTurnRequest = Pick<
@@ -40,76 +61,260 @@ export type SkillTurnRequest = Pick<
   'skillSlug' | 'agentSlug' | 'task' | 'context' | 'outputSchema' | 'outputInstruction' | 'maxAnswerRetries' | 'timeoutMs'
 >;
 
+/** The body fields, as read off the request — the route names each one it reads. */
+export type SkillTurnBody = Record<'skillSlug' | 'agentSlug' | 'task' | 'context' | 'outputSchema' | 'outputInstruction' | 'maxAnswerRetries' | 'timeoutMs', unknown>;
+
 /**
- * A required string with something in it besides whitespace.
- * @param max - The longest it may be.
+ * A message cut to {@link MAX_MESSAGE_CHARS}, marked where it was cut.
+ * @param text - The message.
  */
-function nonBlank(max: number = Number.MAX_SAFE_INTEGER) {
-  return z.string().max(max).refine(value => value.trim().length > 0, 'must not be blank');
+export function boundedMessage(text: string): string {
+  return text.length > MAX_MESSAGE_CHARS ? `${text.slice(0, MAX_MESSAGE_CHARS - 1)}…` : text;
 }
 
-const bodySchema = z.object({
-  skillSlug: nonBlank(),
-  agentSlug: nonBlank().nullish(),
-  task: nonBlank(SKILL_TURN_LIMITS.taskChars),
-  context: z.array(z.object({ title: z.string().max(SKILL_TURN_LIMITS.contextTitleChars), body: z.string() }))
-    .max(SKILL_TURN_LIMITS.contextBlocks)
-    .refine(
-      blocks => blocks.reduce((sum, block) => sum + block.body.length, 0) <= SKILL_TURN_LIMITS.contextBodyChars,
-      `the context bodies together must be at most ${SKILL_TURN_LIMITS.contextBodyChars} characters`,
-    )
-    .nullish(),
-  outputSchema: z.record(z.string(), z.unknown())
-    .superRefine((schema, ctx) => {
-      // The shape first: its walk stops at the depth limit, where serializing
-      // a schema nested thousands deep would overflow the stack.
-      const shape = checkOutputSchemaShape(schema);
-      if (!shape.ok) {
-        ctx.addIssue({ code: 'custom', message: `cannot be used (${shape.message})` });
-      } else if (JSON.stringify(schema).length > SKILL_TURN_LIMITS.outputSchemaChars) {
-        ctx.addIssue({ code: 'custom', message: `must be at most ${SKILL_TURN_LIMITS.outputSchemaChars} characters as JSON` });
-      }
-    })
-    .refine(schema => schema.type === 'object', 'must be a JSON Schema with "type": "object" at the root'),
-  outputInstruction: nonBlank(SKILL_TURN_LIMITS.outputInstructionChars),
-  maxAnswerRetries: z.number().int().min(0).max(SKILL_TURN_LIMITS.maxAnswerRetries).nullish(),
-  timeoutMs: z.number().int().min(SKILL_TURN_LIMITS.minTimeoutMs).max(SKILL_TURN_LIMITS.maxTimeoutMs).nullish(),
-});
+/** The problems found so far, never more than {@link MAX_ISSUES}. */
+class Issues {
+  readonly list: string[] = [];
+  add(field: string, message: string): void {
+    if (this.list.length < MAX_ISSUES) {
+      this.list.push(`${field}: ${message}`);
+    }
+  }
+}
 
-/** The body fields, as read off the request — the route names each one it reads. */
-export type SkillTurnBody = { [K in keyof z.input<typeof bodySchema>]-?: unknown };
+function isAbsent(value: unknown): value is null | undefined {
+  return value === null || value === undefined;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * A required string with something in it besides whitespace, its length
+ * checked before anything reads its characters.
+ * @param value - The field's value.
+ * @param field - Its name, for the message.
+ * @param max - The longest it may be.
+ * @param issues - Where a problem is recorded.
+ * @returns The string, or null when it was refused.
+ */
+function readText(value: unknown, field: string, max: number, issues: Issues): string | null {
+  if (typeof value !== 'string') {
+    issues.add(field, isAbsent(value) ? 'is required' : 'must be a string');
+    return null;
+  }
+  if (value.length > max) {
+    issues.add(field, `must be at most ${max} characters`);
+    return null;
+  }
+  if (value.trim().length === 0) {
+    issues.add(field, 'must not be blank');
+    return null;
+  }
+  return value;
+}
+
+/**
+ * A slug: at most {@link SKILL_TURN_LIMITS.slugChars} characters, then the
+ * workspace's slug shape (lowercase, starting with a letter; letters, digits,
+ * dashes and underscores), after trimming.
+ * @param value - The field's value.
+ * @param field - Its name.
+ * @param issues - Where a problem is recorded.
+ */
+function readSlug(value: unknown, field: string, issues: Issues): string | null {
+  const text = readText(value, field, SKILL_TURN_LIMITS.slugChars, issues);
+  if (text === null) {
+    return null;
+  }
+  const slug = text.trim();
+  if (!SlugSchema.safeParse(slug).success) {
+    issues.add(field, 'must be a slug: lowercase, starting with a letter, with only letters, digits, dashes or underscores');
+    return null;
+  }
+  return slug;
+}
+
+/**
+ * An optional whole number in a range.
+ * @param value - The field's value.
+ * @param field - Its name.
+ * @param min - The least it may be.
+ * @param max - The most it may be.
+ * @param issues - Where a problem is recorded.
+ * @returns The number, undefined when absent, or null when refused.
+ */
+function readWholeNumber(value: unknown, field: string, min: number, max: number, issues: Issues): number | undefined | null {
+  if (isAbsent(value)) {
+    return undefined;
+  }
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+    issues.add(field, `must be a whole number from ${min} to ${max}`);
+    return null;
+  }
+  return value;
+}
+
+/**
+ * The context blocks: the list's length before any block is read, then each
+ * block, then the bodies' total. Only the first bad block is named.
+ * @param value - The field's value.
+ * @param issues - Where a problem is recorded.
+ * @returns The blocks (copied, unknown keys dropped), undefined when absent, or null when refused.
+ */
+function readContext(value: unknown, issues: Issues): Array<{ title: string; body: string }> | undefined | null {
+  if (isAbsent(value)) {
+    return undefined;
+  }
+  if (!Array.isArray(value)) {
+    issues.add('context', 'must be a list of { title, body } blocks');
+    return null;
+  }
+  if (value.length > SKILL_TURN_LIMITS.contextBlocks) {
+    issues.add('context', `must have at most ${SKILL_TURN_LIMITS.contextBlocks} blocks`);
+    return null;
+  }
+  const blocks: Array<{ title: string; body: string }> = [];
+  let bodyChars = 0;
+  for (const [index, block] of value.entries()) {
+    if (!isPlainObject(block)) {
+      issues.add(`context.${index}`, 'must be a { title, body } object');
+      return null;
+    }
+    if (typeof block.title !== 'string' || block.title.length > SKILL_TURN_LIMITS.contextTitleChars) {
+      issues.add(`context.${index}.title`, `must be a string of at most ${SKILL_TURN_LIMITS.contextTitleChars} characters`);
+      return null;
+    }
+    if (typeof block.body !== 'string') {
+      issues.add(`context.${index}.body`, 'must be a string');
+      return null;
+    }
+    bodyChars += block.body.length;
+    if (bodyChars > SKILL_TURN_LIMITS.contextBodyChars) {
+      issues.add('context', `the context bodies together must be at most ${SKILL_TURN_LIMITS.contextBodyChars} characters`);
+      return null;
+    }
+    blocks.push({ title: block.title, body: block.body });
+  }
+  return blocks;
+}
+
+/**
+ * The length `JSON.stringify(value)` would have, or null as soon as it
+ * passes `max`. Iterative and stopping early, so neither a schema nested
+ * thousands deep (which would overflow `JSON.stringify`'s stack) nor one with
+ * hundreds of thousands of keys costs more than `max` characters of work.
+ * Exact for values `JSON.parse` produced.
+ * @param value - A parsed JSON value.
+ * @param max - The longest it may be.
+ */
+export function jsonLengthWithin(value: unknown, max: number): number | null {
+  let total = 0;
+  const pending: unknown[] = [value];
+  while (pending.length > 0) {
+    const next = pending.pop();
+    if (typeof next === 'string') {
+      // Escaping only lengthens a string: a long one is over before it is escaped.
+      total += next.length + 2 > max - total ? next.length + 2 : JSON.stringify(next).length;
+    } else if (typeof next === 'number' || typeof next === 'boolean' || next === null) {
+      total += String(JSON.stringify(next)).length;
+    } else if (Array.isArray(next)) {
+      total += 2 + Math.max(0, next.length - 1);
+      for (const item of next) {
+        if (total > max) {
+          return null;
+        }
+        pending.push(item);
+      }
+    } else if (typeof next === 'object') {
+      total += 2;
+      let first = true;
+      for (const key in next) {
+        if (!Object.hasOwn(next, key)) {
+          continue;
+        }
+        // The colon, and the comma before every member but the first; the key itself is counted as a string.
+        total += first ? 1 : 2;
+        first = false;
+        if (total > max) {
+          return null;
+        }
+        pending.push(key, (next as Record<string, unknown>)[key]);
+      }
+    }
+    if (total > max) {
+      return null;
+    }
+  }
+  return total;
+}
+
+/**
+ * The output schema, cheapest check first: an object, its length as JSON,
+ * the subset walk, the root type. Compiling waits until the whole body passed.
+ * @param value - The field's value.
+ * @param issues - Where a problem is recorded.
+ */
+function readOutputSchema(value: unknown, issues: Issues): Record<string, unknown> | null {
+  if (!isPlainObject(value)) {
+    issues.add('outputSchema', isAbsent(value) ? 'is required' : 'must be a JSON Schema object');
+    return null;
+  }
+  if (jsonLengthWithin(value, SKILL_TURN_LIMITS.outputSchemaChars) === null) {
+    issues.add('outputSchema', `must be at most ${SKILL_TURN_LIMITS.outputSchemaChars} characters as JSON`);
+    return null;
+  }
+  const shape = checkOutputSchemaShape(value);
+  if (!shape.ok) {
+    issues.add('outputSchema', `cannot be used (${shape.message})`);
+    return null;
+  }
+  if (value.type !== 'object') {
+    issues.add('outputSchema', 'must be a JSON Schema with "type": "object" at the root');
+    return null;
+  }
+  return value;
+}
 
 /**
  * Validate a request body and convert its output schema.
  * @param body - The fields the route read off the request.
- * @returns The turn's options, or one sentence saying what is wrong.
+ * @returns The turn's options, or at most {@link MAX_ISSUES} problems in one message of at most {@link MAX_MESSAGE_CHARS} characters.
  */
 export function parseSkillTurnRequest(body: SkillTurnBody): { ok: true; request: SkillTurnRequest } | { ok: false; message: string } {
-  const parsed = bodySchema.safeParse(body);
-  if (!parsed.success) {
-    return {
-      ok: false,
-      message: parsed.error.issues
-        .map(issue => (issue.path.length > 0 ? `${issue.path.join('.')}: ${issue.message}` : issue.message))
-        .join('; '),
-    };
+  const issues = new Issues();
+  const skillSlug = readSlug(body.skillSlug, 'skillSlug', issues);
+  const agentSlug = isAbsent(body.agentSlug) ? undefined : readSlug(body.agentSlug, 'agentSlug', issues);
+  const task = readText(body.task, 'task', SKILL_TURN_LIMITS.taskChars, issues);
+  const context = readContext(body.context, issues);
+  const outputSchema = readOutputSchema(body.outputSchema, issues);
+  const outputInstruction = readText(body.outputInstruction, 'outputInstruction', SKILL_TURN_LIMITS.outputInstructionChars, issues);
+  const maxAnswerRetries = readWholeNumber(body.maxAnswerRetries, 'maxAnswerRetries', 0, SKILL_TURN_LIMITS.maxAnswerRetries, issues);
+  const timeoutMs = readWholeNumber(body.timeoutMs, 'timeoutMs', SKILL_TURN_LIMITS.minTimeoutMs, SKILL_TURN_LIMITS.maxTimeoutMs, issues);
+  if (
+    skillSlug === null || agentSlug === null || task === null || context === null || outputSchema === null
+    || outputInstruction === null || maxAnswerRetries === null || timeoutMs === null
+  ) {
+    return { ok: false, message: boundedMessage(issues.list.join('; ')) };
   }
-  const value = parsed.data;
-  const compiled = compileOutputSchema(value.outputSchema);
+  const compiled = compileOutputSchema(outputSchema);
   if (!compiled.ok) {
-    return { ok: false, message: `outputSchema: ${compiled.message}` };
+    return { ok: false, message: boundedMessage(`outputSchema: ${compiled.message}`) };
   }
   return {
     ok: true,
     request: {
-      skillSlug: value.skillSlug.trim(),
-      ...(value.agentSlug ? { agentSlug: value.agentSlug.trim() } : {}),
-      task: value.task,
-      ...(value.context ? { context: value.context } : {}),
+      skillSlug,
+      ...(agentSlug ? { agentSlug } : {}),
+      task,
+      ...(context ? { context } : {}),
       outputSchema: compiled.type,
-      outputInstruction: value.outputInstruction,
-      ...(value.maxAnswerRetries !== null && value.maxAnswerRetries !== undefined ? { maxAnswerRetries: value.maxAnswerRetries } : {}),
-      ...(value.timeoutMs !== null && value.timeoutMs !== undefined ? { timeoutMs: value.timeoutMs } : {}),
+      outputInstruction,
+      // Over HTTP a broken answer gets a bounded number of retries even when
+      // the body names none; in-app callers keep the executor's own default.
+      maxAnswerRetries: maxAnswerRetries ?? SKILL_TURN_LIMITS.defaultAnswerRetries,
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     },
   };
 }

@@ -200,7 +200,7 @@ describe('runSkillTurn', () => {
     expect(calls).toHaveLength(2);
   });
 
-  it('cuts what did not validate to 1 000 characters, however many rules the answer broke', async () => {
+  it('with capAnswerError, cuts what did not validate to 1 000 characters, however many rules the answer broke', async () => {
     await seedAgent();
     const answer = JSON.stringify({ tags: Array.from({ length: 5000 }, () => 1) });
     const { model, calls } = fakeModel([{ content: answer }, { content: answer }]);
@@ -214,6 +214,7 @@ describe('runSkillTurn', () => {
       outputSchema: z.object({ tags: z.array(z.string()) }),
       outputInstruction: 'tags: strings.',
       maxAnswerRetries: 1,
+      capAnswerError: true,
     }).then(() => {
       throw new Error('expected the turn to fail');
     }, (error: unknown) => error as Error);
@@ -226,6 +227,34 @@ describe('runSkillTurn', () => {
     const retry = calls[1]!.at(-1) as { content: string };
 
     expect(retry.content.length).toBeLessThan(MAX_ANSWER_ERROR_CHARS + 120);
+  });
+
+  it('without capAnswerError, tells the retry and the caller every problem, as in-app callers always got', async () => {
+    await seedAgent();
+    const answer = JSON.stringify({ tags: Array.from({ length: 300 }, () => 1) });
+    const { model, calls } = fakeModel([{ content: answer }, { content: answer }]);
+    vi.mocked(buildChatModelForOrg).mockResolvedValue(model as never);
+
+    const failure = await runSkillTurn({
+      orgId: ORG,
+      skillSlug: 'regenerate-sequence-copy',
+      task: 'answer',
+      outputSchema: z.object({ tags: z.array(z.string()) }),
+      outputInstruction: 'tags: strings.',
+      maxAnswerRetries: 1,
+    }).then(() => {
+      throw new Error('expected the turn to fail');
+    }, (error: unknown) => error as Error);
+    const reason = failure.message.slice(failure.message.indexOf('attempt(s): ') + 'attempt(s): '.length);
+
+    // All 300 findings, uncut: a voice gate's list of banned phrases reaches the retry whole.
+    expect(reason.split('; ')).toHaveLength(300);
+    expect(reason).toContain('tags.299: ');
+    expect(reason.length).toBeGreaterThan(MAX_ANSWER_ERROR_CHARS);
+
+    const retry = calls[1]!.at(-1) as { content: string };
+
+    expect(retry.content).toContain(reason);
   });
 
   it('still converges when the retry fixes it', async () => {

@@ -132,7 +132,8 @@ function segment(key: string | number): string {
  * @param at - The full pointer.
  */
 function where(at: string): string {
-  return at.length > 160 ? `…${at.slice(-160)}` : at;
+  // Built from the caller's keys: no refusal quotes more than 100 characters of what a caller sent.
+  return at.length > 100 ? `…${at.slice(-100)}` : at;
 }
 
 type Walk = { schemas: number; repeated: number };

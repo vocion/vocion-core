@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { readTurn } from '@/services/chat/turnReadback';
-import { authApi, isErrorResponse, jsonError, readIdParam } from '../../../../_shared';
+import { authApi, isErrorResponse, jsonError, readSerialIdParam } from '../../../../_shared';
 
 /**
  * GET /api/v1/conversations/[id]/turns/[turnId]
@@ -18,7 +18,8 @@ import { authApi, isErrorResponse, jsonError, readIdParam } from '../../../../_s
  * longest a turn may run in this process, reads `failed`; that `failed` is
  * provisional, because a turn on the agent container has no such deadline
  * and reads `complete` if its end arrives later. 404 when the conversation
- * is not the caller's workspace's or the turn is not one of its agent turns.
+ * is not the caller's workspace's or the turn is not one of its agent turns;
+ * 400 when either id is not a whole number from 0 to 2147483647.
  * Auth: tenant API token or dashboard session.
  * @param req - The request.
  * @param ctx - Route params.
@@ -30,11 +31,11 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string; tur
     return caller;
   }
   const params = await ctx.params;
-  const conversationId = readIdParam(params.id, 'conversation id');
+  const conversationId = readSerialIdParam(params.id, 'conversation');
   if (isErrorResponse(conversationId)) {
     return conversationId;
   }
-  const turnId = readIdParam(params.turnId, 'turn id');
+  const turnId = readSerialIdParam(params.turnId, 'turn');
   if (isErrorResponse(turnId)) {
     return turnId;
   }
