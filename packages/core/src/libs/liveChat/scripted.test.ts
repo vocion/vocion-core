@@ -37,6 +37,10 @@ class Progress implements LiveChatStartProgress {
   async conversationCreated(conversationId: string): Promise<void> {
     this.ids.push(conversationId);
   }
+
+  async firstMessagePosted(providerMessageId: string): Promise<void> {
+    this.ids.push(providerMessageId);
+  }
 }
 
 /**
@@ -93,11 +97,14 @@ describe('scriptedLiveChatProvidersFromEnv', () => {
     const connection = connectionOf(zendesk!);
     const progress = new Progress();
 
-    await connection.start({ chatId: '12', person: { externalId: 'vocion:org_1:golfer-7' } }, progress);
+    await connection.start({ chatId: '12', person: { externalId: 'vocion:org_1:golfer-7' }, firstMessage: 'My cart will not charge' }, progress);
+    const stillHeld = await connection.stillWithReps({ conversationId: 'scripted-conversation-12' });
     const sendFailure = await thrownBy(connection.sendUserMessage({ conversationId: 'scripted-conversation-12', userId: 'u', text: 'hi' }));
     const closeFailure = await thrownBy(connection.close({ conversationId: 'scripted-conversation-12', chatId: '12', reason: 'user' }));
 
-    expect(progress.ids).toEqual(['scripted-user-vocion:org_1:golfer-7', 'scripted-conversation-12']);
+    expect(progress.ids).toEqual(['scripted-user-vocion:org_1:golfer-7', 'scripted-conversation-12', 'scripted-message-scripted-conversation-12-first']);
+    // A scripted desk always holds its conversation, so a scripted send is decided by `send` alone.
+    expect(stillHeld).toBe(true);
     expect(zendesk!.failureOf(sendFailure)).toMatchObject({ refused: true, close: 'refused' });
     expect(zendesk!.failureOf(closeFailure)).toMatchObject({ refused: false, close: 'source_failing' });
   });
@@ -108,7 +115,7 @@ describe('scriptedLiveChatProvidersFromEnv', () => {
     const connection = connectionOf(unnamed!);
 
     const failures = await Promise.all([
-      thrownBy(connection.start({ chatId: '1', person: { externalId: 'x' } }, new Progress())),
+      thrownBy(connection.start({ chatId: '1', person: { externalId: 'x' }, firstMessage: 'hi' }, new Progress())),
       thrownBy(connection.sendUserMessage({ conversationId: 'c', userId: 'u', text: 'hi' })),
       thrownBy(connection.close({ conversationId: 'c', chatId: '1', reason: 'user' })),
     ]);
@@ -116,12 +123,16 @@ describe('scriptedLiveChatProvidersFromEnv', () => {
     expect(failures.map(err => unnamed!.failureOf(err).close)).toEqual(['refused', 'refused', 'refused']);
   });
 
-  it('keeps the real provider\'s kind, webhook secret check and payload parsing', () => {
+  it('keeps the real provider\'s kind, webhook secret check, and payload and desk-rule parsing', () => {
     pointAtScript({ providers: { zendesk: {} } });
     const [zendesk] = scriptedLiveChatProvidersFromEnv(REAL)!;
 
     expect(zendesk!.kind).toBe('zendesk');
     expect(zendesk!.webhookSecretMatches({ conversationsWebhookSecret: 'fixture-webhook-secret-0009' }, new Headers({ 'x-api-key': 'wrong' }))).toBe(false);
-    expect(zendesk!.webhookEvents({ events: [{ type: 'switchboard:releaseControl', payload: { conversation: { id: 'scripted-conversation-12' } } }] }).events).toEqual([{ type: 'rep_closed', conversationId: 'scripted-conversation-12' }]);
+
+    const repEnded = { type: 'switchboard:releaseControl', payload: { conversation: { id: 'scripted-conversation-12' }, metadata: { '__zendesk.reason': 'AGENT_END_SESSION' }, source: { type: 'zd:agentWorkspace' } } };
+
+    expect(zendesk!.webhookEvents({ events: [repEnded] }).events).toEqual([{ type: 'rep_closed', conversationId: 'scripted-conversation-12' }]);
+    expect(zendesk!.deskRuleEvents!({ ticketId: '1001', tags: 'vocion_live_chat vocion_chat_12' }).events).toEqual([{ type: 'rep_resolved', chatId: 12 }]);
   });
 });

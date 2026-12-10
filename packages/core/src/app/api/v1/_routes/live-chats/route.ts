@@ -8,11 +8,11 @@ import { authApi, isErrorResponse, jsonError, readJsonBody } from '../_shared';
 const StartBody = z.object({
   caller: CardCallerSchema,
   idempotencyKey: z.string().trim().min(1).max(200),
-  message: z.string().trim().min(1).max(MAX_LIVE_CHAT_MESSAGE_CHARS).optional(),
+  message: z.string().trim().min(1).max(MAX_LIVE_CHAT_MESSAGE_CHARS),
 });
 
 /**
- * POST /api/v1/live-chats  { caller, idempotencyKey, message? }
+ * POST /api/v1/live-chats  { caller, idempotencyKey, message }
  *
  * Ask for a human rep for one of the app's end users: opens a live chat that a
  * rep answers from the workspace's support desk, Zendesk Agent Workspace for a
@@ -20,11 +20,14 @@ const StartBody = z.object({
  * `caller` is `{ id, name, email? }` as the app knows the person. A start
  * repeated with the same `idempotencyKey` returns the chat that key opened,
  * and a start while the person already has a chat waiting or connected
- * returns that chat, so a double tap never opens two tickets. `message`, when
- * given, is posted once a new chat is open for reps; a start that
- * returns an existing chat posts nothing, so send it with
- * `POST /api/v1/live-chats/:id/messages`. A key keeps its chat even after the
- * start failed: to try again, start with a new `idempotencyKey`.
+ * returns that chat, so a double tap never opens two tickets. `message` is
+ * the person's first message, and is required: it goes into the conversation
+ * before the desk's reps get it, because Zendesk's Agent Workspace lets go of
+ * a conversation with no messages at once. It is the chat's first message,
+ * with its status, in the answer. A start that returns an existing chat posts
+ * nothing, so send it with `POST /api/v1/live-chats/:id/messages`. A key keeps
+ * its chat even after the start failed: to try again, start with a new
+ * `idempotencyKey`.
  *
  * Answers 201 with `{ created: true, chat }` for a new chat and 200 with
  * `{ created: false, chat }` for one that already existed. Poll

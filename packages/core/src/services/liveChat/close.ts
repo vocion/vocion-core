@@ -13,11 +13,23 @@
  *   so a rep may still hold the conversation. Alert on it.
  * - `try_again` and `source_failing` leave it for a later sweep, and stamp
  *   `updated_at`, which is what spaces the retries.
+ *
+ * When the chat ended on Vocion's side (the end user, or a timeout), the rep is
+ * told first, with a note in the conversation (`tellRep`), because closing it
+ * does not tell them: on Zendesk the ticket stays open and looks live (AG-3688
+ * spike). The note goes out on the first try only, since a close the provider
+ * keeps failing is retried every ten minutes for a week and the rep would get
+ * a note each time. "First" is claimed in one conditional write before the
+ * note (`claimFirstCloseTry`: `updated_at` moves past `ended_at` only if it
+ * was still at it, the sweep's own "never tried" test), so the person's end
+ * and a sweep closing the same chat at the same moment post one note between
+ * them. A note that fails is logged and the close goes ahead: the close is
+ * what takes the conversation off the rep's desk.
  */
-import type { ChatRow, LiveChatDeps, ProviderCloseOutcome } from './chats';
+import type { ChatRow, LiveChatDeps, LiveChatEndedReason, ProviderCloseOutcome } from './chats';
 import type { ConnectedLiveChatSource } from './sources';
-import type { LiveChatCloseFailure, LiveChatCloseRequest } from '@/libs/liveChat/types';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import type { LiveChatCloseFailure, LiveChatCloseRequest, LiveChatConnection } from '@/libs/liveChat/types';
+import { and, eq, isNull, lte, sql } from 'drizzle-orm';
 import { db } from '@/libs/DB';
 import { logger } from '@/libs/Logger';
 import { liveChatSchema } from '@/models/Schema';
@@ -25,7 +37,20 @@ import { liveChatLogDetail, nowOf } from './chats';
 import { connectLiveChatSource, liveChatSourceOfChat } from './sources';
 
 /** The columns a close needs. */
-export type ChatToClose = Pick<ChatRow, 'id' | 'orgId' | 'sourceSlug' | 'provider' | 'providerConversationId' | 'endedReason' | 'state'>;
+export type ChatToClose = Pick<ChatRow, 'id' | 'orgId' | 'sourceSlug' | 'provider' | 'providerConversationId' | 'endedReason' | 'state' | 'updatedAt' | 'endedAt'>;
+
+/**
+ * What the rep is told when a chat ends on Vocion's side, by why it ended.
+ * Each says replies will not reach the customer, because after the close a
+ * rep's reply is dropped (`webhook.ts` stores replies only on an open chat or
+ * one the rep's side ended). A chat the rep's side ended needs no note, and a
+ * failed start never reached a rep.
+ */
+export const REP_NOTICE_BY_REASON: Partial<Record<LiveChatEndedReason, string>> = {
+  user: 'The customer left the chat. Replies here will not reach them.',
+  idle: 'The chat ended after a while with no messages. Replies here will not reach the customer.',
+  no_rep: 'The chat ended because no rep answered in time. Replies here will not reach the customer.',
+};
 
 /** How one try went, for the caller's counts. */
 export type CloseTry = {
@@ -47,6 +72,7 @@ export async function closeOnProvider(chat: ChatToClose, conversationId: string,
     await markCloseTried(chat.id, nowOf(deps));
     return { outcome: 'try_again' };
   }
+  await tellRepWhyItEnded(chat, conversationId, source.connection, source, deps);
   try {
     await source.connection.close(closeRequestOf(chat, conversationId));
   } catch (err) {
@@ -54,6 +80,44 @@ export async function closeOnProvider(chat: ChatToClose, conversationId: string,
   }
   await settleClose(chat.id, 'closed', nowOf(deps));
   return { outcome: 'closed' };
+}
+
+/**
+ * The note for the rep before this close, or null when none is owed: the chat
+ * did not end on Vocion's side, or, as this row was read, its close was
+ * already tried. Whether this caller is the one to post it is settled by
+ * {@link claimFirstCloseTry}.
+ * @param chat - The chat being closed.
+ */
+export function repNoticeFor(chat: ChatToClose): string | null {
+  const notice = chat.endedReason ? REP_NOTICE_BY_REASON[chat.endedReason as LiveChatEndedReason] : undefined;
+  if (!notice || !chat.endedAt) {
+    return null;
+  }
+  // Every try stamps `updated_at` past `ended_at` (`claimFirstCloseTry`, `markCloseTried`, `settleClose`).
+  return chat.updatedAt.getTime() <= chat.endedAt.getTime() ? notice : null;
+}
+
+/**
+ * Post the rep's note before a close, when one is owed and this caller claimed
+ * the first try, and never throw on the provider: a note that fails is logged
+ * and the close goes ahead.
+ * @param chat - The chat being closed.
+ * @param conversationId - Its conversation.
+ * @param connection - Its source's connection.
+ * @param source - Its source, whose provider sorts a failure for the log.
+ * @param deps - Injected for tests.
+ */
+async function tellRepWhyItEnded(chat: ChatToClose, conversationId: string, connection: LiveChatConnection, source: ConnectedLiveChatSource, deps: LiveChatDeps): Promise<void> {
+  const notice = repNoticeFor(chat);
+  if (!notice || !(await claimFirstCloseTry(chat.id, nowOf(deps)))) {
+    return;
+  }
+  try {
+    await connection.tellRep({ conversationId, text: notice });
+  } catch (err) {
+    logger.warn('live chat note to the rep not posted; the conversation is closed anyway', { orgId: chat.orgId, chatId: chat.id, provider: chat.provider, error: liveChatLogDetail(err, source.provider.failureOf(err)) });
+  }
 }
 
 /**
@@ -72,6 +136,9 @@ export async function closeManyOnProvider(chats: Array<{ chat: ChatToClose; conv
       tries.push(await closeOnProvider(item.chat, item.conversationId, source, deps));
     }
     return tries;
+  }
+  for (const item of chats) {
+    await tellRepWhyItEnded(item.chat, item.conversationId, connection, source, deps);
   }
   let answers: Map<string, { ok: true } | { ok: false; error: unknown }>;
   try {
@@ -169,15 +236,43 @@ export async function closeEndedChat(chat: ChatToClose, deps: LiveChatDeps): Pro
 }
 
 /**
- * Record how a close settled, once: a close settled by another path first keeps its outcome.
+ * Record how a close settled, once: a close settled by another path first
+ * keeps its outcome. `updated_at` moves past `ended_at`, as for any try, so a
+ * second close of the same chat (a start that finished after its chat ended)
+ * does not read as a first try and note the rep again.
  * @param chatId - The chat.
  * @param outcome - How it settled.
  * @param now - The time to stamp.
  */
 async function settleClose(chatId: number, outcome: Exclude<ProviderCloseOutcome, 'gave_up'>, now: Date): Promise<void> {
   await db.update(liveChatSchema)
-    .set({ providerClosedAt: now, providerCloseOutcome: outcome, updatedAt: now })
+    .set({ providerClosedAt: now, providerCloseOutcome: outcome, updatedAt: afterEndedAt(now) })
     .where(and(eq(liveChatSchema.id, chatId), isNull(liveChatSchema.providerClosedAt)));
+}
+
+/**
+ * `now`, or one millisecond past the chat's `ended_at` when that is later: the
+ * stamp a close try leaves, which the sweep and {@link repNoticeFor} read as
+ * "tried".
+ * @param now - The time to stamp.
+ */
+function afterEndedAt(now: Date) {
+  return sql`greatest(${now.toISOString()}::timestamp, ${liveChatSchema.endedAt} + interval '1 millisecond')`;
+}
+
+/**
+ * Claim a chat's first close try: move `updated_at` past `ended_at`, only if
+ * no try has moved it yet. True for exactly one caller, however many close
+ * the chat at once; that one posts the rep's note.
+ * @param chatId - The chat.
+ * @param now - The time to stamp.
+ */
+async function claimFirstCloseTry(chatId: number, now: Date): Promise<boolean> {
+  const claimed = await db.update(liveChatSchema)
+    .set({ updatedAt: afterEndedAt(now) })
+    .where(and(eq(liveChatSchema.id, chatId), lte(liveChatSchema.updatedAt, liveChatSchema.endedAt)))
+    .returning({ id: liveChatSchema.id });
+  return claimed.length > 0;
 }
 
 /**
@@ -190,6 +285,6 @@ async function settleClose(chatId: number, outcome: Exclude<ProviderCloseOutcome
  */
 async function markCloseTried(chatId: number, now: Date): Promise<void> {
   await db.update(liveChatSchema)
-    .set({ updatedAt: sql`greatest(${now.toISOString()}::timestamp, ${liveChatSchema.endedAt} + interval '1 millisecond')` })
+    .set({ updatedAt: afterEndedAt(now) })
     .where(eq(liveChatSchema.id, chatId));
 }

@@ -121,6 +121,16 @@ const VENDOR_MESSAGE_CHARS = 300;
  */
 const NEVER_SENT_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT']);
 
+/**
+ * The error code Zendesk answers a 429 with when one conversation has had too
+ * many switchboard actions (`passControl`, `releaseControl` and the like): "A
+ * maximum of 10 switchboard actions in the span of 60 seconds is allowed per
+ * conversation." Measured on a real account in the AG-3688 spike (10 Dec 2026),
+ * with no `Retry-After` header. It is about that one conversation, not the
+ * account, so it says nothing about any other call.
+ */
+export const SWITCHBOARD_TOO_MANY_ACTIONS = 'switchboard_too_many_actions';
+
 /** A Conversations API call that failed, with the sentence to show. */
 export class ConversationsError extends Error {
   /** Zendesk's HTTP status, or null when no answer came back. */
@@ -131,11 +141,17 @@ export class ConversationsError extends Error {
    * caller must not assume nothing happened.
    */
   readonly mayHaveSent: boolean;
-  constructor(message: string, status: number | null, mayHaveSent = false) {
+  /**
+   * Zendesk's own code for the failure, the first of `errors[].code` in its
+   * answer (like {@link SWITCHBOARD_TOO_MANY_ACTIONS}), or null when it gave none.
+   */
+  readonly code: string | null;
+  constructor(message: string, status: number | null, mayHaveSent = false, code: string | null = null) {
     super(message);
     this.name = 'ConversationsError';
     this.status = status;
     this.mayHaveSent = mayHaveSent;
+    this.code = code;
   }
 }
 
@@ -263,7 +279,7 @@ async function readAnswer(response: Response, call: string, credentials: Convers
   const parsed = parseJson(text);
   if (!response.ok) {
     const mayHaveSent = !replaySafe && response.status >= 500;
-    throw new ConversationsError(failureMessage(response.status, vendorMessage(parsed, text, [credentials.keySecret, credentials.keyId]), call), response.status, mayHaveSent);
+    throw new ConversationsError(failureMessage(response.status, vendorMessage(parsed, text, [credentials.keySecret, credentials.keyId]), call), response.status, mayHaveSent, vendorCode(parsed));
   }
   if (text === '') {
     return {};
@@ -328,7 +344,7 @@ export function backoffMs(attempt: number, retry: ConversationsRetryPolicy, rand
  * Wait this long.
  * @param ms - Milliseconds.
  */
-function sleepFor(ms: number): Promise<void> {
+export function sleepFor(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
@@ -347,9 +363,20 @@ function failureMessage(status: number, vendor: string | null, call: string): st
     return `Zendesk did not let the Conversations API key do ${call}${said}.`;
   }
   if (status === 429) {
-    return 'Zendesk\'s Conversations API rate limit is spent. Try again in a minute.';
+    return `Zendesk rate limited ${call}${said}. Try again in a minute.`;
   }
   return `Zendesk answered HTTP ${status} for ${call}${said}.`;
+}
+
+/**
+ * Zendesk's code for a failure, the first of `errors[].code` in the v2 error
+ * body `{ errors: [{ code, title }] }`, or null when there is none.
+ * @param body - The parsed body, if JSON.
+ */
+function vendorCode(body: Record<string, unknown> | null): string | null {
+  const errors = Array.isArray(body?.errors) ? body.errors as Array<Record<string, unknown>> : [];
+  const code = errors[0]?.code;
+  return typeof code === 'string' ? code : null;
 }
 
 /**
@@ -389,8 +416,27 @@ function parseJson(text: string): Record<string, unknown> | null {
   }
 }
 
-/** The switchboard integration that is Zendesk Agent Workspace, where reps work. */
+/**
+ * Zendesk Agent Workspace's switchboard integration type, where reps work.
+ * `passControl` names it as the target, and it is the `source.type` of
+ * everything Agent Workspace does: a rep's reply, a rep ending the session.
+ */
 export const AGENT_WORKSPACE_SWITCHBOARD = 'zd:agentWorkspace';
+
+/**
+ * The name of Agent Workspace's switchboard integration, as a conversation's
+ * `activeSwitchboardIntegration.name` shows it while Agent Workspace holds the
+ * conversation (the Switchboard guide's example, developer.zendesk.com/documentation/conversations/messaging-platform/programmable-conversations/switchboard/,
+ * and read on a real account in the AG-3688 spike).
+ */
+export const AGENT_WORKSPACE_INTEGRATION_NAME = 'zd-agentWorkspace';
+
+/**
+ * The `passControl` metadata key that puts tags on the ticket Agent Workspace
+ * opens for the conversation, as one space-separated string. Checked on a real
+ * account in the AG-3688 spike: the tags landed on the ticket.
+ */
+export const TICKET_TAGS_METADATA_KEY = 'dataCapture.systemField.tags';
 
 /** A Conversations API user, as much as live chat reads. */
 export type ConversationsUser = { id: string; externalId: string | null };
@@ -482,7 +528,10 @@ export async function createConversation(
 
 /**
  * Hand the conversation to a switchboard integration, by name. Naming the
- * target makes a repeat harmless, so this is replay-safe.
+ * target makes a repeat harmless, so this is replay-safe. Agent Workspace lets
+ * go of a conversation with no messages the moment it gets it (`metadata`
+ * `__zendesk.reason: empty_history_on_passcontrol`, measured 237 ms after the
+ * pass in the AG-3688 spike), so post the end user's first message before this.
  * @param credentials - The key.
  * @param conversationId - The conversation.
  * @param switchboardIntegration - Like {@link AGENT_WORKSPACE_SWITCHBOARD}.
@@ -508,10 +557,11 @@ export async function passControl(
 
 /**
  * Clear the conversation's switchboard state, taking it away from Agent
- * Workspace. Clearing it twice leaves it cleared, so this is replay-safe.
- * Whether this also solves the Agent Workspace ticket is not documented for
- * human-agent tickets and must be checked on a real account
- * (`docs/design/live-chat.md`, Not verified yet).
+ * Workspace. Clearing it twice leaves it cleared, so this is replay-safe. On a
+ * real account (AG-3688 spike) it left the rep's ticket open and still showing
+ * the conversation as active, and its own `switchboard:releaseControl` came
+ * back on the webhook with `source.type: api`; a note posted before it
+ * ({@link postBusinessMessage}) is how the rep learns the customer has gone.
  * @param credentials - The key.
  * @param conversationId - The conversation.
  * @param metadata - Carried on the `switchboard:releaseControl` webhook.
@@ -567,6 +617,64 @@ export async function postUserMessage(
   return { id };
 }
 
+/**
+ * The name of the switchboard integration holding the conversation now
+ * (`activeSwitchboardIntegration.name`), or null when none does. Agent
+ * Workspace holding it shows as {@link AGENT_WORKSPACE_INTEGRATION_NAME}. A
+ * GET, so replay-safe.
+ * @param credentials - The key.
+ * @param conversationId - The conversation.
+ * @param deps - Injected for tests.
+ * @param retry - The retry policy.
+ */
+export async function activeSwitchboardIntegrationName(
+  credentials: ConversationsCredentials,
+  conversationId: string,
+  deps?: ConversationsDeps,
+  retry?: ConversationsRetryPolicy,
+): Promise<string | null> {
+  const answer = await conversationsRequest(credentials, {
+    path: `/conversations/${encodeURIComponent(conversationId)}`,
+    method: 'GET',
+    replaySafe: true,
+  }, deps, retry);
+  const conversation = answer.conversation as Record<string, unknown> | undefined;
+  if (typeof conversation?.id !== 'string') {
+    throw new ConversationsError('Zendesk answered GET /conversations/{id} with no conversation.', null);
+  }
+  const active = conversation.activeSwitchboardIntegration as Record<string, unknown> | null | undefined;
+  return typeof active?.name === 'string' ? active.name : null;
+}
+
+/**
+ * Post a note into the conversation as the business, signed "Vocion", for
+ * the rep to read in Agent Workspace. Not replay-safe: a repeat is a second
+ * note. Agent Workspace shows it only while it holds the conversation: on a
+ * real account (AG-3688 spike) a note posted before `releaseControl` showed in
+ * the rep's log and stayed after the release, and one posted after never
+ * showed. Its echo on the webhook is not a rep reply (`isRepReply`), because
+ * it does not come from Agent Workspace.
+ * @param credentials - The key.
+ * @param conversationId - The conversation.
+ * @param text - The note.
+ * @param deps - Injected for tests.
+ * @param retry - The retry policy.
+ */
+export async function postBusinessMessage(
+  credentials: ConversationsCredentials,
+  conversationId: string,
+  text: string,
+  deps?: ConversationsDeps,
+  retry?: ConversationsRetryPolicy,
+): Promise<void> {
+  await conversationsRequest(credentials, {
+    path: `/conversations/${encodeURIComponent(conversationId)}/messages`,
+    method: 'POST',
+    body: { author: { type: 'business', displayName: 'Vocion' }, content: { type: 'text', text } },
+    replaySafe: false,
+  }, deps, retry);
+}
+
 /** A conversation message, as much as live chat reads. */
 export type ConversationsMessage = {
   id: string;
@@ -609,9 +717,8 @@ export function messageFrom(raw: unknown): ConversationsMessage | null {
  * Whether a message is a rep's reply: written for the business from Agent
  * Workspace. That leaves out the end user's own messages (echoed back to us),
  * anything our own integration posts, and automated business messages from
- * other sources. The `source.type` value is the switchboard integration's name
- * as Zendesk documents it; that Agent Workspace replies carry exactly this
- * value is listed for the spike in `docs/design/live-chat.md`.
+ * other sources. A rep's reply carried exactly this `source.type` on a real
+ * account in the AG-3688 spike (10 Dec 2026).
  * @param message - The message.
  */
 export function isRepReply(message: ConversationsMessage): boolean {

@@ -15,17 +15,32 @@
  *   `(chat_id, provider_message_id)` decides, not a read in the app.
  * - The rep's side closing the conversation ends the chat with reason `rep`,
  *   and its close counts as done, since the provider closed it.
+ * - The rep resolving the desk's case while the conversation stays open (a
+ *   Zendesk ticket solved; `rep_resolved`, from the desk-rules webhook) ends
+ *   the chat as `rep` too. Its close is left owed, since the provider still
+ *   holds the conversation, and the sweep makes it on its next run (within
+ *   about two minutes; `sweep.ts`), so the webhook answers without waiting on
+ *   the provider. No note goes to the rep: they resolved it.
  * - A lost delivery is an accepted risk (Drew, 8 Dec 2026): a reply it carried
- *   is missed, and a lost close ends the chat at its idle or waiting timeout.
+ *   is missed, and a lost close ends the chat at its idle or waiting timeout,
+ *   or at the person's next message (`stillWithReps` in `liveChat.ts`).
  */
 import type { ChatRow, LiveChatDeps } from './chats';
 import type { DbTransaction } from '@/libs/DbTransaction';
-import type { LiveChatWebhookEvent } from '@/libs/liveChat/types';
+import type { LiveChatProvider, LiveChatWebhookEvent } from '@/libs/liveChat/types';
 import { and, asc, eq, gt, inArray, or, sql } from 'drizzle-orm';
 import { db } from '@/libs/DB';
 import { liveChatMessageSchema, liveChatSchema } from '@/models/Schema';
 import { endChat, nowOf, OPEN_STATES } from './chats';
+import { MAX_LIVE_CHAT_ID } from './liveChat';
 import { liveChatCredentialFor, liveChatSourceBySlug } from './sources';
+
+/**
+ * Which of a source's webhooks a delivery came to: the provider's
+ * conversation webhook, or the one for the desk's own business rules
+ * (`/desk-rules`, read by the provider's `deskRuleEvents`).
+ */
+export type LiveChatWebhookChannel = 'conversations' | 'desk_rules';
 
 /**
  * A rep reply that arrives this soon after the rep's side ended the chat is
@@ -55,24 +70,28 @@ export async function webhookSecretMatches(orgId: string, sourceSlug: string, he
 
 /**
  * Apply every event in one delivery, in order. The body has been
- * authenticated by the caller. The delivery's chats are read in one query
- * first, so a large delivery costs one write per event, not a read as well.
+ * authenticated by the caller. The delivery's chats are read in one query per
+ * kind of reference (conversation ids, chat ids) first, so a large delivery
+ * costs one write per event, not a read as well.
  * @param orgId - The workspace.
  * @param sourceSlug - The source the webhook belongs to.
  * @param body - The parsed delivery.
  * @param deps - Injected for tests.
+ * @param channel - Which of the source's webhooks it came to.
  * @returns How many events the delivery carried, and how many changed a chat.
  */
-export async function applyLiveChatWebhook(orgId: string, sourceSlug: string, body: unknown, deps: LiveChatDeps = {}): Promise<{ events: number; applied: number }> {
+export async function applyLiveChatWebhook(orgId: string, sourceSlug: string, body: unknown, deps: LiveChatDeps = {}, channel: LiveChatWebhookChannel = 'conversations'): Promise<{ events: number; applied: number }> {
   const source = await liveChatSourceBySlug(orgId, sourceSlug);
   if (!source) {
     return { events: 0, applied: 0 };
   }
-  const { events, received } = source.provider.webhookEvents(body);
-  const chats = await newestChatsForConversations(orgId, sourceSlug, source.provider.kind, events);
+  const { events, received } = eventsOf(source.provider, body, channel);
+  const byConversation = await newestChatsForConversations(orgId, sourceSlug, source.provider.kind, events);
+  const byId = await chatsByIdFor(orgId, sourceSlug, source.provider.kind, events);
   let applied = 0;
   for (const event of events) {
-    if (await applyWebhookEvent(chats.get(event.conversationId), event, nowOf(deps))) {
+    const chat = event.type === 'rep_resolved' ? byId.get(event.chatId) : byConversation.get(event.conversationId);
+    if (await applyWebhookEvent(chat, event, deps)) {
       applied += 1;
     }
   }
@@ -80,22 +99,42 @@ export async function applyLiveChatWebhook(orgId: string, sourceSlug: string, bo
 }
 
 /**
+ * A delivery's events, read by the provider's reader for the channel it came
+ * to. A provider with no desk rules reads nothing from that channel.
+ * @param provider - The source's provider.
+ * @param body - The parsed delivery.
+ * @param channel - Which webhook it came to.
+ */
+function eventsOf(provider: LiveChatProvider, body: unknown, channel: LiveChatWebhookChannel): { events: LiveChatWebhookEvent[]; received: number } {
+  if (channel === 'conversations') {
+    return provider.webhookEvents(body);
+  }
+  return provider.deskRuleEvents ? provider.deskRuleEvents(body) : { events: [], received: 0 };
+}
+
+/**
  * One event; true when it changed a chat. Whether the chat still takes it is
  * decided in the write, on the row as it is then, not on the row read before
  * the loop: an earlier event in the same delivery may have ended it.
- * @param chat - The newest chat on the event's conversation, or undefined when there is none.
+ * @param chat - The chat the event names, or undefined when there is none.
  * @param event - The event.
- * @param now - The time to stamp.
+ * @param deps - Injected for tests.
  */
-async function applyWebhookEvent(chat: ChatRow | undefined, event: LiveChatWebhookEvent, now: Date): Promise<boolean> {
+async function applyWebhookEvent(chat: ChatRow | undefined, event: LiveChatWebhookEvent, deps: LiveChatDeps): Promise<boolean> {
   if (!chat) {
     return false;
   }
+  const now = nowOf(deps);
   if (event.type === 'rep_replied') {
     return recordRepReply(chat.id, event.message, now);
   }
-  // `endChat` ends only a chat still open.
-  return (await endChat(chat.id, 'rep', now, 'closed')) !== null;
+  if (event.type === 'rep_closed') {
+    // `endChat` ends only a chat still open.
+    return (await endChat(chat.id, 'rep', now, 'closed')) !== null;
+  }
+  // The desk resolved its case but still holds the conversation: the close
+  // stays owed, for the sweep.
+  return (await endChat(chat.id, 'rep', now)) !== null;
 }
 
 /** Thrown inside a transaction to undo it when a reply was already stored. */
@@ -195,7 +234,7 @@ function receivedAt(reply: RepReply, now: Date): Date {
  */
 async function newestChatsForConversations(orgId: string, sourceSlug: string, provider: string, events: LiveChatWebhookEvent[]): Promise<Map<string, ChatRow>> {
   const chats = new Map<string, ChatRow>();
-  const conversationIds = [...new Set(events.map(conversationIdOf))];
+  const conversationIds = [...new Set(conversationIdsOf(events))];
   if (conversationIds.length === 0) {
     return chats;
   }
@@ -215,9 +254,57 @@ async function newestChatsForConversations(orgId: string, sourceSlug: string, pr
 }
 
 /**
- * An event's conversation id.
- * @param event - The event.
+ * The chats the `rep_resolved` events name by our id, within one workspace,
+ * source and provider, so a desk can never end a chat of another workspace or
+ * desk by naming its id. An id past any a chat can have names nothing. One
+ * query for the whole delivery.
+ * @param orgId - The workspace.
+ * @param sourceSlug - The source.
+ * @param provider - The provider kind.
+ * @param events - The delivery's events.
  */
-function conversationIdOf(event: LiveChatWebhookEvent): string {
-  return event.conversationId;
+async function chatsByIdFor(orgId: string, sourceSlug: string, provider: string, events: LiveChatWebhookEvent[]): Promise<Map<number, ChatRow>> {
+  const chats = new Map<number, ChatRow>();
+  const chatIds = [...new Set(chatIdsOf(events))];
+  if (chatIds.length === 0) {
+    return chats;
+  }
+  const rows = await db.select().from(liveChatSchema).where(and(
+    inArray(liveChatSchema.id, chatIds),
+    eq(liveChatSchema.orgId, orgId),
+    eq(liveChatSchema.sourceSlug, sourceSlug),
+    eq(liveChatSchema.provider, provider),
+  ));
+  for (const row of rows) {
+    chats.set(row.id, row);
+  }
+  return chats;
+}
+
+/**
+ * The conversation ids the events name.
+ * @param events - The events.
+ */
+function conversationIdsOf(events: LiveChatWebhookEvent[]): string[] {
+  const ids: string[] = [];
+  for (const event of events) {
+    if (event.type !== 'rep_resolved') {
+      ids.push(event.conversationId);
+    }
+  }
+  return ids;
+}
+
+/**
+ * The chat ids the events name, only those a chat can have.
+ * @param events - The events.
+ */
+function chatIdsOf(events: LiveChatWebhookEvent[]): number[] {
+  const ids: number[] = [];
+  for (const event of events) {
+    if (event.type === 'rep_resolved' && Number.isSafeInteger(event.chatId) && event.chatId > 0 && event.chatId <= MAX_LIVE_CHAT_ID) {
+      ids.push(event.chatId);
+    }
+  }
+  return ids;
 }

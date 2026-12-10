@@ -13,7 +13,9 @@
  * - The sweep never asks a provider about an open chat. Rep replies and a rep
  *   closing the chat arrive by webhook; idle and waiting timeouts are measured
  *   from our own rows. The one outbound call the sweep makes is closing the
- *   conversation, once per ended chat.
+ *   conversation, once per ended chat, after a note to the rep when the chat
+ *   ended on Vocion's side. The only read of a conversation is the check
+ *   before each end-user message (`stillWithReps`).
  * - A provider sorts its own failures (`failureOf`), because only it knows what
  *   its statuses mean. Vocion acts on the sorted answer and never inspects a
  *   provider's error type.
@@ -43,8 +45,8 @@ export type LiveChatHttpDeps = {
  * - `closed`: the provider did it after all (for example a 2xx whose body could not be read).
  * - `already_gone`: the provider no longer has the conversation (a 404), so there is nothing to close.
  * - `refused`: the provider refused in a way it would repeat, so trying again every ten minutes for a week would change nothing.
- * - `try_again`: worth another try on a later sweep.
- * - `source_failing`: like `try_again`, and every other call to this source would fail the same way this run (no answer, a 401, 403, 429 or 5xx), so the sweep stops calling it until the next run.
+ * - `try_again`: worth another try on a later sweep. A limit on this one conversation (Zendesk's 429 `switchboard_too_many_actions`) is this: other chats of the source are not held up.
+ * - `source_failing`: like `try_again`, and every other call to this source would fail the same way this run (no answer, a 401, 403, a 429 for the account, or a 5xx), so the sweep stops calling it until the next run.
  */
 export type LiveChatCloseFailure = 'closed' | 'already_gone' | 'refused' | 'try_again' | 'source_failing';
 
@@ -81,6 +83,8 @@ export type LiveChatPerson = {
 export type LiveChatStartProgress = {
   userCreated: (providerUserId: string) => Promise<void>;
   conversationCreated: (providerConversationId: string) => Promise<void>;
+  /** The end user's first message is in the conversation, under this provider id. */
+  firstMessagePosted: (providerMessageId: string) => Promise<void>;
 };
 
 /** One conversation to close, with what the provider may show the rep about why. */
@@ -102,13 +106,33 @@ export type LiveChatBulkCloseResult = { conversationId: string; ok: true } | { c
  */
 export type LiveChatConnection = {
   /**
-   * Open a chat for reps: whatever the provider needs (a user, a conversation,
-   * handing it to its human agents), reporting each id through `progress` as it
-   * is made. Resolves only once a message sent next would reach a rep.
+   * Open a chat for reps with the end user's first message in it: whatever the
+   * provider needs (a user, a conversation, the message, handing it to its
+   * human agents), reporting each id through `progress` as it is made. A chat
+   * always opens with a message, because a desk may refuse to hold an empty
+   * one (Zendesk's Agent Workspace lets it go at once). The first message is
+   * never posted twice, as {@link sendUserMessage}. Resolves only once a
+   * message sent next would reach a rep.
    */
-  start: (input: { chatId: string; person: LiveChatPerson }, progress: LiveChatStartProgress) => Promise<void>;
+  start: (input: { chatId: string; person: LiveChatPerson; firstMessage: string }, progress: LiveChatStartProgress) => Promise<void>;
   /** Post the end user's message. Never retried once it may have left: a rep would read it twice. Resolves with the provider's id for it. */
   sendUserMessage: (input: { conversationId: string; userId: string | null; text: string }) => Promise<{ id: string }>;
+  /**
+   * Whether the conversation is still with the provider's reps, read just
+   * before each end-user message. A message posted after the rep's side let
+   * the conversation go can open a new case the end user never sees answered
+   * (on Zendesk, a new ticket), so when this is false the message is refused
+   * and the chat ends as `rep`. A conversation the provider no longer has is
+   * not with the reps. Throws when it cannot tell.
+   */
+  stillWithReps: (input: { conversationId: string }) => Promise<boolean>;
+  /**
+   * Post a note the rep reads in the conversation, from the business rather
+   * than the end user: why the chat ended on Vocion's side. Sent just before
+   * {@link close}, while the rep can still see the conversation. Not retried
+   * once it may have left: a rep would read it twice.
+   */
+  tellRep: (input: { conversationId: string; text: string }) => Promise<void>;
   /** Close one conversation on the provider. Safe to call twice. */
   close: (request: LiveChatCloseRequest) => Promise<void>;
   /**
@@ -131,8 +155,16 @@ export type LiveChatConnection = {
 export type LiveChatWebhookEvent
   /** A human rep wrote in the conversation. Messages from the end user, bots and our own integration are never this. */
   = | { type: 'rep_replied'; conversationId: string; message: { id: string; text: string; receivedAt: string | null } }
-  /** The rep's side closed the conversation. */
-    | { type: 'rep_closed'; conversationId: string };
+  /** The rep's side closed the conversation. Vocion's own close echoing back is never this. */
+    | { type: 'rep_closed'; conversationId: string }
+  /**
+   * The rep resolved the desk's case that carries this chat (a Zendesk ticket
+   * set to Solved) while the conversation itself stays open on the desk. The
+   * chat ends as `rep`, and Vocion still closes the conversation. Named by our
+   * chat id, which the case carries (a Zendesk ticket tag), because the desk's
+   * case has no conversation id to read.
+   */
+    | { type: 'rep_resolved'; chatId: number };
 
 /** A live chat provider. Register one in `./registry.ts`. */
 export type LiveChatProvider = {
@@ -152,6 +184,13 @@ export type LiveChatProvider = {
    */
   longestStartMs: number;
   /**
+   * The longest sending one message can take under the most patient retry
+   * policy the YAML allows, the check before it (`stillWithReps`) included. A
+   * message still `pending` this long after it was stored, or after the start
+   * that posts a first message, was cut off mid-send, and the sweep fails it.
+   */
+  longestSendMs: number;
+  /**
    * The connection for one source, from its decrypted credential document, or
    * the sentence a workspace admin reads when the credential lacks what live
    * chat needs.
@@ -161,6 +200,15 @@ export type LiveChatProvider = {
   webhookSecretMatches: (credential: Record<string, unknown> | undefined, headers: Headers) => boolean;
   /** The events in a delivery that change a chat, in order, and how many events it carried in all. */
   webhookEvents: (body: unknown) => { events: LiveChatWebhookEvent[]; received: number };
+  /**
+   * The events in a delivery from one of the desk's own business rules (for
+   * Zendesk, a Support trigger's webhook when a ticket is solved), posted to
+   * `/api/webhooks/live-chat/<workspace>/<source>/desk-rules` with the same
+   * secret as {@link webhookEvents}. For a desk whose rep can finish a chat in
+   * a way its conversation webhook never reports. Leave it out when that
+   * webhook says everything: a delivery to that address then changes nothing.
+   */
+  deskRuleEvents?: (body: unknown) => { events: LiveChatWebhookEvent[]; received: number };
   /** Sort anything a call threw. */
   failureOf: (err: unknown) => LiveChatFailure;
 };

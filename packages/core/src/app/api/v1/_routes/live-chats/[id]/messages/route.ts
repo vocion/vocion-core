@@ -17,9 +17,14 @@ const SendBody = z.object({
  * when the support desk took it. When it did not, answers 502 `MESSAGE_NOT_SENT`
  * with the stored message (`status: failed` and its `error`) in
  * `details.message`; a send that timed out is not retried, because the rep
- * would see it twice, so its error says it may still have arrived. A chat that
- * has ended answers 409 `CHAT_CLOSED`; one still being opened for reps
- * answers 409 `CHAT_NOT_READY` (try again in a moment); one whose source's
+ * would see it twice, so its error says it may still have arrived. Before it
+ * is sent, the support desk is asked whether a rep still holds the
+ * conversation; when the desk cannot say, the message is not sent (502
+ * `MESSAGE_NOT_SENT`, safe to send again). A chat that has ended answers 409
+ * `CHAT_CLOSED`, and so does one the rep had just ended on the desk: that
+ * message is kept, failed, and the chat ends with `endedReason: rep`. One
+ * still being opened for reps answers 409 `CHAT_NOT_READY` (try again in a
+ * moment); one whose source's
  * credential no longer has what live chat needs answers 409
  * `LIVE_CHAT_NOT_CONFIGURED`. A chat this caller did not start, or an id that
  * names no chat, answers 404 `CHAT_NOT_FOUND`; a bad body, 400

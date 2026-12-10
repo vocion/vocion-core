@@ -18,7 +18,11 @@ export const CONVERSATIONS = `${APP}/conversations`;
 export const PASS = `${APP}/conversations/conv_1/passControl`;
 export const RELEASE = `${APP}/conversations/conv_1/releaseControl`;
 export const MESSAGES = `${APP}/conversations/conv_1/messages`;
+/** Reading the conversation (`GET`), which the check before each message does. */
+export const CONVERSATION = `${APP}/conversations/conv_1`;
 export const CALLER = { id: 'golfer-7', name: 'Pat Example', email: 'pat@example.com' };
+/** The first message every start in these tests opens with, unless it says otherwise. */
+export const FIRST_MESSAGE = 'My cart will not charge';
 export const KEY_BAG = {
   subdomain: 'acme',
   clientId: 'oauth-client',
@@ -85,7 +89,8 @@ export async function setSourceConfig(orgId: string, slug: string, config: Recor
 }
 
 /**
- * A fake Zendesk that opens a chat cleanly, with these answers merged over.
+ * A fake Zendesk that opens a chat cleanly, with Agent Workspace holding it,
+ * with these answers merged over.
  * @param overrides - Answers by path.
  */
 export function zendesk(overrides: Record<string, Answer[]> = {}): FakeZendesk {
@@ -94,9 +99,19 @@ export function zendesk(overrides: Record<string, Answer[]> = {}): FakeZendesk {
     [CONVERSATIONS]: [{ status: 201, body: { conversation: { id: 'conv_1' } } }],
     [PASS]: [{ status: 200, body: {} }],
     [MESSAGES]: [{ status: 201, body: { messages: [{ id: 'zd_msg_1' }] } }],
+    [CONVERSATION]: [heldBy('zd-agentWorkspace')],
     [RELEASE]: [{ status: 200, body: {} }],
     ...overrides,
   });
+}
+
+/**
+ * Zendesk's answer to reading conv_1, held by this switchboard integration (null for none).
+ * @param integrationName - Like `zd-agentWorkspace`.
+ */
+export function heldBy(integrationName: string | null): Answer {
+  const active = integrationName === null ? null : { id: 'sbi_1', name: integrationName, integrationId: 'int_1', integrationType: integrationName === 'zd-agentWorkspace' ? 'zd:agentWorkspace' : 'zd:answerBot' };
+  return { status: 200, body: { conversation: { id: 'conv_1', type: 'personal', activeSwitchboardIntegration: active } } };
 }
 
 /**
@@ -152,11 +167,37 @@ export function repReply(id: string, text: string, conversationId = 'conv_1', re
 }
 
 /**
- * Zendesk letting a conversation go, as when the rep closes the ticket.
+ * Agent Workspace letting a conversation go because the rep clicked End
+ * session, in the shape the AG-3688 spike captured.
  * @param conversationId - The conversation.
  */
 export function releaseEvent(conversationId = 'conv_1') {
-  return { type: 'switchboard:releaseControl', payload: { conversation: { id: conversationId } } };
+  return {
+    type: 'switchboard:releaseControl',
+    payload: {
+      conversation: { id: conversationId },
+      metadata: { '__zendesk.reason': 'AGENT_END_SESSION', '__zendesk.concluded_by': 'zen:agent:1001', '__zendesk.ticket_id': '1001' },
+      previousActiveSwitchboardIntegration: { name: 'zd-agentWorkspace', integrationType: 'zd:agentWorkspace' },
+      source: { type: 'zd:agentWorkspace' },
+    },
+  };
+}
+
+/**
+ * Vocion's own `releaseControl` coming back on the webhook, which no rep did.
+ * @param conversationId - The conversation.
+ */
+export function ownReleaseEcho(conversationId = 'conv_1') {
+  return { type: 'switchboard:releaseControl', payload: { conversation: { id: conversationId }, metadata: { vocionChatId: '1', endedReason: 'user' }, source: { type: 'api' } } };
+}
+
+/**
+ * The body a Zendesk Support trigger sends the desk-rules webhook when a
+ * ticket is solved.
+ * @param tags - The ticket's tags, space-separated as `{{ticket.tags}}` renders them.
+ */
+export function solvedTicket(tags: string) {
+  return { ticketId: '1001', tags };
 }
 
 /** The columns a chat row written straight to the table may set. */

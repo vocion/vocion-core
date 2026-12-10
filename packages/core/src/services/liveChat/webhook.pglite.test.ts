@@ -1,9 +1,10 @@
 /**
  * The live chat webhook against a real (PGlite) database: which deliveries are
  * let in, a rep's reply stored once however often it is delivered, the first
- * reply connecting a waiting chat, the rep closing a chat, every event of a
- * large delivery applied, and nothing crossing from one workspace, source or
- * provider to another. A second, fake provider proves none of it is wired to
+ * reply connecting a waiting chat, the rep closing a chat (and Vocion's own
+ * release echo ignored), the rep solving the ticket through the desk-rules
+ * webhook, every event of a large delivery applied, and nothing crossing from
+ * one workspace, source or provider to another. A second, fake provider proves none of it is wired to
  * Zendesk. Fixtures are fictional.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,11 +18,15 @@ import {
   insertChats,
   messagesOf,
   MINUTE,
+  order,
+  ownReleaseEcho,
+  RELEASE,
   releaseEvent,
   releasePath,
   repReply,
   row,
   settleEveryChat,
+  solvedTicket,
   START,
   workspace,
   zendesk,
@@ -196,6 +201,95 @@ describe('applyLiveChatWebhook, the rep closing', () => {
 
     expect(result).toEqual({ events: 1, applied: 0 });
     expect(await row(chat!.id)).toMatchObject({ endedReason: 'user', endedAt: new Date(START) });
+  });
+
+  it('ignores Vocion\'s own release coming back on the webhook, which no rep did', async () => {
+    const orgId = await workspace();
+    const [chat] = await insertChats({ orgId, callerId: 'golfer-1', providerConversationId: 'conv_1' });
+
+    const result = await applyLiveChatWebhook(orgId, 'zendesk', delivery(ownReleaseEcho('conv_1')), AT);
+
+    expect(result).toEqual({ events: 1, applied: 0 });
+    expect((await row(chat!.id)).state).toBe('connected');
+  });
+
+  it('ignores Agent Workspace letting go of a conversation that had no messages, which no rep ended', async () => {
+    const orgId = await workspace();
+    const [chat] = await insertChats({ orgId, callerId: 'golfer-1', state: 'waiting', providerConversationId: 'conv_1' });
+    const emptyHistory = releaseEvent('conv_1');
+    emptyHistory.payload.metadata['__zendesk.reason'] = 'empty_history_on_passcontrol';
+
+    const result = await applyLiveChatWebhook(orgId, 'zendesk', delivery(emptyHistory), AT);
+
+    expect(result).toEqual({ events: 1, applied: 0 });
+    expect((await row(chat!.id)).state).toBe('waiting');
+  });
+});
+
+describe('applyLiveChatWebhook, the rep solving the ticket (desk rules)', () => {
+  it('ends the chat named by the ticket\'s tag as the rep\'s without calling Zendesk, and the next sweep closes the conversation Agent Workspace still holds, with no note', async () => {
+    const orgId = await workspace();
+    const [chat] = await insertChats({ orgId, callerId: 'golfer-1', providerConversationId: 'conv_1' });
+    const fake = zendesk();
+
+    const result = await applyLiveChatWebhook(orgId, 'zendesk', solvedTicket(`vocion_live_chat vocion_chat_${chat!.id} vip`), deps(fake, { at: START + 2 * MINUTE }), 'desk_rules');
+    const callsByTheWebhook = order(fake);
+    await runLiveChatSweep(deps(fake, { at: START + 3 * MINUTE }));
+
+    expect(result).toEqual({ events: 1, applied: 1 });
+    expect(callsByTheWebhook).toEqual([]);
+    expect(await row(chat!.id)).toMatchObject({ state: 'ended', endedReason: 'rep', endedAt: new Date(START + 2 * MINUTE), providerCloseOutcome: 'closed' });
+    expect(order(fake)).toEqual([`POST ${RELEASE}`]);
+  });
+
+  it('changes nothing when the chat already ended, so a solve after the person left releases nothing twice', async () => {
+    const orgId = await workspace();
+    const [chat] = await insertChats({ orgId, callerId: 'golfer-1', providerConversationId: 'conv_1', state: 'ended', endedReason: 'user', endedAt: new Date(START), providerClosedAt: new Date(START), providerCloseOutcome: 'closed' });
+    const fake = zendesk();
+
+    const result = await applyLiveChatWebhook(orgId, 'zendesk', solvedTicket(`vocion_live_chat vocion_chat_${chat!.id}`), deps(fake), 'desk_rules');
+
+    expect(result).toEqual({ events: 1, applied: 0 });
+    expect(order(fake)).toEqual([]);
+    expect((await row(chat!.id)).endedReason).toBe('user');
+  });
+
+  it('never ends a chat of another workspace or source by naming its id, or one past any id a chat can have', async () => {
+    const orgId = await workspace();
+    await addSource(orgId, { slug: 'zendesk-eu' });
+    const otherOrg = await workspace();
+    const [otherWorkspace] = await insertChats({ orgId: otherOrg, callerId: 'golfer-1', providerConversationId: 'conv_1' });
+    const [otherSource] = await insertChats({ orgId, callerId: 'golfer-2', sourceSlug: 'zendesk-eu', providerConversationId: 'conv_1' });
+    const fake = zendesk();
+
+    const result = await applyLiveChatWebhook(orgId, 'zendesk', solvedTicket(`vocion_live_chat vocion_chat_${otherWorkspace!.id} vocion_chat_${otherSource!.id} vocion_chat_9999999999`), deps(fake), 'desk_rules');
+
+    expect(result).toEqual({ events: 1, applied: 0 });
+    expect(order(fake)).toEqual([]);
+    expect([(await row(otherWorkspace!.id)).state, (await row(otherSource!.id)).state]).toEqual(['connected', 'connected']);
+  });
+
+  it('reads a delivery to the conversation webhook as conversation events, never as desk rules', async () => {
+    const orgId = await workspace();
+    const [chat] = await insertChats({ orgId, callerId: 'golfer-1', providerConversationId: 'conv_1' });
+
+    const result = await applyLiveChatWebhook(orgId, 'zendesk', solvedTicket(`vocion_live_chat vocion_chat_${chat!.id}`), AT);
+
+    expect(result).toEqual({ events: 0, applied: 0 });
+    expect((await row(chat!.id)).state).toBe('connected');
+  });
+
+  it('reads a second provider\'s own desk-rules shape and closes through that provider', async () => {
+    const orgId = await workspace({ kind: fakeDesk.kind, credential: { accountId: 'acct-1', signingSecret: 'fixture-signing-0001' } });
+    const [chat] = await insertChats({ orgId, callerId: 'golfer-1', provider: fakeDesk.kind, sourceSlug: fakeDesk.kind, providerConversationId: 'fake-thread-77' });
+
+    const result = await applyLiveChatWebhook(orgId, fakeDesk.kind, { resolvedChats: [chat!.id] }, AT, 'desk_rules');
+    await runLiveChatSweep(deps(zendesk(), { at: START + 3 * MINUTE }));
+
+    expect(result).toEqual({ events: 1, applied: 1 });
+    expect(await row(chat!.id)).toMatchObject({ state: 'ended', endedReason: 'rep', providerCloseOutcome: 'closed' });
+    expect(fakeDesk.calls).toContain('close fake-thread-77');
+    expect(fakeDesk.calls).not.toContain('tell fake-thread-77');
   });
 });
 

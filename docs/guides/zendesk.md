@@ -554,11 +554,57 @@ the code is `services/liveChat/` with Zendesk's part in
    a source using it needs no change of its own.
 3. **A webhook.** In the same Admin Center page, add a webhook pointing at
    `https://<your Vocion host>/api/webhooks/live-chat/<workspace id>/<source slug>`
+   (the source's `slug`, from the source file in step 6)
    with the `conversation:message` and `switchboard:releaseControl` triggers.
    Zendesk shows the webhook's secret and sends it as `X-API-Key` on every
    delivery; add it as the credential's webhook secret with Edit, as in step
    2. A delivery with any other key is refused with a 401.
-4. **The switch**, in the workspace's source file:
+4. **A reply box for every rep who takes chats.** Agent Workspace offers a
+   messaging reply only to an agent whose Chat entitlement is on. Without it
+   the rep sees the chat but can only add an internal note, which never
+   reaches the person. In Admin Center → People → Team members, open each rep,
+   then Roles and access: set the Chat row's role to Agent and tick "Enable
+   Chat entitlements for user". On the AG-3688 test account (Support
+   Professional, no Chat plan) this saved with no billing or seat prompt; other
+   plans may differ.
+5. **A solved ticket ends the chat.** A rep who clicks Solve leaves the chat
+   open on Zendesk's side and Zendesk sends Vocion nothing (see "Ending a chat
+   from Agent Workspace" below), so a Support trigger tells Vocion instead.
+   Vocion tags every chat's ticket `vocion_live_chat` and `vocion_chat_<chat
+   id>` when it hands the chat to Agent Workspace, which is what the trigger
+   matches and how Vocion finds the chat.
+   1. Admin Center → Apps and integrations → Webhooks → Webhooks → Create
+      webhook, connection type "Trigger or Automation"
+      ([Zendesk](https://support.zendesk.com/hc/en-us/articles/4408839108378)).
+      Endpoint
+      `https://<your Vocion host>/api/webhooks/live-chat/<workspace id>/<source slug>/desk-rules`,
+      method POST, format JSON. Authentication: API key, header name
+      `X-API-Key`, value the same webhook secret saved on the credential in
+      step 2 (shown in step 3; the Webhooks
+      API's `api_key` authentication adds it as a header:
+      [Create or Clone Webhook](https://developer.zendesk.com/api-reference/webhooks/webhooks-api/webhooks/)).
+   2. Admin Center → Objects and rules → Business rules → Triggers, a ticket
+      trigger with conditions "Ticket status changed to Solved" and "Tags
+      contain at least one of `vocion_live_chat`", and the action "Notify by
+      webhook", that webhook, with the body:
+
+      ```json
+      { "ticketId": "{{ticket.id}}", "tags": "{{ticket.tags}}" }
+      ```
+
+      `{{ticket.tags}}` is every tag on the ticket
+      ([placeholder reference](https://support.zendesk.com/hc/en-us/articles/4408886858138)).
+      Zendesk doesn't say how it joins them, so Vocion splits the text on
+      spaces and commas, and reads a list too.
+
+   Each chat a delivery's `vocion_chat_<id>` tags name, in this workspace and
+   source only, ends as `rep`. The webhook answers without calling Zendesk;
+   the live chat sweep releases the conversation on its next run, within about
+   two minutes.
+   This trigger and webhook have not been run against a live Zendesk account
+   yet (the tags landing on the ticket were); test one solve after setting it
+   up, and check the chat reads `endedReason: rep`.
+6. **The switch**, in the workspace's source file:
 
    ```yaml
    name: Zendesk
@@ -589,48 +635,62 @@ can only be read by the caller who started it.
 
 | Call | What it does |
 |---|---|
-| `POST /api/v1/live-chats` `{ caller, idempotencyKey, message? }` | Opens a chat, or returns the one this person already has open, or the one this key made. 201 for new, 200 for existing. `message` is posted only on a new chat; on a 200, send it with `/messages`. 409 `LIVE_CHAT_OFF` or `LIVE_CHAT_NOT_CONFIGURED` when the workspace cannot open one, or `START_IN_PROGRESS` when another start for the same person was being made at that moment (try again); 502 `PROVIDER_REFUSED` or 503 `PROVIDER_UNAVAILABLE` when the support desk did not, with the failed chat's id in `details.chatId`. A key keeps its chat even when the start failed, so try again with a new `idempotencyKey`. |
-| `GET /api/v1/live-chats/:id?callerId=&after=` | State and messages after the cursor, in the order they were stored (sort by `id`, not by `createdAt`). Poll this: it is the only way the app learns a chat ended. 404 `CHAT_NOT_FOUND` for a chat this caller did not start. The cursor waits on a message still sending, so a read can repeat a message with its final status: replace messages by `id`. While one is sending, every read starts from it; the sweep marks a message stuck sending for five minutes failed. |
-| `POST /api/v1/live-chats/:id/messages` `{ callerId, text }` | Sends the person's message. 409 `CHAT_NOT_READY` until the chat has reached Agent Workspace, 409 `CHAT_CLOSED` once it ended, 409 `LIVE_CHAT_NOT_CONFIGURED` when the source's credential no longer has what live chat needs; 404 `CHAT_NOT_FOUND` for a chat this caller did not start; 502 `MESSAGE_NOT_SENT` with the stored message when the support desk did not take it. |
-| `POST /api/v1/live-chats/:id/end` `{ callerId }` | Ends it and asks Zendesk to close the conversation (`releaseControl`; see Limits below). 404 `CHAT_NOT_FOUND` for a chat this caller did not start. |
+| `POST /api/v1/live-chats` `{ caller, idempotencyKey, message }` | Opens a chat, or returns the one this person already has open, or the one this key made. 201 for new, 200 for existing. `message` is required (400 `VALIDATION_FAILED` without it): it is the chat's first message, posted before the chat goes to Agent Workspace, because Agent Workspace lets go of a conversation with no messages at once. It comes back as the chat's first message with its status; on a 200 it is not posted, so send it with `/messages`. If the start fails with an error, the message is marked failed with "The chat did not open, so this message did not reach a rep." (A start cut off mid-way, by a crash or a deploy, is failed later by the sweep, and a first message it left unconfirmed reads as one that may have arrived.) 409 `LIVE_CHAT_OFF` or `LIVE_CHAT_NOT_CONFIGURED` when the workspace cannot open one, or `START_IN_PROGRESS` when another start for the same person was being made at that moment (try again); 502 `PROVIDER_REFUSED` or 503 `PROVIDER_UNAVAILABLE` when the support desk did not, with the failed chat's id in `details.chatId`. A key keeps its chat even when the start failed, so try again with a new `idempotencyKey`. |
+| `GET /api/v1/live-chats/:id?callerId=&after=` | State and messages after the cursor, in the order they were stored (sort by `id`, not by `createdAt`). Poll this: it is the only way the app learns a chat ended. 404 `CHAT_NOT_FOUND` for a chat this caller did not start. The cursor waits on a message still sending, so a read can repeat a message with its final status: replace messages by `id`. While one is sending, every read starts from it; the sweep marks a message failed once it has been sending longer than a start or a send can take (about 16 minutes for Zendesk, never under five). |
+| `POST /api/v1/live-chats/:id/messages` `{ callerId, text }` | Sends the person's message. Before posting it, Vocion reads the conversation and posts only while Agent Workspace still holds it. If the rep already ended the session and Vocion hasn't heard yet, the message is kept as failed, the chat ends as `rep`, and the answer is 409 `CHAT_CLOSED` with "This chat has ended, so this message was not sent. Start a new chat to talk to a rep." (posting it would open a new ticket whose replies the person never sees). 409 `CHAT_NOT_READY` until the chat has reached Agent Workspace, 409 `CHAT_CLOSED` once it ended, 409 `LIVE_CHAT_NOT_CONFIGURED` when the source's credential no longer has what live chat needs; 404 `CHAT_NOT_FOUND` for a chat this caller did not start; 502 `MESSAGE_NOT_SENT` with the stored message when the support desk did not take it, or could not be read before it. |
+| `POST /api/v1/live-chats/:id/end` `{ callerId }` | Ends it, posts "The customer left the chat. Replies here will not reach them." into the conversation for the rep, then asks Zendesk to let go of the conversation (`releaseControl`, which leaves the rep's ticket open; see "Ending a chat from Agent Workspace" below). 404 `CHAT_NOT_FOUND` for a chat this caller did not start. |
 
 A chat is `waiting` until a rep's first reply, then `connected`, then `ended`,
 or `failed` if it could not be opened. `endedReason` says why it ended: `user`
 (the app ended it), `idle` (connected, no message for `idleMinutes`), `no_rep`
-(no rep answered within `waitingMinutes`) or `rep` (Zendesk sent
-`switchboard:releaseControl`, which a rep closing the chat is expected to
-send; see Limits below). The first rep reply's time is stored (`first_rep_reply_at`), so
+(no rep answered within `waitingMinutes`) or `rep` (the rep clicked End
+session, solved the ticket, or had already let the conversation go when the
+person wrote). The first rep reply's time is stored (`first_rep_reply_at`), so
 reports can measure how long people waited. To count every chat no rep
 answered, count `ended` chats with `first_rep_reply_at` empty, whatever their
 `endedReason`: `no_rep` is only the ones the waiting timeout ended, a person
 who gives up first ends theirs as `user`, and a rep can close one (`rep`)
 without replying. Count `failed` chats on their own line: they never reached
-a rep, so a desk outage shows there and not as unanswered. A chat the rep closed (`rep`) has
-`provider_close_outcome` `closed` without Vocion calling Zendesk, because the
-release came from Zendesk's side. A rep's reply that arrives up to
+a rep, so a desk outage shows there and not as unanswered. A chat the rep
+ended with End session, or that Vocion found already let go before a message,
+has `provider_close_outcome` `closed` without Vocion calling Zendesk, because
+Zendesk already let go of it. A chat ended by a solve is released by the
+sweep, like one the person ended, but with no note to the rep. A rep's reply that arrives up to
 ten minutes after the rep closed the chat is still shown. Errors are fixed
 sentences; Zendesk's own words go to the server log only.
 
 ### What runs on its own
 
 The webhook does the rep's side: a rep reply is stored (once, however often
-Zendesk delivers it) and connects a waiting chat, and `switchboard:releaseControl`
-ends the chat as `rep`. Every event in a delivery is applied; a delivery of
-more than 100 events is logged with its size (`live chat webhook: large
-delivery`). Vocion never reads chats back from Zendesk, so a delivery that never
-arrives is not recovered: a reply it carried is not shown, and a chat it
-would have ended ends by the sweep instead.
+Zendesk delivers it) and connects a waiting chat, and a
+`switchboard:releaseControl` from the rep's End session ends the chat as
+`rep`. Only a release with `source.type` `zd:agentWorkspace` counts, and not
+one whose `metadata["__zendesk.reason"]` is `empty_history_on_passcontrol`
+(Agent Workspace letting go of a conversation with no messages, which no rep
+did). Vocion's own `releaseControl` comes back on the same webhook with
+`source.type` `api`, and is ignored. The desk-rules webhook (step 5 above)
+ends a chat whose ticket was solved. Every event in a delivery is applied; a
+delivery of more than 100 events is logged with its size (`live chat webhook:
+large delivery`). Vocion doesn't poll Zendesk for replies, so a delivery that
+never arrives is not recovered: a reply it carried is not shown. A lost End
+session is caught at the person's next message (the check before each send),
+or else by the timeouts.
 
 The `live-chat.sweep` job runs every two minutes on every deployment. It:
 
 - ends connected chats idle past their own `idleMinutes`, and waiting chats no
   rep answered within their own `waitingMinutes` (`no_rep`);
-- fails a start that has not reached Agent Workspace after 13 minutes (the
-  longest Zendesk's four start calls can take under the most patient `retry`
+- fails a start that has not reached Agent Workspace after about 16 minutes (the
+  longest Zendesk's five start calls can take under the most patient `retry`
   the YAML allows), and closes the conversation it made;
 - closes on Zendesk every chat that ended or failed and is not closed there
-  yet, the ones it just ended included, in the same run;
-- marks failed a message a crash left sending for five minutes.
+  yet, the ones it just ended included, in the same run. Before the first try
+  for a chat that ended as `idle` or `no_rep` (or as `user`, when the
+  person's own end didn't get to it), it posts a note for the rep saying why
+  the chat ended; a retried close posts nothing again, and a note that fails
+  is logged (`live chat note to the rep not posted; the conversation is closed
+  anyway`) and the close still goes out;
+- marks failed a message a crash left sending, once it is older than a start or a send can take (about 16 minutes for Zendesk).
 
 Closing is the only call the sweep makes to Zendesk. It stays bounded when
 Zendesk is slow or down, and when thousands of chats end at once:
@@ -639,8 +699,11 @@ Zendesk is slow or down, and when thousands of chats end at once:
 - at most `concurrency` closes go to one source at once (5 by default) and 25
   across all sources;
 - it starts no new close after 90 seconds; the rest wait for the next run;
-- a source that does not answer, rate limits (429), fails (5xx) or refuses the
-  key (401, 403) gets no more closes that run;
+- a source that does not answer, rate limits the account (429), fails (5xx)
+  or refuses the key (401, 403) gets no more closes that run. Zendesk's limit
+  on one conversation (429 `switchboard_too_many_actions`, see Limits) holds
+  up only that chat, tried again ten minutes later, and the rest of the
+  source's closes go on;
 - a failed close is tried again every ten minutes, and given up
   (`provider_close_outcome` `gave_up`) seven days after the chat ended;
 - a 404 (`already_gone`) or a 2xx, even one whose body cannot be read, counts
@@ -658,16 +721,49 @@ Zendesk is slow or down, and when thousands of chats end at once:
 - Rep replies that are not plain text (an image, a file) are not shown yet.
 - The Conversations API calls go only to `https://<subdomain>.zendesk.com/sc/v2/apps/<app id>/`,
   checked after the path is resolved, with redirects refused.
-- The webhook is held to the same per-address limit as `/api/v1` (2,400 a
-  minute) before the secret is checked, and refuses a body over 1 MB.
+- Both webhooks are held to the same per-address limit as `/api/v1` (2,400 a
+  minute) before the secret is checked, and refuse a body over 1 MB.
+- No webhook redelivery was seen. In the AG-3688 spike a Conversations
+  delivery answered 500 on purpose was not sent again in about 16 minutes,
+  though Zendesk's Conversations API reference ("Retry policy",
+  https://developer.zendesk.com/api-reference/conversations/) describes up to
+  5 retries over 15 minutes. So a delivery Vocion
+  answers 5xx (it does when its database is down) is lost: a reply it carried
+  is not shown. Zendesk's Support webhooks (the desk-rules one) are retried up
+  to three times on some answers
+  ([Zendesk](https://support.zendesk.com/hc/en-us/articles/4408839108378)), and
+  a repeat ends nothing twice.
+- Zendesk allows 10 switchboard actions (`passControl`, `releaseControl`) per
+  conversation per 60 seconds, and answers more with 429
+  `switchboard_too_many_actions` and no `Retry-After` (measured in the AG-3688
+  spike). Vocion makes 2 per chat (6 at most with the default 3 tries, 10 with
+  the YAML's most patient 5) and opens a new conversation for every chat, so
+  it can't pass that, and there is no per-conversation limiter. If it ever happens, only that chat's close waits
+  for the next try. A feature that hands one conversation back and forth (a
+  reconnect, a transfer between teams) would need a limiter.
 - Chats and their messages are kept; nothing purges them yet.
-- Two Zendesk behaviors are coded to its documentation and not yet confirmed
-  on a live account: whether Vocion's `releaseControl` closes or solves a human
-  rep's ticket (Zendesk documents that for AI agent tickets only), and whether
-  a rep solving or closing a ticket sends `switchboard:releaseControl` to the
-  webhook. Until they are, `/end` may leave the ticket open for the rep, and a
-  chat a rep closes may end by the timeouts instead. The full list is in
-  `docs/design/live-chat.md`, "Not verified yet".
+
+### Ending a chat from Agent Workspace
+
+Checked on a live account in the AG-3688 spike (10 Dec 2026):
+
+- **End session** (in the conversation's menu) is how a rep ends the chat.
+  Zendesk sends `switchboard:releaseControl` within about half a second and the
+  chat ends as `rep`. Its confirm says any new message from the customer opens
+  a new ticket, which is why Vocion checks before each message. The check
+  can't catch an End session in the moment between it and the post; that
+  message opens a new ticket, and the release then ends the chat.
+- **Solve** leaves Agent Workspace holding the conversation and sends nothing,
+  so without the trigger in step 5 a solved chat stays open until the person
+  ends it or it goes idle. With it, the chat ends as `rep` and Vocion lets go
+  of the conversation.
+- **Vocion ending a chat** (the person's `/end`, `idle`, `no_rep`) releases the
+  conversation but leaves the rep's ticket open. The rep learns the chat ended
+  from the note Vocion posts just before the release, shown in the
+  conversation as from "Vocion". The rep closes the ticket as usual.
+
+Reps should use End session or Solve, then. Tell them before turning live chat
+on.
 
 ### Checking it, turning it off, rolling it back
 
@@ -680,7 +776,9 @@ Zendesk is slow or down, and when thousands of chats end at once:
 - Each run that did anything logs one line, `live chat sweep`, with what it
   ended, how many closes it owed and made, how long they took
   (`closeMedianMs`, `closeLongestMs`), how many Zendesk rate limited
-  (`rateLimited`) and how many it left for the next run (`closesDeferred`).
+  (`rateLimited`, every 429 answer, the ones retried inside a call and the
+  per-conversation ones included) and how many it left for the next run
+  (`closesDeferred`).
   A `closesDeferred` that stays high run after run means closes are falling
   behind.
 - Worth an alert: `live chat sweep finished with close failures` again and

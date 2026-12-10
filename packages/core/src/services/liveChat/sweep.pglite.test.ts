@@ -17,12 +17,15 @@ import { logger } from '@/libs/Logger';
 import { liveChatMessageSchema } from '@/models/Schema';
 import { closeEndedChat } from './close';
 import { StartProgressRecorder } from './liveChat';
-import { abandonedStartMs, runLiveChatSweep } from './sweep';
+import { abandonedStartMs, runLiveChatSweep, stuckPendingMs } from './sweep';
 import {
   deps,
   insertChats,
+  MESSAGES,
   messagesOf,
   MINUTE,
+  order,
+  RELEASE,
   releasePath,
   row,
   setSourceConfig,
@@ -86,6 +89,23 @@ async function deskWorkspace(desk: FakeLiveChatProvider, accountId: string, live
 async function owedOnDesk(desk: FakeLiveChatProvider, orgId: string, count: number, prefix = 'golfer') {
   const values = Array.from({ length: count }, (_, n) => owedValues(orgId, `${prefix}-${n}`, { provider: desk.kind, sourceSlug: desk.kind }));
   return insertChats(...values);
+}
+
+/**
+ * The desk's close calls, without the notes to the rep that go before a
+ * first close of a chat the person or the sweep ended.
+ * @param desk - The desk.
+ */
+function closeCallsOf(desk: FakeLiveChatProvider): string[] {
+  return desk.calls.filter(isCloseCall);
+}
+
+/**
+ * Whether a fake desk call is a close (`close` or `closeMany`).
+ * @param call - The call, as the desk records it.
+ */
+function isCloseCall(call: string): boolean {
+  return call.startsWith('close');
 }
 
 /**
@@ -195,16 +215,26 @@ describe('runLiveChatSweep, ending chats', () => {
     expect(abandonedStartMs()).toBe(40 * MINUTE);
   });
 
+  it('waits out the slowest registered provider\'s send before calling a pending message cut off', async () => {
+    const slow = freshDesk();
+    Object.assign(slow, { longestSendMs: 50 * MINUTE });
+
+    expect(stuckPendingMs()).toBe(50 * MINUTE);
+  });
+
   it('fails a message a crash left pending, saying it may have arrived, so the poll cursor moves on', async () => {
     const orgId = await workspace();
+    const cutoff = stuckPendingMs();
     const [chat] = await insertChats({ orgId, callerId: 'golfer-1', lastActivityAt: new Date(START - MINUTE) });
     await db.insert(liveChatMessageSchema).values([
-      { chatId: chat!.id, direction: 'user', body: 'Cut off', status: 'pending', createdAt: new Date(START - 6 * MINUTE) },
-      { chatId: chat!.id, direction: 'user', body: 'Sending now', status: 'pending', createdAt: new Date(START - 4 * MINUTE) },
+      { chatId: chat!.id, direction: 'user', body: 'Cut off', status: 'pending', createdAt: new Date(START - cutoff - MINUTE) },
+      { chatId: chat!.id, direction: 'user', body: 'Sending now', status: 'pending', createdAt: new Date(START - cutoff + MINUTE) },
     ]);
 
     const result = await runLiveChatSweep(deps(zendesk()));
 
+    // A start posts the first message, so a message waits out at least the start window (Zendesk's send window, tested in zendesk.test.ts, is shorter).
+    expect(cutoff).toBeGreaterThanOrEqual(abandonedStartMs());
     expect(result.stuckMessagesFailed).toBe(1);
     expect((await messagesOf(chat!.id)).map(m => [m.body, m.status, m.lastError])).toEqual([
       ['Cut off', 'failed', 'The support desk did not confirm this message, so it may or may not have reached the rep. Check for a reply before sending it again.'],
@@ -250,7 +280,7 @@ describe('runLiveChatSweep, closing at volume', () => {
     expect(desk.mostInFlight.get('acct-1')).toBe(2);
   });
 
-  it('closes in batches of the provider\'s bulk size when it has a bulk close', async () => {
+  it('closes in batches of the provider\'s bulk size when it has a bulk close, after one note to the rep per chat', async () => {
     const desk = freshDesk({ kind: BULK_DESK, bulk: true, maxPerBulkClose: 4 });
     desk.closeAnswers.set('conv_golfer-9', { status: 404 });
     await owedOnDesk(desk, await deskWorkspace(desk, 'acct-1'), 10);
@@ -258,8 +288,10 @@ describe('runLiveChatSweep, closing at volume', () => {
     const result = await runLiveChatSweep(deps(zendesk()));
 
     expect(result).toMatchObject({ closeCalls: 3, closed: 9, alreadyGone: 1 });
-    expect(desk.calls.map(call => call.split(' ')[0])).toEqual(['closeMany', 'closeMany', 'closeMany']);
-    expect(desk.calls.map(call => call.split(',').length)).toEqual([4, 4, 2]);
+    expect(closeCallsOf(desk).map(call => call.split(' ')[0])).toEqual(['closeMany', 'closeMany', 'closeMany']);
+    // The batches run at once, each after its notes to the rep, so they can finish in any order.
+    expect(closeCallsOf(desk).map(call => call.split(',').length).sort()).toEqual([2, 4, 4]);
+    expect(desk.calls.filter(call => call.startsWith('tell ')).sort()).toEqual(Array.from({ length: 10 }, (_, n) => `tell conv_golfer-${n}`).sort());
   });
 
   it('starts no new close after ninety seconds and closes the rest on the next run, two minutes later', async () => {
@@ -282,7 +314,8 @@ describe('runLiveChatSweep, closing at volume', () => {
     const orgId = await workspace();
     const [chat] = await insertChats({ orgId, callerId: 'golfer-1', state: 'failed', providerOpenedAt: null, providerConversationId: null, endedAt: new Date(START - MINUTE), updatedAt: new Date(START - MINUTE) });
 
-    const recorder = new StartProgressRecorder(chat!.id, deps(zendesk()));
+    // No first message is posted in this test, so the recorder's message id is never used.
+    const recorder = new StartProgressRecorder(chat!.id, 0, deps(zendesk()));
     await recorder.userCreated('user_golfer-1');
     await recorder.conversationCreated('conv_golfer-1');
     const result = await runLiveChatSweep(deps(releasing({ 'conv_golfer-1': [{ status: 200, body: {} }] })));
@@ -351,7 +384,7 @@ describe('runLiveChatSweep, closing at volume', () => {
     const [a, b] = await Promise.all([runLiveChatSweep(deps(zendesk())), runLiveChatSweep(deps(zendesk()))]);
 
     expect([a.skipped, b.skipped].sort()).toEqual([false, true]);
-    expect(desk.calls).toHaveLength(1);
+    expect(closeCallsOf(desk)).toHaveLength(1);
   });
 });
 
@@ -427,6 +460,35 @@ describe('runLiveChatSweep, what each close answer does (Zendesk)', () => {
     for (const chat of chats) {
       expect((await row(chat.id)).providerClosedAt).toBeNull();
     }
+  });
+
+  it('holds up only the one chat when Zendesk limits actions on its conversation, and closes the rest of the source in the same run', async () => {
+    const orgId = await workspace({ config: { liveChat: { enabled: true, concurrency: 1 } } });
+    const [limited, second, third] = await insertChats(owedValues(orgId, 'golfer-1'), owedValues(orgId, 'golfer-2'), owedValues(orgId, 'golfer-3'));
+    const perConversationLimit = { status: 429, body: { errors: [{ code: 'switchboard_too_many_actions', title: 'Too many switchboard actions' }] } };
+    const fake = releasing({ 'conv_golfer-1': [perConversationLimit], 'conv_golfer-2': [{ status: 200 }], 'conv_golfer-3': [{ status: 200 }] });
+
+    const result = await runLiveChatSweep(deps(fake));
+    const nextRun = await runLiveChatSweep(deps(releasing({ 'conv_golfer-1': [{ status: 200 }] }), { at: START + 11 * MINUTE }));
+
+    expect(result).toMatchObject({ closeErrors: 1, closesDeferred: 0, closed: 2 });
+    expect([(await row(second!.id)).providerCloseOutcome, (await row(third!.id)).providerCloseOutcome]).toEqual(['closed', 'closed']);
+    expect(nextRun.closed).toBe(1);
+    expect((await row(limited!.id)).providerCloseOutcome).toBe('closed');
+  });
+
+  it('tells the rep why a chat it ended for no messages closed, once, before releasing it', async () => {
+    const orgId = await workspace();
+    const [chat] = await insertChats({ orgId, callerId: 'golfer-1', providerConversationId: 'conv_1', lastActivityAt: new Date(START - 31 * MINUTE) });
+    const fake = zendesk();
+
+    const result = await runLiveChatSweep(deps(fake));
+    await runLiveChatSweep(deps(fake, { at: START + 11 * MINUTE }));
+
+    expect(result).toMatchObject({ endedIdle: 1, closed: 1 });
+    expect(await row(chat!.id)).toMatchObject({ endedReason: 'idle', providerCloseOutcome: 'closed' });
+    expect(order(fake)).toEqual([`POST ${MESSAGES}`, `POST ${RELEASE}`]);
+    expect(JSON.parse(String(fake.sentTo(MESSAGES)[0]!.init.body)).content.text).toBe('The chat ended after a while with no messages. Replies here will not reach the customer.');
   });
 
   it('gives up a close still failing seven days after its chat ended, without calling Zendesk', async () => {
