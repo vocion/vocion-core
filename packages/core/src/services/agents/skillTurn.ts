@@ -33,6 +33,7 @@ import { buildDomainTools } from '@/services/agents/tools/registry';
 import { chargeModelCall } from '@/services/budget/chargeModelCall';
 import { preflightCheck } from '@/services/BudgetService';
 import { mountSkills } from '@/services/playbooks/mount';
+import { stripAnswerFences } from './answerFences';
 
 /**
  * Why a skill turn refused or gave up, for a caller that answers differently
@@ -118,6 +119,14 @@ export type SkillTurnOptions<T> = {
    * default: the in-app callers keep the provider's error they always got.
    */
   reportTimeout?: boolean;
+  /**
+   * Cut the text saying why an answer did not validate to
+   * {@link MAX_ANSWER_ERROR_CHARS} characters, in the log, the corrective
+   * retry and the thrown error. Off by default: an in-app caller's schema is
+   * its own code, and a voice gate relies on every problem reaching the
+   * retry. A caller whose schema comes from outside the app turns it on.
+   */
+  capAnswerError?: boolean;
 };
 
 export type SkillTurnResult<T> = {
@@ -126,7 +135,7 @@ export type SkillTurnResult<T> = {
   durationMs: number;
 };
 
-/** The longest an answer's validation failure is told: to the log, the model's retry and the caller. */
+/** The longest an answer's validation failure is told, with `capAnswerError`: to the log, the model's retry and the caller. */
 export const MAX_ANSWER_ERROR_CHARS = 1000;
 
 /**
@@ -138,8 +147,9 @@ export const MAX_ANSWER_ERROR_CHARS = 1000;
  * place that text has to be readable, so the issues are flattened to
  * `path: message` lines instead. Same reasoning as `ActionService.proposeAction`.
  * @param err - Whatever the schema or JSON.parse threw.
+ * @param capped - Cut the text to {@link MAX_ANSWER_ERROR_CHARS}.
  */
-function describeAnswerError(err: unknown): string {
+function describeAnswerError(err: unknown, capped: boolean): string {
   let text: string;
   if (err && typeof err === 'object' && 'issues' in err && Array.isArray((err as { issues: unknown[] }).issues)) {
     const issues = (err as { issues: Array<{ path?: Array<string | number>; message: string }> }).issues;
@@ -150,8 +160,11 @@ function describeAnswerError(err: unknown): string {
     text = err instanceof Error ? err.message : String(err);
   }
   // The text goes into a log line, the retry message and the caller's error,
-  // so its length must not grow with the answer or the schema.
-  return text.length > MAX_ANSWER_ERROR_CHARS ? `${text.slice(0, MAX_ANSWER_ERROR_CHARS - 1)}…` : text;
+  // so for a schema from outside the app its length must not grow with the
+  // answer or the schema.
+  return !capped || text.length <= MAX_ANSWER_ERROR_CHARS
+    ? text
+    : `${text.slice(0, MAX_ANSWER_ERROR_CHARS - 1)}…`;
 }
 
 const DEFAULT_MAX_TOOL_CALLS = 3;
@@ -351,14 +364,14 @@ export async function runSkillTurn<T>(opts: SkillTurnOptions<T>): Promise<SkillT
     // The answer: JSON only, fences tolerated, validated by the caller's
     // schema. One corrective retry — a malformed answer is told exactly what
     // failed; a second failure is the caller's error to handle.
-    const stripped = raw.replace(/^```(?:json)?\s*|\s*```$/gm, '').trim();
+    const stripped = stripAnswerFences(raw);
     try {
       const output = opts.outputSchema.parse(JSON.parse(stripped));
       trace.update({ output: { toolCallsUsed, durationMs: Date.now() - started } });
       return { output, toolCalls: toolCallsUsed, durationMs: Date.now() - started };
     } catch (err) {
       answerAttempts += 1;
-      lastAnswerError = describeAnswerError(err);
+      lastAnswerError = describeAnswerError(err, opts.capAnswerError === true);
       logger.warn('skill turn answer failed to validate — corrective retry', {
         skillSlug: opts.skillSlug,
         orgId: opts.orgId,

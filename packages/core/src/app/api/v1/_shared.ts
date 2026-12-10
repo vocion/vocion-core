@@ -246,6 +246,77 @@ export async function readJsonBody(req: Request): Promise<Record<string, unknown
 }
 
 /**
+ * Parse a request body as a JSON object of at most `maxBytes` bytes, or
+ * return the error body to send back: 413 over the limit, 400 when it is not
+ * JSON or not an object.
+ *
+ * The limit holds whatever the client says: a `Content-Length` over it is
+ * refused unread, and the body is counted as it streams in and abandoned the
+ * moment it passes the limit, so a missing or false header buys nothing.
+ * Nothing in the answer quotes the body.
+ * @param req - The request.
+ * @param maxBytes - The most bytes the body may have.
+ */
+export async function readJsonBodyWithin(req: Request, maxBytes: number): Promise<Record<string, unknown> | NextResponseType> {
+  const tooLarge = () => jsonError('PAYLOAD_TOO_LARGE', `Request body must be at most ${maxBytes} bytes.`, 413);
+  const declared = Number(req.headers.get('content-length') ?? Number.NaN);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    return tooLarge();
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  if (req.body) {
+    const reader = req.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return tooLarge();
+      }
+      chunks.push(value);
+    }
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(new TextDecoder().decode(bytes));
+  } catch (error) {
+    // The error's name only, as `readJsonBody`: a parse error quotes the body.
+    console.error('[api/v1] request body was not valid JSON', { errorName: error instanceof Error ? error.name : 'unknown' });
+    return jsonError('VALIDATION_FAILED', 'Request body must be JSON', 400);
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return jsonError('VALIDATION_FAILED', 'Request body must be a JSON object', 400);
+  }
+  return body as Record<string, unknown>;
+}
+
+/**
+ * Read a path segment that names a row by its `serial` id, or return the 400
+ * body to send back. As {@link readIdParam}, and also no longer than a
+ * Postgres `integer` can hold: a larger number names no row, and sent to the
+ * database it fails the query (a 500) rather than finding nothing.
+ * @param raw - The raw path segment.
+ * @param what - What the id names, for the error message, e.g. `conversation`.
+ */
+export function readSerialIdParam(raw: string, what: string): number | NextResponseType {
+  // Ten digits at most before any parse: the value is never read from a longer segment.
+  if (raw.length > 10 || !/^\d+$/.test(raw) || Number(raw) > 2_147_483_647) {
+    return jsonError('VALIDATION_FAILED', `${what} id must be a whole number from 0 to 2147483647`, 400);
+  }
+  return Number(raw);
+}
+
+/**
  * True when a helper returned an error response rather than a value.
  * @param value
  */

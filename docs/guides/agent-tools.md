@@ -191,7 +191,8 @@ core, and which loop ran a turn is not stored, so a long one can read `failed` a
 when its end arrives. Turns cut before that link existed are paired by order, and only when no other
 cut turn of the conversation could own the row; two such turns whose runs overlapped are never
 paired (either could have ended first) and read `failed` by age. A 404 for a turn that is not the
-caller's comes in the API's error envelope. `list_agents` is
+caller's comes in the API's error envelope; an id that is not a whole number from 0 to 2147483647 is
+a 400. `list_agents` is
 the roster the router chooses from — slug, name, `handles`, `initiative`, suggestions, `lead`.
 
 ### Deciding what waits on a person

@@ -152,6 +152,32 @@ describe('compileOutputSchema', () => {
     ]);
   });
 
+  it('holds required and dependentRequired to the answer\'s own keys, never ones every object inherits', () => {
+    const required = compiled({ type: 'object', required: ['constructor', 'toString'] });
+
+    expect(required.safeParse({}).success).toBe(false);
+    expect(required.safeParse(JSON.parse('{"constructor":1,"toString":2}')).success).toBe(true);
+
+    const dependent = compiled({ type: 'object', dependentRequired: { a: ['toString'] } });
+
+    expect(dependent.safeParse({ a: 1 }).success).toBe(false);
+    expect(dependent.safeParse({ a: 1, toString: 'x' }).success).toBe(true);
+  });
+
+  it('tells why a schema is invalid in a few words, however long its keys are', () => {
+    const key = 'k'.repeat(15_000);
+    const message = refusal({ type: 'object', properties: { [key]: { type: 'string', minLength: '2' } } });
+
+    expect(message).toMatch(/^cannot be used \(schema is invalid: data\/.*minLength must be integer\)$/);
+    expect(message.length).toBeLessThan(250);
+    expect(message).not.toContain('k'.repeat(101));
+
+    const draft = refusal({ $schema: `https://schemas.example/${'d'.repeat(15_000)}`, type: 'object' });
+
+    expect(draft).toMatch(/^cannot be used \(no schema with key or ref/);
+    expect(draft.length).toBeLessThan(150);
+  });
+
   it('keeps the findings short however long the answer and the schema are', () => {
     // A 19 000-character name the schema requires, broken by each of 5 000 items.
     const name = 'x'.repeat(19_000);
@@ -160,7 +186,8 @@ describe('compileOutputSchema', () => {
 
     expect(issues.length).toBeGreaterThan(0);
     expect(issues.length).toBeLessThanOrEqual(5);
-    expect(issues.every(issue => issue.message.length <= 200)).toBe(true);
+    // At most 100 characters each, so no finding quotes more than that of the caller's schema.
+    expect(issues.every(issue => issue.message.length <= 100)).toBe(true);
     expect(issues[0]!.message).toMatch(/^must have required property 'xxx/);
 
     // Every branch of a failed anyOf is a finding of its own; at most five are told.

@@ -85,6 +85,17 @@ describe('the output schema subset', () => {
     expect(message).toContain(`(at ${DEEP_AT})`);
   });
 
+  it('names where in at most 100 characters of the caller\'s keys', () => {
+    let schema: Record<string, unknown> = { type: 'string', zzz: 1 };
+    for (let level = 0; level < 10; level++) {
+      schema = { type: 'object', properties: { [`${'k'.repeat(39)}${level}`]: schema } };
+    }
+    const at = /\(at ([^()]*)\)/.exec(refusal(schema))![1]!;
+
+    expect(at.startsWith('…')).toBe(true);
+    expect(at.length).toBeLessThanOrEqual(101);
+  });
+
   it('refuses a reference or definition at the root too, and an unknown keyword in a definition nothing references', () => {
     expect(refusal({ type: 'object', $ref: '#' })).toMatch(/"\$ref" is not supported: write the schema out where it is used \(at #\)\)$/);
     expect(refusal({ type: 'object', $defs: { x: { type: 'string', zzz: 1 } } })).toMatch(/"\$defs" is not supported/);
@@ -114,11 +125,18 @@ describe('the output schema subset', () => {
     expect(compileOutputSchema({ type: 'object', const: nestedValue(32) }).ok).toBe(true);
     expect(refusal({ type: 'object', const: nestedValue(33) })).toMatch(/nests deeper than 32 levels/);
 
-    // So deep that JSON.stringify would overflow the stack: a 400, not a crash.
-    const { value: tooDeep, ms } = timed(() => request({ type: 'object', default: nestedValue(100_000) }));
+    // So deep that JSON.stringify would overflow the stack: a 400, not a
+    // crash. Within the length limit the walk names the depth; past it, the
+    // length is refused before the walk starts.
+    const { value: deepWithin, ms } = timed(() => request({ type: 'object', default: nestedValue(9_000) }));
 
-    expect(tooDeep).toMatchObject({ ok: false, message: expect.stringMatching(/^outputSchema: cannot be used \(nests deeper than 32 levels/) });
+    expect(deepWithin).toMatchObject({ ok: false, message: expect.stringMatching(/^outputSchema: cannot be used \(nests deeper than 32 levels/) });
     expect(ms).toBeLessThan(50);
+
+    const { value: deepPast, ms: pastMs } = timed(() => request({ type: 'object', default: nestedValue(100_000) }));
+
+    expect(deepPast).toMatchObject({ ok: false, message: 'outputSchema: must be at most 20000 characters as JSON' });
+    expect(pastMs).toBeLessThan(50);
   });
 
   it(`accepts ${OUTPUT_SCHEMA_LIMITS.maxSchemas} schemas and refuses one more`, () => {

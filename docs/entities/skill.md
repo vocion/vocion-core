@@ -74,7 +74,23 @@ say what is missing rather than guessing intent.
    - **Refused:** any keyword that runs a regular expression (`pattern`, `patternProperties`, `propertyNames`) — one backtracking pattern can freeze the process; every reference or identity keyword (`$ref`, `$defs`, `definitions`, `$dynamicRef`, `$dynamicAnchor`, `$recursiveRef`, `$recursiveAnchor`, `$anchor`, `$id`, `$vocabulary`) — write a shared schema out where it is used; `uniqueItems` (it compares every pair of items); `format` and the content keywords (never checked); any other keyword; a keyword with no effect where it stands (`then` with no `if`); and a schema that is not valid JSON Schema.
    - **Limits:** at most 32 levels deep (the root is 1; arrays and objects inside `enum`, `const`, `default`, `examples` count too), at most 2 000 schemas, and at most 200 of them under `items`, `contains`, `additionalProperties`, `unevaluatedItems` or `unevaluatedProperties`, which apply to every item or extra key of the answer.
 
-   The validator stops at the first broken rule; the reason told to the model, logged and returned with a 422 names at most five findings and is cut to 1 000 characters. The schema is at most 20 000 characters as JSON; `context` is at most 20 blocks, each title at most 200 characters. The turn borrows an agent's settings: the one `agentSlug` names, or else the first agent whose `skills:` names the skill — with neither, it answers 404.
+   - `required`, `dependentRequired` and `dependencies` read the answer's own keys: `required: ["constructor"]` is not satisfied by `{}`.
+
+   The validator stops at the first broken rule; the reason told to the model and logged names at most five findings, each at most 100 characters, and is cut to 1 000 characters. A broken answer gets `maxAnswerRetries` corrective retries (0–3, default 2).
+
+   **Request limits.** Any workspace token may call the route, so every limit is checked before work that grows with the input:
+
+   | Field | Limit |
+   |---|---|
+   | The body as sent | 512 KB (524 288 bytes), counted as it arrives whatever `Content-Length` says; over it is a 413 `PAYLOAD_TOO_LARGE`, nothing parsed |
+   | `skillSlug`, `agentSlug` | 100 characters, a workspace slug (lowercase, starting with a letter; letters, digits, dashes, underscores) |
+   | `task` | 1–8 000 characters |
+   | `outputInstruction` | 1–4 000 characters |
+   | `context` | at most 20 `{ title, body }` blocks (the count is checked first), each title at most 200 characters, the bodies at most 120 000 characters together |
+   | `outputSchema` | 20 000 characters as JSON, checked before the schema is walked or compiled |
+   | `timeoutMs` | 1 000–120 000 (default 60 000) |
+
+   A batch of 20 items with 600-character descriptions plus 40 categories with 300-character descriptions is about 24 000 characters of context. Every field at its limit in three-byte UTF-8 characters still fits in the 512 KB body. A 400 names at most five problems; every 4xx message is at most 500 characters and quotes at most 100 characters of anything the caller sent. The turn borrows an agent's settings: the one `agentSlug` names, or else the first agent whose `skills:` names the skill — with neither, it answers 404.
 
 ## Rules
 

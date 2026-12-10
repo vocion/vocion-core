@@ -370,3 +370,38 @@ describe('a handler that streams, and runs with no body', () => {
     expect(operation?.bodyOptional).toBe(true);
   });
 });
+
+const CAPPED_ROUTE = `
+import { NextResponse } from 'next/server';
+import { authApi, isErrorResponse, readJsonBodyWithin, readSerialIdParam } from '../_shared';
+
+/**
+ * POST /api/v1/things/[id]  { name }
+ * Rename a thing.
+ */
+export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const caller = await authApi(req);
+  if (isErrorResponse(caller)) {
+    return caller;
+  }
+  const id = readSerialIdParam((await ctx.params).id, 'thing');
+  if (isErrorResponse(id)) {
+    return id;
+  }
+  const body = await readJsonBodyWithin(req, 1024);
+  if (isErrorResponse(body)) {
+    return body;
+  }
+  return NextResponse.json({ id, name: body.name });
+}
+`;
+
+describe('a handler that reads a capped body and a row id', () => {
+  const [operation] = parseRouteModule(CAPPED_ROUTE, '/api/v1/things/{id}');
+
+  it('documents the body it reads, the 400 and the 413', () => {
+    expect(operation?.requestBodyFields).toEqual(['name']);
+    expect(operation?.responses.map(response => response.status)).toEqual([200, 400, 401, 413]);
+    expect(operation?.responses.find(response => response.status === 413)?.errorCodes).toEqual(['PAYLOAD_TOO_LARGE']);
+  });
+});

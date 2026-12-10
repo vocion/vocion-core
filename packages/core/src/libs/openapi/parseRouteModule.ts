@@ -18,7 +18,7 @@ import { HANDLER_NAMES } from './types';
  * | methods | the `export async function GET` declarations |
  * | summary and description | each handler's own doc comment |
  * | query parameters | the doc comment's `Query parameters:` bullets, plus `readPagination` |
- * | request body | whether the handler calls `readJsonBody`, and the field names it reads |
+ * | request body | whether the handler calls `readJsonBody` or `readJsonBodyWithin`, and the field names it reads |
  * | error responses | the `jsonError(...)` calls in that handler, plus the shared helpers it uses |
  * | required capability | the string passed to `requireCapability` |
  *
@@ -57,8 +57,8 @@ const BACKTICKED_NAME = /`([\w[\]]+)`/g;
 /** Shared helpers that turn a thrown service error into the standard envelope. */
 const ERROR_MAPPER_NAME = /ErrorResponse$/;
 
-/** The shared request-body reader most handlers that take JSON go through. */
-const BODY_READER_CALL = 'readJsonBody';
+/** The shared request-body readers most handlers that take JSON go through (`readJsonBodyWithin` also caps the bytes). */
+const BODY_READER_CALLS = new Set(['readJsonBody', 'readJsonBodyWithin']);
 
 /** The other way a handler reads its body: `req.json()`. */
 const REQUEST_IDENTIFIER = /^req(?:uest)?$/;
@@ -581,8 +581,11 @@ function responsesOf(handler: ts.Node): DocumentedResponse[] {
   if (called.has('requireCapability') || called.has('requireWorkspaceAdmin')) {
     addErrorCode(byStatus, 403, 'FORBIDDEN');
   }
-  if (called.has('readJsonBody') || called.has('readIdParam')) {
+  if (called.has('readJsonBody') || called.has('readJsonBodyWithin') || called.has('readIdParam') || called.has('readSerialIdParam')) {
     addErrorCode(byStatus, 400, 'VALIDATION_FAILED');
+  }
+  if (called.has('readJsonBodyWithin')) {
+    addErrorCode(byStatus, 413, 'PAYLOAD_TOO_LARGE');
   }
 
   const responses: DocumentedResponse[] = successResponsesOf(handler, calls).map(success => ({
@@ -743,6 +746,7 @@ function describeStatus(status: number): string {
     403: 'The caller is authenticated but not allowed to do this.',
     404: 'No such record in this organization.',
     409: 'The record is in a state that does not allow this.',
+    413: 'The request body is larger than this endpoint accepts.',
     422: 'The request was understood but could not be processed.',
     500: 'Something failed on our side.',
     504: 'The work did not finish within its time limit.',
@@ -892,7 +896,7 @@ function isRequestBodyExpression(initializer: ts.Expression, known: Set<string>)
   }
   const callee = expression.expression;
   if (ts.isIdentifier(callee)) {
-    return callee.text === BODY_READER_CALL;
+    return BODY_READER_CALLS.has(callee.text);
   }
   return ts.isPropertyAccessExpression(callee)
     && ts.isIdentifier(callee.expression)
