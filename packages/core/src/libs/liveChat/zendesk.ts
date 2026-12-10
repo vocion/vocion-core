@@ -111,6 +111,12 @@ const ZENDESK_CLOSE_CONCURRENCY = 5;
  * "no" ends the chat, so one read alone is not trusted with it: the second
  * guards against a read taken while a switchboard change is still landing.
  * Whether Zendesk ever answers that way was not checked in the AG-3688 spike.
+ * The closest case is a message just after a start (one is refused until the
+ * start, and so `passControl`, has answered): the spike's one timed start saw
+ * `zd-agentWorkspace` active at +709 ms, before the start answered at +823 ms.
+ * One run proves no more than that, so a read right after a start that says
+ * "no" for over a second would still end the chat as `rep`
+ * (`docs/design/live-chat.md`, "Not verified yet").
  * Costs a second only on that path.
  */
 const RELEASE_RECHECK_MS = 1_000;

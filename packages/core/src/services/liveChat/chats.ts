@@ -7,7 +7,7 @@
  * in `docs/design/live-chat.md`.
  */
 import type { LiveChatFailure, LiveChatHttpDeps } from '@/libs/liveChat/types';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '@/libs/DB';
 import { liveChatSchema } from '@/models/Schema';
 
@@ -104,6 +104,22 @@ export async function endChat(chatId: number, reason: LiveChatEndedReason, now: 
     .where(and(eq(liveChatSchema.id, chatId), inArray(liveChatSchema.state, [...OPEN_STATES])))
     .returning();
   return ended ?? null;
+}
+
+/**
+ * `updated_at` for a write that may land on a chat already ended or failed:
+ * `now` while the chat is open, and left as it was once it closed. The sweep
+ * reads a closed chat whose `updated_at` still equals its `ended_at` as owing a
+ * close never tried, and spaces later tries by `updated_at`, so only a close
+ * try may move it on a closed chat. Two writes need this: a start that
+ * finishes after the sweep failed its chat (`liveChat.ts`), and a rep reply
+ * stored in the late-reply window after the chat ended (`webhook.ts`), which
+ * would otherwise make a close a solved ticket left owed wait out the ten
+ * minute retry spacing instead of going on the next sweep.
+ * @param now - The time to stamp while open.
+ */
+export function updatedAtWhileOpen(now: Date) {
+  return sql`case when ${inArray(liveChatSchema.state, [...OPEN_STATES])} then ${now.toISOString()}::timestamp else ${liveChatSchema.updatedAt} end`;
 }
 
 /**

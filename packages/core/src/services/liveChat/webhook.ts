@@ -31,7 +31,7 @@ import type { LiveChatProvider, LiveChatWebhookEvent } from '@/libs/liveChat/typ
 import { and, asc, eq, gt, inArray, or, sql } from 'drizzle-orm';
 import { db } from '@/libs/DB';
 import { liveChatMessageSchema, liveChatSchema } from '@/models/Schema';
-import { endChat, nowOf, OPEN_STATES } from './chats';
+import { endChat, nowOf, OPEN_STATES, updatedAtWhileOpen } from './chats';
 import { MAX_LIVE_CHAT_ID } from './liveChat';
 import { liveChatCredentialFor, liveChatSourceBySlug } from './sources';
 
@@ -163,7 +163,9 @@ async function recordRepReply(chatId: number, reply: RepReply, now: Date): Promi
 
 /**
  * {@link recordRepReply}'s transaction: connect the chat and move its idle
- * clock (which locks its row), then insert.
+ * clock (which locks its row), then insert. On a chat already ended (a late
+ * reply) `updated_at` stays put, so a close the chat still owes (a solved
+ * ticket's) goes on the next sweep, not ten minutes later.
  * @param tx - The transaction.
  * @param chatId - The chat.
  * @param reply - The rep's reply.
@@ -177,7 +179,7 @@ async function storeRepReply(tx: DbTransaction, chatId: number, reply: RepReply,
       state: sql`case when ${liveChatSchema.state} = 'waiting' then 'connected' else ${liveChatSchema.state} end`,
       firstRepReplyAt: sql`coalesce(${liveChatSchema.firstRepReplyAt}, ${receivedIso}::timestamp)`,
       lastActivityAt: sql`greatest(${liveChatSchema.lastActivityAt}, ${receivedIso}::timestamp)`,
-      updatedAt: now,
+      updatedAt: updatedAtWhileOpen(now),
     })
     .where(and(eq(liveChatSchema.id, chatId), takesRepReplies(now)))
     .returning({ id: liveChatSchema.id });

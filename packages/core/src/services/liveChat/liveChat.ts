@@ -61,11 +61,11 @@ import type { ChatRow, LiveChatDeps, LiveChatEndedReason, LiveChatState } from '
 import type { ActionCaller } from '@/libs/actions/types';
 import type { DbTransaction } from '@/libs/DbTransaction';
 import type { LiveChatConnection, LiveChatProvider, LiveChatStartProgress } from '@/libs/liveChat/types';
-import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray } from 'drizzle-orm';
 import { db } from '@/libs/DB';
 import { logger } from '@/libs/Logger';
 import { liveChatMessageSchema, liveChatSchema } from '@/models/Schema';
-import { chatById, endChat, isOpen, LiveChatError, liveChatLogDetail, nowOf, OPEN_STATES } from './chats';
+import { chatById, endChat, isOpen, LiveChatError, liveChatLogDetail, nowOf, OPEN_STATES, updatedAtWhileOpen } from './chats';
 import { closeEndedChat } from './close';
 import { connectLiveChatSource, enabledLiveChatSource, liveChatSourceOfChat } from './sources';
 
@@ -327,18 +327,6 @@ export class StartProgressRecorder implements LiveChatStartProgress {
   async conversationCreated(providerConversationId: string): Promise<void> {
     await db.update(liveChatSchema).set({ providerConversationId, updatedAt: updatedAtWhileOpen(nowOf(this.deps)) }).where(eq(liveChatSchema.id, this.chatId));
   }
-}
-
-/**
- * `updated_at` for a write a start makes as it goes: `now` while the chat is
- * open, and left as it was once the chat ended or failed. The sweep reads a
- * closed chat whose `updated_at` still equals its `ended_at` as owing a close
- * never tried, so a start that finishes after the sweep failed its chat must
- * not move it, or that close would wait out the retry spacing.
- * @param now - The time to stamp while open.
- */
-function updatedAtWhileOpen(now: Date) {
-  return sql`case when ${inArray(liveChatSchema.state, [...OPEN_STATES])} then ${now.toISOString()}::timestamp else ${liveChatSchema.updatedAt} end`;
 }
 
 /**

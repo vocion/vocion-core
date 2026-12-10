@@ -242,6 +242,21 @@ describe('applyLiveChatWebhook, the rep solving the ticket (desk rules)', () => 
     expect(order(fake)).toEqual([`POST ${RELEASE}`]);
   });
 
+  it('still closes on the next sweep when a rep reply arrives after the solve, rather than waiting out the ten minute retry spacing', async () => {
+    const orgId = await workspace();
+    const [chat] = await insertChats({ orgId, callerId: 'golfer-1', providerConversationId: 'conv_1' });
+    const fake = zendesk();
+
+    await applyLiveChatWebhook(orgId, 'zendesk', solvedTicket(`vocion_live_chat vocion_chat_${chat!.id}`), deps(fake, { at: START + 2 * MINUTE }), 'desk_rules');
+    const lateReply = await applyLiveChatWebhook(orgId, 'zendesk', delivery(repReply('zd_rep_after_solve', 'Glad that sorted it', 'conv_1', '2026-12-07T15:03:00Z')), deps(fake, { at: START + 3 * MINUTE }));
+    await runLiveChatSweep(deps(fake, { at: START + 4 * MINUTE }));
+
+    expect(lateReply).toEqual({ events: 1, applied: 1 });
+    expect((await messagesOf(chat!.id)).map(m => m.body)).toEqual(['Glad that sorted it']);
+    expect(order(fake)).toEqual([`POST ${RELEASE}`]);
+    expect(await row(chat!.id)).toMatchObject({ state: 'ended', endedReason: 'rep', providerCloseOutcome: 'closed' });
+  });
+
   it('changes nothing when the chat already ended, so a solve after the person left releases nothing twice', async () => {
     const orgId = await workspace();
     const [chat] = await insertChats({ orgId, callerId: 'golfer-1', providerConversationId: 'conv_1', state: 'ended', endedReason: 'user', endedAt: new Date(START), providerClosedAt: new Date(START), providerCloseOutcome: 'closed' });

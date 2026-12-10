@@ -120,7 +120,10 @@ for scripted answers while keeping its webhook check and parsing
   desk-rules webhook. Each `vocion_chat_<id>` ends that chat as `rep`, scoped to
   the delivery's workspace, source and provider. The webhook answers without
   calling the desk: the close stays owed and the sweep releases the
-  conversation on its next run (within about two minutes), with no note.
+  conversation on its next run (within about two minutes), with no note. A
+  rep reply stored after the solve, in the late-reply window, leaves
+  `updated_at` alone, so it does not push that close back by the ten minute
+  retry spacing.
 - Before each message the provider is asked whether a rep still holds the
   conversation (Zendesk: `GET /conversations/{id}`, held while
   `activeSwitchboardIntegration.name` is `zd-agentWorkspace`). A message
@@ -134,6 +137,13 @@ for scripted answers while keeping its webhook check and parsing
   narrows the race, it doesn't close it: an End session landing between the
   read and the post still opens a new ticket, and the release webhook then
   ends the chat as `rep`.
+  Right after a start: a message is refused (`CHAT_NOT_READY`) until the
+  start has answered, which is after `passControl` answered. In the spike's
+  one timed start (polled every 100 ms, an earlier start that sent no first
+  message, 9 Dec 2026), `zd-agentWorkspace` was already active at +709 ms,
+  before the start answered at +823 ms; a direct API run (message, then
+  `passControl`) also left Agent Workspace holding the conversation. So the
+  first check should see it held; see "Not verified yet".
 - When Vocion ends a chat (`user`, `idle`, `no_rep`), it posts a note for the
   rep before `releaseControl`, because the release leaves the rep's ticket open
   and looking live. Only on the first close try (`updated_at <= ended_at`), so
@@ -295,6 +305,11 @@ job fails every tick.
   goes into the conversation before Agent Workspace takes it, and the start's
   own close then releases it with no second note. Whether the rep sees that
   note on the ticket wasn't checked.
+- A message sent within moments of a start: whether Zendesk can still show
+  someone other than Agent Workspace as active after `passControl` answered.
+  One timed run saw it active before the start answered, which doesn't prove
+  every case. If it ever showed late by more than the one-second re-read, the
+  check would read "not held" and end a live chat as `rep`.
 - Posting the first message before `passControl` on an account with an AI
   agent turned on: whether it answers in the moment before the pass lands. The
   test account was not checked for one.
