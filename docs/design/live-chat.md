@@ -293,13 +293,20 @@ job fails every tick.
   300 ms, and 0 of 165 calls got a 429. The limit found is per conversation
   (above).
 - The Conversations API key worked on that account, which is not on Suite.
+- The Support trigger and desk-rules webhook, end to end on a dev install
+  (10 Dec 2026): a chat's ticket was solved, the chat ended as `rep` 1.8 s
+  later, Zendesk recorded the delivery as a success, and the sweep released
+  the conversation about 87 s after that.
+- The desk-rules webhook sends the same `X-API-Key` as the Conversations
+  webhook (one secret on the credential), and the route accepted it. Kept on
+  purpose; the cost and the three places to change it are in
+  `docs/guides/zendesk.md`, step 5.
 
 ## Not verified yet
 
-- The Support trigger and desk-rules webhook end to end on a live account
-  (built after the spike; the tags landing on the ticket were checked).
-  `{{ticket.tags}}` is split on spaces and commas, or read as a list, since
-  Zendesk doesn't document how it joins them.
+- How Zendesk joins `{{ticket.tags}}`: it is split on spaces and commas, or
+  read as a list, since Zendesk doesn't document it. The live check below
+  worked, so whatever Zendesk sent was read.
 - The note to the rep and the check before each message against a live
   account; both use calls the spike made by hand.
 - A ticket going from Solved to Closed (`ticketClosed` in the API spec): not

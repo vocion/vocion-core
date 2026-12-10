@@ -583,6 +583,22 @@ the code is `services/liveChat/` with Zendesk's part in
       step 2 (shown in step 3; the Webhooks
       API's `api_key` authentication adds it as a header:
       [Create or Clone Webhook](https://developer.zendesk.com/api-reference/webhooks/webhooks-api/webhooks/)).
+
+      One secret for both webhooks, on purpose. The Conversations
+      integration's webhook (step 3) and this Support webhook send the same
+      value, and Vocion checks both against the credential's one webhook
+      secret. Zendesk keeps the two as separate copies with no link between
+      them: this webhook holds the value you paste here, and nothing updates
+      it later. So if the webhook secret ever changes, change it in three
+      places: the Conversations integration, the credential (Edit), and this
+      webhook's API key. Miss this webhook and solved tickets stop ending
+      chats (each delivery answers 401) while rep replies keep arriving. The
+      cost of sharing: anyone holding the secret can fake both kinds of
+      delivery, rep replies and releases as well as solves, where a separate
+      secret would limit a leak of this one to ending chats. Both copies are
+      readable by the same people (the desk's admins and whoever can edit the
+      credential), so a second secret would add a field to set up without
+      narrowing who can see it.
    2. Admin Center → Objects and rules → Business rules → Triggers, a ticket
       trigger with conditions "Ticket status changed to Solved" and "Tags
       contain at least one of `vocion_live_chat`", and the action "Notify by
@@ -801,6 +817,10 @@ on.
   (Edit keeps the credential the source names; adding a new Zendesk
   credential would replace it), or fix the source's credential. Until then no
   rep reply reaches the app, and a waiting chat ends as `no_rep`.
+- If solved tickets stop ending chats while rep replies still arrive, the
+  Support webhook's API key (step 5) no longer matches the credential's
+  webhook secret. Its deliveries are answered 401; Zendesk lists them as the
+  webhook's invocations. Paste the current secret into that webhook's API key.
   `live chat webhook could not be checked` means something else failed while
   checking it (the database, for one), and Zendesk is answered 503.
 - `liveChat.enabled: false` stops new chats. Open ones still end, by the
