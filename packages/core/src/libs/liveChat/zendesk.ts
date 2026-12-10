@@ -92,8 +92,8 @@ const SEND_CALLS = 3;
  * makes 2 switchboard actions per chat, a `passControl` at start and a
  * `releaseControl` at close (6 at most with the default 3 tries, 10 with the
  * YAML's most patient 5, if every one were sent again after a dropped connection;
- * a 429 is not sent again), and every chat opens its own new conversation, so it
- * cannot pass that limit.
+ * a `switchboard_too_many_actions` 429 without `Retry-After` is not sent again),
+ * and every chat opens its own new conversation, so it cannot pass that limit.
  * That is why there is no per-conversation limiter here; a feature that hands
  * the same conversation off again (reconnecting to a rep, a transfer between
  * teams) would need one. A 429 `switchboard_too_many_actions` is not retried inside the
