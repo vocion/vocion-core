@@ -163,6 +163,15 @@ describe('startLiveChat', () => {
     expect(await messagesOf(chat.chatId)).toMatchObject([{ direction: 'user', status: 'sent', providerMessageId: 'zd_msg_1' }]);
   });
 
+  it('adds the source\'s environment tag to the ticket, so a Solved trigger for another install sharing the Zendesk account skips it', async () => {
+    const orgId = await workspace({ config: { liveChat: { enabled: true, environmentTag: 'vocion_env_dev' } } });
+    const fake = zendesk();
+
+    const { chat } = await startLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: 'My cart will not charge' }, deps(fake));
+
+    expect(JSON.parse(String(fake.sentTo(PASS)[0]!.init.body)).metadata['dataCapture.systemField.tags']).toBe(`vocion_live_chat vocion_chat_${chat.chatId} vocion_env_dev`);
+  });
+
   it('marks the first message as never reaching a rep when the hand-off to Agent Workspace fails after it was posted, keeping Zendesk\'s id for it', async () => {
     const orgId = await workspace();
     const refusing = zendesk({ [PASS]: [{ status: 400, body: { errors: [{ code: 'bad_request', title: 'No such integration' }] } }] });

@@ -226,9 +226,10 @@ class FakeConnection implements LiveChatConnection {
    * @param input.chatId - Our chat id.
    * @param input.person - The end user.
    * @param input.firstMessage - Kept in {@link FakeLiveChatProvider.texts}.
+   * @param input.environmentTag - Unused.
    * @param progress - Told each id.
    */
-  async start(input: { chatId: string; person: LiveChatPerson; firstMessage: string }, progress: LiveChatStartProgress): Promise<void> {
+  async start(input: { chatId: string; person: LiveChatPerson; firstMessage: string; environmentTag: string | null }, progress: LiveChatStartProgress): Promise<void> {
     this.desk.calls.push(`start ${input.chatId}`);
     await progress.userCreated(`fake-user-${input.person.externalId}`);
     const conversationId = `fake-thread-${input.chatId}`;

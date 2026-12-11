@@ -97,7 +97,7 @@ describe('scriptedLiveChatProvidersFromEnv', () => {
     const connection = connectionOf(zendesk!);
     const progress = new Progress();
 
-    await connection.start({ chatId: '12', person: { externalId: 'vocion:org_1:golfer-7' }, firstMessage: 'My cart will not charge' }, progress);
+    await connection.start({ chatId: '12', person: { externalId: 'vocion:org_1:golfer-7' }, firstMessage: 'My cart will not charge', environmentTag: null }, progress);
     const stillHeld = await connection.stillWithReps({ conversationId: 'scripted-conversation-12' });
     const sendFailure = await thrownBy(connection.sendUserMessage({ conversationId: 'scripted-conversation-12', userId: 'u', text: 'hi' }));
     const closeFailure = await thrownBy(connection.close({ conversationId: 'scripted-conversation-12', chatId: '12', reason: 'user' }));
@@ -115,7 +115,7 @@ describe('scriptedLiveChatProvidersFromEnv', () => {
     const connection = connectionOf(unnamed!);
 
     const failures = await Promise.all([
-      thrownBy(connection.start({ chatId: '1', person: { externalId: 'x' }, firstMessage: 'hi' }, new Progress())),
+      thrownBy(connection.start({ chatId: '1', person: { externalId: 'x' }, firstMessage: 'hi', environmentTag: null }, new Progress())),
       thrownBy(connection.sendUserMessage({ conversationId: 'c', userId: 'u', text: 'hi' })),
       thrownBy(connection.close({ conversationId: 'c', chatId: '1', reason: 'user' })),
     ]);

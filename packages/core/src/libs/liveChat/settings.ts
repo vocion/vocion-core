@@ -14,6 +14,7 @@
  *       idleMinutes: 20          # optional, default 15
  *       waitingMinutes: 45       # optional, default 60
  *       concurrency: 5           # optional, the provider's default (5 for Zendesk)
+ *       environmentTag: vocion_env_dev   # optional, put on every chat's ticket
  *       retry:                   # optional, each field defaults in the provider
  *         maxAttempts: 3
  *         baseDelayMs: 500
@@ -22,6 +23,15 @@
  * Off, or absent, means a start is refused. Chats already open when it is
  * turned off still end and are closed on the provider, because ending one must
  * never depend on the switch that opened it.
+ *
+ * `environmentTag` tells installs apart when two of them (dev and production,
+ * say) share one desk account. Each install numbers its chats on its own, so
+ * both have a chat 6, and the desk's Solved trigger names a chat only by that
+ * number (`vocion_chat_6`). The provider puts this tag on every chat's ticket
+ * beside the others, and each install's trigger also requires its own tag, so
+ * solving production's chat 6 never ends dev's. Lowercase letters, digits,
+ * `_` and `-` only, since the trigger's tag list is split on spaces and commas.
+ * Read when a chat starts, so a change applies to chats opened after it.
  *
  * `idleMinutes` and `waitingMinutes` are copied onto each chat when it starts
  * (`live_chat.idle_minutes`, `live_chat.waiting_minutes`), so a change applies
@@ -47,6 +57,8 @@ export const MIN_LIVE_CHAT_MINUTES = 5;
 export const MAX_LIVE_CHAT_MINUTES = 24 * 60;
 /** The most closes a source may run at once. */
 export const MAX_LIVE_CHAT_CONCURRENCY = 25;
+/** What an `environmentTag` may hold: one desk tag, kept short enough to read in a trigger's conditions. */
+export const LIVE_CHAT_ENVIRONMENT_TAG_PATTERN = /^[a-z0-9_-]{1,50}$/;
 
 /** The most patient retry policy the YAML allows. A provider's longest start is measured under it. */
 export const MOST_PATIENT_LIVE_CHAT_RETRY: LiveChatRetryPolicy = { maxAttempts: 5, baseDelayMs: 10_000, maxDelayMs: 30_000 };
@@ -56,6 +68,7 @@ export const liveChatSettingsSchema = z.object({
   idleMinutes: z.number().int().min(MIN_LIVE_CHAT_MINUTES).max(MAX_LIVE_CHAT_MINUTES).optional(),
   waitingMinutes: z.number().int().min(MIN_LIVE_CHAT_MINUTES).max(MAX_LIVE_CHAT_MINUTES).optional(),
   concurrency: z.number().int().min(1).max(MAX_LIVE_CHAT_CONCURRENCY).optional(),
+  environmentTag: z.string().regex(LIVE_CHAT_ENVIRONMENT_TAG_PATTERN).optional(),
   retry: z.object({
     maxAttempts: z.number().int().min(1).max(MOST_PATIENT_LIVE_CHAT_RETRY.maxAttempts).optional(),
     baseDelayMs: z.number().int().min(50).max(MOST_PATIENT_LIVE_CHAT_RETRY.baseDelayMs).optional(),
@@ -71,6 +84,8 @@ export type ResolvedLiveChatSettings = {
   idleMinutes: number;
   waitingMinutes: number;
   concurrency: number;
+  /** The tag naming this install on every chat's ticket, or null when the source sets none. */
+  environmentTag: string | null;
   retry: LiveChatRetryPolicy;
 };
 
@@ -90,6 +105,7 @@ export function liveChatSettingsFrom(config: unknown, provider: Pick<LiveChatPro
     idleMinutes: settings?.idleMinutes ?? DEFAULT_LIVE_CHAT_IDLE_MINUTES,
     waitingMinutes: settings?.waitingMinutes ?? DEFAULT_LIVE_CHAT_WAITING_MINUTES,
     concurrency: settings?.concurrency ?? provider.defaultConcurrency,
+    environmentTag: settings?.environmentTag ?? null,
     retry: {
       maxAttempts: settings?.retry?.maxAttempts ?? provider.defaultRetry.maxAttempts,
       baseDelayMs: settings?.retry?.baseDelayMs ?? provider.defaultRetry.baseDelayMs,
