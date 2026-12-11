@@ -48,7 +48,8 @@ function hostMatches(host: string, pattern: string): boolean {
 export function servicesForUrl(url: string): string[] {
   let host: string;
   try {
-    host = new URL(url).hostname.toLowerCase();
+    // `mail.google.com.` (a fully qualified name) loads the same site, so the dot goes.
+    host = new URL(url).hostname.toLowerCase().replace(/\.+$/, '');
   } catch {
     return [];
   }

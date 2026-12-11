@@ -557,6 +557,11 @@ async function drive(row: Row, l: Live, continuing: boolean, resume: Resume | nu
   const kept = l.keptSignIn && !resume ? await openKeptSignInFor(row.orgId, l.keptSignIn) : null;
   // Read for this run, also for one picked up after a restart: an entry added meanwhile applies.
   const deny = await loadDenyLists(row.orgId, row.agentSlug ?? null);
+  // `browser` denied since the run was started (or before a restart picked it up): it ends with why.
+  const startDenied = deniedBrowserStart(deny);
+  if (startDenied) {
+    throw new BrowserRunError(deniedBrowserStartSentence(startDenied));
+  }
   const session = kept ? await openWithSignIn(l.key, kept.state, {}, deny) : await openBrowserSession(l.key, {}, resume?.browser ?? null, deny);
   if (!claim(session)) {
     throw new Error('the browser is busy with another run');

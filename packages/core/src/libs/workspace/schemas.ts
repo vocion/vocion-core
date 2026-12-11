@@ -32,17 +32,6 @@ export const AgentSkillSlugSchema = SlugSchema.superRefine((slug, ctx) => {
 });
 
 /**
- * One option dynamic routing may pick (ADR 0006), described by what it is good
- * at and its relative cost. Two kinds share the shape:
- *   - a factory seat's entry names an `engine` (claude-cli, openhands) and the
- *     model that engine runs;
- *   - an agent's (or `defaults.routeModels`) entry names a chat `model`, and
- *     `provider` when the id's shape does not say (`claude-*` is Anthropic,
- *     `gpt-*` OpenAI, `us.anthropic.*` Bedrock).
- * Each reader takes its own kind and ignores the other. Only read when a Jev
- * (TypeSafe) API key is configured.
- */
-/**
  * A grants deny list: entries naming actions that may not run
  * (`libs/actions/denyList.ts`, docs/guides/permissions.md). Strict, so a
  * misspelled key inside `grants` is an error rather than a list silently
@@ -53,6 +42,17 @@ export const GrantsSchema = z.object({
   deny: z.array(z.string().trim().min(1)).min(1),
 }).strict();
 
+/**
+ * One option dynamic routing may pick (ADR 0006), described by what it is good
+ * at and its relative cost. Two kinds share the shape:
+ *   - a factory seat's entry names an `engine` (claude-cli, openhands) and the
+ *     model that engine runs;
+ *   - an agent's (or `defaults.routeModels`) entry names a chat `model`, and
+ *     `provider` when the id's shape does not say (`claude-*` is Anthropic,
+ *     `gpt-*` OpenAI, `us.anthropic.*` Bedrock).
+ * Each reader takes its own kind and ignores the other. Only read when a Jev
+ * (TypeSafe) API key is configured.
+ */
 export const RouteModelSchema = z.object({
   engine: z.enum(['claude-cli', 'openhands']).optional(),
   model: z.string().min(1).max(200).optional(),
@@ -139,8 +139,8 @@ const NotificationListSchema = z.array(NotificationRuleManifestSchema).default([
 /**
  * The `defaults:` block of workspace.yaml, before it is made partial. Named
  * so workspace load can warn on a key it does not know (a misspelled `grant:`
- * is otherwise dropped without a word): `unknownSettingWarnings` in
- * `libs/workspace/loader.ts`.
+ * is otherwise dropped without a word): `defaultsKeyWarnings` in
+ * `libs/workspace/grantsCheck.ts`.
  */
 export const WorkspaceDefaultsSchema = z.object({
   /** Hold outbound delivery while drafts and CRM reads continue. */
@@ -1144,7 +1144,7 @@ function normalizeHarnessBlock<T extends { runsOn?: HarnessTarget; provider?: Ha
 /**
  * An agent's `harness:` block, before it is made partial and normalised.
  * Named so workspace load can warn on a key it does not know
- * (`unknownSettingWarnings` in `libs/workspace/loader.ts`).
+ * (`harnessKeyWarnings` in `libs/workspace/grantsCheck.ts`).
  */
 export const HarnessBlockSchema = z.object({
   runsOn: harnessTargetSchema.optional(),

@@ -38,12 +38,23 @@ vi.mock('@/services/WorkflowService', async () => {
   };
 });
 
-vi.mock('@/services/ActionService', () => ({
-  proposeAction: vi.fn(async () => ({ runId: 7, status: 'pending', outcome: 'created' })),
-}));
+vi.mock('@/services/ActionService', () => {
+  class ActionError extends Error {
+    code: string;
+    constructor(code: string, message: string) {
+      super(message);
+      this.name = 'ActionError';
+      this.code = code;
+    }
+  }
+  return {
+    ActionError,
+    proposeAction: vi.fn(async () => ({ runId: 7, status: 'pending', outcome: 'created' })),
+  };
+});
 
 const { guardAuth } = await import('./AuthGuards');
-const { proposeAction } = await import('@/services/ActionService');
+const { ActionError, proposeAction } = await import('@/services/ActionService');
 const { proposeFromRecommendationRoute } = await import('./Review');
 
 const ORG = 'org_propose_route';
@@ -171,5 +182,22 @@ describe('proposeFromRecommendationRoute', () => {
       suggestedDecision: null,
       suggestedDecisionReason: null,
     })).rejects.toThrow('the database is away');
+  });
+});
+
+describe('proposeFromRecommendationRoute when a deny list refuses the action', () => {
+  it('answers FORBIDDEN 403 with the sentence naming the entry and the list', async () => {
+    const sentence = 'Not allowed to run gmail.send_email: "gmail" is on the workspace\'s deny list (defaults.grants.deny in workspace.yaml), which blocks it for every agent, workflow, API token and person.';
+    vi.mocked(proposeAction).mockRejectedValueOnce(new ActionError('FORBIDDEN', sentence));
+
+    const err = await call(proposeFromRecommendationRoute, { actionId: 'gmail.send_email', input: {}, agentSlug: 'listing-scout' }).catch(e => e);
+
+    expect(err).toMatchObject({ code: 'FORBIDDEN', status: 403, message: sentence });
+  });
+
+  it('still rethrows an error that is not a refusal', async () => {
+    vi.mocked(proposeAction).mockRejectedValueOnce(new ActionError('SOMETHING_ELSE', 'boom'));
+
+    await expect(call(proposeFromRecommendationRoute, { actionId: 'objects.propose_candidate', input: { id: 1 } })).rejects.toMatchObject({ code: 'SOMETHING_ELSE' });
   });
 });

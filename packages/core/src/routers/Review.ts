@@ -239,6 +239,10 @@ export const proposeFromRecommendationRoute = os
       if (code === 'VALIDATION_FAILED' || code === 'UNKNOWN_ACTION') {
         throw new ORPCError('BAD_REQUEST', { message: (err as Error).message });
       }
+      // A grants deny list refused it: the sentence names the entry and the list.
+      if (code === 'FORBIDDEN') {
+        throw new ORPCError('FORBIDDEN', { status: 403, message: (err as Error).message });
+      }
       throw err;
     }
     return res;

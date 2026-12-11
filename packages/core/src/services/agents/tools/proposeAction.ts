@@ -17,6 +17,8 @@ import type { RuntimeContext } from '../types';
 import type { SuggestedDecision } from '@/libs/actions/suggestedDecision';
 import { tool } from '@langchain/core/tools';
 import { actionConnectionGuidance } from '@/libs/actions/availability';
+import { deniedActionMatch } from '@/libs/actions/denyList';
+import { denialMessage, NO_DENY_LISTS } from '@/libs/actions/denyMatch';
 import { explainProposeActionMiss, normalizeProposeActionArgs, proposeActionArgsSchema } from '@/libs/actions/proposeActionArgs';
 import { getAction } from '@/libs/actions/registry';
 import { isSelfUpdate } from '@/libs/actions/selfUpdate';
@@ -133,6 +135,12 @@ async function runProposalInner(
   const connectionGuidance = requestedAction && actionConnectionGuidance(requestedAction, ctx);
   if (connectionGuidance) {
     return connectionGuidance;
+  }
+  // A DENIED ACTION is refused with its reason before the budget counts it: the budget would
+  // otherwise ask the agent to withdraw a card to make room for a proposal that cannot file.
+  const denied = requestedAction ? deniedActionMatch(requestedAction, action_input, ctx.denyLists ?? NO_DENY_LISTS) : null;
+  if (denied) {
+    return denialMessage(action_id, denied);
   }
   // THE PROPOSAL BUDGET. An agent on its own schedule may hold only so
   // many undecided items in Review; past that it withdraws one of its

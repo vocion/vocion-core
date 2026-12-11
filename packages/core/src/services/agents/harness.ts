@@ -560,7 +560,8 @@ export async function buildAgentDefinition(orgId: string, agentSlug: string): Pr
   const heldTools = new Set(canonicalToolNames(row.harnessConfig?.excludeTools));
   const { actionCatalog } = await import('@/libs/actions/registry');
   // Actions a grants deny list names outright are left out. This list is
-  // cached with the blueprint; the cards and every run read the lists fresh.
+  // cached with the blueprint, which a turn rebuilds when the lists it reads
+  // differ (`denyListsChanged`); the cards and every run read them fresh.
   const ACTIONS = heldTools.has('recommend_action') && heldTools.has('propose_action') ? '' : actionCatalog({ connectorSources: row.connectorSources ?? [], sourceKinds, denyLists: { workspace: grantsDeny ?? [], agent: row.harnessConfig?.grants?.deny ?? [], agentSlug: row.slug } });
   const { CAN_DO_RULE } = await import('./canDo');
   systemPrompt = [systemPrompt, OUTPUT_DISCIPLINE, CAN_DO_RULE, ACTIONS].filter(Boolean).join('\n\n');
@@ -689,6 +690,23 @@ async function buildBlueprint(orgId: string, agentSlug: string, modelOverride?: 
 }
 
 /**
+ * Whether the deny lists a cached blueprint's ACTIONS list was built with differ from the ones read
+ * for this request. An apply runs in its own process and cannot clear this server's cache, so a
+ * turn that reads changed lists rebuilds the blueprint rather than name a denied action in its
+ * prompt. Unread lists (undefined) keep the cached one.
+ * @param blueprint - The cached blueprint.
+ * @param lists - The lists read for this request (`turnDenyLists`).
+ */
+function denyListsChanged(blueprint: AgentBlueprint, lists: DenyLists | undefined): boolean {
+  if (!lists) {
+    return false;
+  }
+  const bakedWorkspace = JSON.stringify(blueprint.grantsDeny ?? []);
+  const bakedAgent = JSON.stringify(blueprint.agentRow.harnessConfig?.grants?.deny ?? []);
+  return bakedWorkspace !== JSON.stringify(lists.workspace) || bakedAgent !== JSON.stringify(lists.agent);
+}
+
+/**
  * This agent's blueprint, from the cache when it is already there.
  *
  * Reading it moves the key to the back of the LRU, so a busy agent stays
@@ -784,7 +802,7 @@ export async function compileAgentForRequest(
   // a blueprint holding the candidate model would answer the next ordinary
   // chat turn on it. Building it per call keeps the agent's own model the
   // only one the cache ever holds.
-  const blueprint = opts.modelOverride
+  let blueprint = opts.modelOverride
     ? await buildBlueprint(orgId, agentSlug, opts.modelOverride)
     : await getBlueprint(orgId, agentSlug);
 
@@ -802,6 +820,10 @@ export async function compileAgentForRequest(
   // The grants deny lists too, so an entry an apply added takes its cards
   // away on the next turn, cached blueprint or not (`libs/actions/denyList.ts`).
   const [work, denyLists] = await Promise.all([workScopeFor(orgId, request.workProjectId), turnDenyLists(orgId, blueprint.agentRow.slug)]);
+  if (!opts.modelOverride && denyListsChanged(blueprint, denyLists)) {
+    forgetAgentBlueprint(orgId, agentSlug);
+    blueprint = await getBlueprint(orgId, agentSlug);
+  }
   const ctx = buildRequestContext(orgId, blueprint, request, followingMcp, work, denyLists);
   // A tool may show this turn's model a picture (a chart's review) only where
   // the model's API takes an image in a tool result (`toolResultImages.ts`).

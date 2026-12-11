@@ -1,7 +1,7 @@
 /**
  * Which source's credentials a run of an action spends.
  *
- * Kept apart from `services/ActionService.ts`, which re-exports it, so a pure
+ * Kept apart from `services/ActionService.ts`, which imports it, so a pure
  * reader such as the grants deny list (`libs/actions/denyList.ts`) can name a
  * run's source without importing the whole action service.
  */

@@ -30,10 +30,10 @@ harness:
 | A service | `gmail` | Every action whose id starts with `gmail.` |
 | A grant word | `send_email` | Every action that needs that grant. One word can cover many actions. |
 | One kind of change | `org.change.hire_agent` | Only that kind of org change. This is the key trust rules use. |
-| An MCP server | `mcp:billing-mcp` | Every call to that source (`mcp:<sourceSlug>`). |
+| An MCP server | `mcp:billing-mcp` | Actions on that source: `mcp.call` and `mcp.act` (`mcp:<sourceSlug>`). Reading it (`mcp_read`, `mcp_list_tools`) is not an action, so it is unchanged: to stop an agent reading a source, leave the source out of that agent's sources. |
 | All browser runs | `browser` | Browser runs from starting at all. |
 
-An entry on a service or grant word also covers the routes that go around an action: MCP calls reach an action through `mcp_call` or `mcp`, and a browser run can open the service's website (see the site map below).
+An entry on a service or grant word also covers MCP calls, which reach an action through `mcp_call` or `mcp`. An entry on a service also closes that service's websites to a browser run (see the site map below); a grant word does not.
 
 ## A deny always wins
 
@@ -68,7 +68,7 @@ A mission or workflow acts through an agent, so that agent's list applies. A wor
 | People | workspace |
 | Browser runs | workspace + agent, via the site map or `browser` |
 
-Denied actions are not offered as cards and are left out of the ACTIONS list in the agent's prompt. The cards and every run read the lists fresh. The prompt list is cached with the agent's compiled blueprint, so it refreshes on restart.
+Denied actions are not offered as cards and are left out of the ACTIONS list in the agent's prompt. The cards and every run read the lists fresh. The prompt list is cached with the agent's compiled blueprint, and a turn that reads lists different from the ones the cached list was built with rebuilds it first.
 
 ## Browser runs and the site map
 

@@ -24,7 +24,7 @@ import type { BrowserOutputSpec, BrowserStep, BrowserWaiting } from '@/libs/brow
 import type { RoutineWrite } from '@/libs/routines/types';
 import { HumanMessage, SystemMessage, ToolMessage } from '@langchain/core/messages';
 import { BROWSER_RUN_LIMITS, needsApproval } from '@/libs/browser/run';
-import { act, describeElement, formSubmitOf, markTarget, pageShows, snapshot } from './browserEngine';
+import { act, describeElement, formSubmitOf, markTarget, pageShows, refuseDeniedSite, snapshot } from './browserEngine';
 
 /** What the loop asks of the service around it. */
 export type LoopHooks = {
@@ -356,6 +356,11 @@ export async function runBrowserLoop(model: BaseChatModel, s: Session, input: Lo
   for (let n = 0; n < budget; n += 1) {
     if (hooks.stopped()) {
       return { status: 'stopped', summary: 'Stopped by the person.' };
+    }
+    // A redirect lands without passing the route handler (Playwright routes only the first request
+    // of a redirect chain), so the page the browser is on is checked too, before it is read.
+    if (!s.page.isClosed()) {
+      refuseDeniedSite(s, s.page.url());
     }
     const denied = deniedEnding(s);
     if (denied) {

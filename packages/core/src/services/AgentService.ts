@@ -1634,10 +1634,11 @@ async function runAgentDeepInScope(opts: {
       if (worthCheckingCanDo({ personTurn, refused, handedOff: handOffGuard.stopped, writes: turn.writes, asks: intent.asks, reply, already: canDoRetried })) {
         canDoRetried = true;
         const { getAction, listActions } = await import('@/libs/actions/registry');
-        const { actionInSourceScope } = await import('@/libs/actions/availability');
+        const { actionOffered } = await import('@/libs/actions/availability');
         const { cardRunnableOf } = await import('@/libs/actions/cardRunnable');
-        const scope = { connectorSources: boundCtx.connectorSources ?? [], sourceKinds: boundCtx.sourceKinds };
-        const actions = listActions().filter(a => actionInSourceScope(a, scope)).map(a => ({ id: a.id, line: a.description.split(/(?<=\.)\s/)[0]!.slice(0, 200) }));
+        // A denied action is not one it has: nudging toward it would only end in the refusal.
+        const scope = { connectorSources: boundCtx.connectorSources ?? [], sourceKinds: boundCtx.sourceKinds, denyLists: boundCtx.denyLists };
+        const actions = listActions().filter(a => actionOffered(a, scope)).map(a => ({ id: a.id, line: a.description.split(/(?<=\.)\s/)[0]!.slice(0, 200) }));
         // Counted off the turn's own calls: with no action tried, a failure
         // the reply speaks of is an earlier turn's, and the read is told so.
         const triedNothing = triedNoAct(toolCallLog, failures);

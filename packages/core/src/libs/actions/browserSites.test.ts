@@ -37,6 +37,13 @@ describe('the sites a denied service closes', () => {
     expect(deniedSiteMatch('https://zendesk.com.example/', lists)).toBeNull();
   });
 
+  it('matches a fully qualified host with trailing dots like the same host without them', () => {
+    expect(deniedSiteMatch('https://mail.google.com./', listsDenying(['gmail']))).toMatchObject({ entry: 'gmail', list: 'workspace' });
+    expect(deniedSiteMatch('https://mail.google.com../mail/u/0/', listsDenying(['gmail']))).toMatchObject({ entry: 'gmail' });
+    expect(deniedSiteMatch('https://x.zendesk.com./', listsDenying([], ['zendesk']))).toMatchObject({ entry: 'zendesk', list: 'agent' });
+    expect(deniedSiteMatch('https://zendesk.com.example./', listsDenying([], ['zendesk']))).toBeNull();
+  });
+
   it('allows a host no service maps to, and a service that is not denied', () => {
     expect(deniedSiteMatch('https://northwind-home.example/', listsDenying(['gmail', 'zendesk']))).toBeNull();
     expect(deniedSiteMatch('https://github.com/acme', listsDenying(['gmail']))).toBeNull();

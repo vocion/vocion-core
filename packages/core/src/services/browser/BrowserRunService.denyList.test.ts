@@ -117,4 +117,17 @@ describe('a browser run and the deny lists', () => {
     expect(row.summary).toContain('"gmail" is on the workspace\'s deny list');
     expect(row.error).toBe(row.summary);
   });
+
+  it('ends failed with the reason when browser is denied after the run was started, before a browser opens', async () => {
+    // The lists allow the start (createBrowserRun reads them), then deny `browser` by the time drive reads them.
+    loadDenyLists.mockResolvedValueOnce(lists([])).mockResolvedValue(lists(['browser']));
+
+    const view = await createBrowserRun(runInput());
+    const row = await waitForEnd(view.id);
+
+    expect(loadDenyLists).toHaveBeenCalledTimes(2);
+    expect(row.status).toBe('failed');
+    expect(row.error).toContain('"browser" is on the workspace\'s deny list');
+    expect(fakeBrowser.session).toBeNull();
+  });
 });

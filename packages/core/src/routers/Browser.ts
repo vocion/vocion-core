@@ -69,7 +69,8 @@ export const practiceBrowserRunRoute = os.handler(async () => {
     });
     return { run, error: null };
   } catch (e) {
-    if (e instanceof svc.BrowserRunBusyError) {
+    // Busy, or refused by a grants deny list (`browser`): the reason is the answer.
+    if (e instanceof svc.BrowserRunBusyError || e instanceof svc.BrowserRunError) {
       return { run: null, error: `Not started: ${e.message}` };
     }
     throw e;
