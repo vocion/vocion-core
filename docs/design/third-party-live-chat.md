@@ -294,7 +294,10 @@ and replaces the one-open-chat-per-person index with one open chat per Vocion
 conversation. It leaves a view under each old table name, and the source's old
 `liveChat` settings key, so the previous release keeps working while the
 containers roll. The release after it drops the views and the key; the
-statements are in the migration's header.
+statements are in the migration's header. A workspace YAML that still says
+`liveChat:` fails its apply with a message naming the new key, since the
+apply replaces the whole config and would otherwise turn third-party live
+chat off without a word.
 
 Rolling back: the schedule is applied when the durable executor starts and
 kept in the durable store. Moving its id to `deploymentSchedules.ts`'s

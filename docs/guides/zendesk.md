@@ -650,7 +650,10 @@ second desk is a new provider and a source of its kind, not a second action.
    (10 Dec 2026): a solve ended the chat as `rep` within 2 seconds. The
    environment tag condition has not been run live yet. Test one solve after
    setting it up, and check the chat reads `endedReason: rep`.
-6. **The switch**, in the workspace's source file:
+6. **The switch**, in the workspace's source file. The key was `liveChat`
+   before AG-3726. A source that still says `liveChat` fails its apply with
+   "`liveChat` was renamed to `thirdPartyLiveChat`", so rename the key in the
+   same release that moves to this version; its settings are unchanged.
 
    ```yaml
    name: Zendesk

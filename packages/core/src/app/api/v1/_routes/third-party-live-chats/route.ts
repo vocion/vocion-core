@@ -24,8 +24,10 @@ const StartBody = z.object({
  * zendesk source (`services/thirdPartyLiveChat/thirdPartyLiveChat.ts`).
  * `caller` is `{ id, name, email? }` as the app knows the person. A start
  * repeated with the same `idempotencyKey` returns the chat that key opened,
- * and a start while the person already has a chat waiting or connected
- * returns that chat, so a double tap never opens two tickets. `message` is
+ * and a start while the person already has a chat started here (one with no
+ * Vocion conversation) waiting or connected returns that chat, so a double
+ * tap never opens two tickets. A chat opened from a conversation, by a card
+ * tap, never blocks or answers a start here. `message` is
  * the person's first message, and is required: it goes into the conversation
  * before the desk's reps get it, because Zendesk's Agent Workspace lets go of
  * a conversation with no messages at once. It is the chat's first message,

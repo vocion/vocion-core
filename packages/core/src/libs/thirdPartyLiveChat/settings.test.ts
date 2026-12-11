@@ -4,6 +4,7 @@
  * is silent, and nothing past the limits the sweep is sized for.
  */
 import { describe, expect, it } from 'vitest';
+import { RENAMED_LIVE_CHAT_KEY_SENTENCE, zendeskConfigSchema } from '@/libs/sources/zendesk';
 import { thirdPartyLiveChatSettingsFrom } from './settings';
 
 const provider = { defaultConcurrency: 5, defaultRetry: { maxAttempts: 3, baseDelayMs: 500, maxDelayMs: 4_000 } };
@@ -46,5 +47,21 @@ describe('thirdPartyLiveChatSettingsFrom', () => {
     ['an environment tag over 50 characters', { thirdPartyLiveChat: { enabled: true, environmentTag: 'x'.repeat(51) } }],
   ])('reads as off with %s, so a broken setting never opens chats', (_label, config) => {
     expect(thirdPartyLiveChatSettingsFrom(config, provider).enabled).toBe(false);
+  });
+});
+
+describe('the retired liveChat key on a Zendesk source', () => {
+  const settings = { enabled: true, idleMinutes: 10 };
+
+  it('refuses a config that still says liveChat, naming the new key, so an old workspace YAML fails its apply instead of silently turning third-party live chat off', () => {
+    const parsed = zendeskConfigSchema.safeParse({ liveChat: settings });
+
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues.map(issue => [issue.path.join('.'), issue.message])).toEqual([['liveChat', RENAMED_LIVE_CHAT_KEY_SENTENCE]]);
+  });
+
+  it('accepts a stored row that migration 0241 left holding both keys, and a config with only the new key', () => {
+    expect(zendeskConfigSchema.safeParse({ liveChat: settings, thirdPartyLiveChat: settings }).success).toBe(true);
+    expect(zendeskConfigSchema.safeParse({ thirdPartyLiveChat: settings }).success).toBe(true);
   });
 });

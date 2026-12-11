@@ -22,6 +22,9 @@ import { zendeskHelpCenterSettingsSchema } from '@/libs/zendesk/helpCenterSettin
 import { zendeskTicketSettingsSchema } from '@/libs/zendesk/ticketSettings';
 import { InspectInputError } from './inspect';
 
+/** What an apply says when a Zendesk source still uses the retired `liveChat` key. */
+export const RENAMED_LIVE_CHAT_KEY_SENTENCE = '`liveChat` was renamed to `thirdPartyLiveChat`. Rename the key in this source\'s config; its settings are unchanged.';
+
 /**
  * The account is named by the credential, so nothing here is required. The
  * optional `helpCenter` block says where the public Help Center is read from
@@ -34,6 +37,19 @@ export const zendeskConfigSchema = z.object({
   tickets: zendeskTicketSettingsSchema.optional(),
   /** Third-party live chat with a human rep (`libs/thirdPartyLiveChat/settings.ts`, provider `libs/thirdPartyLiveChat/zendesk.ts`). Without it, or with `enabled: false`, a start is refused. */
   thirdPartyLiveChat: thirdPartyLiveChatSettingsSchema.optional(),
+  /**
+   * The retired name of `thirdPartyLiveChat` (renamed in AG-3726). Migration
+   * 0241 leaves stored rows holding both keys for one release, so both together
+   * still parse. On its own it is refused: zod would otherwise drop it as an
+   * unknown key, and a workspace YAML still saying `liveChat:` would apply
+   * cleanly and silently turn third-party live chat off. Remove with the views
+   * (issue #1644).
+   */
+  liveChat: z.unknown().optional(),
+}).superRefine((config, ctx) => {
+  if (config.liveChat !== undefined && config.thirdPartyLiveChat === undefined) {
+    ctx.addIssue({ code: 'custom', path: ['liveChat'], message: RENAMED_LIVE_CHAT_KEY_SENTENCE });
+  }
 });
 
 /** What Test connection asks for: enough to read which user the client acts as. */

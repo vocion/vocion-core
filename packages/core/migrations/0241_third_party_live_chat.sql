@@ -40,53 +40,82 @@
 -- this file builds. Every existing row satisfies both: the old index was
 -- stricter.
 --
+-- SAFE TO RUN AGAIN (CONVENTIONS.md, section 3). Each rename runs only while
+-- its old name still exists, the indexes use IF [NOT] EXISTS, the views are
+-- CREATE OR REPLACE, and the config copy skips a row that has the new key.
+--
+-- WORKSPACE YAML. A Zendesk source that still says `liveChat:` now fails its
+-- apply with "`liveChat` was renamed to `thirdPartyLiveChat`"
+-- (libs/sources/zendesk.ts), rather than applying cleanly and silently
+-- turning third-party live chat off. Rename the key in the same release.
+--
 -- TO REVERSE: drop the two views, rename every table, sequence, constraint and
 -- index below back, drop the two new indexes, rebuild "live_chat_open_caller_uq"
 -- (which fails if a person now has two open chats), and delete the
 -- `thirdPartyLiveChat` key from knowledge_source.config_json.
-ALTER TABLE "live_chat" RENAME TO "third_party_live_chat";
+DO $$ BEGIN
+  IF to_regclass('public.third_party_live_chat') IS NULL THEN
+    ALTER TABLE "live_chat" RENAME TO "third_party_live_chat";
+  END IF;
+END $$;
 --> statement-breakpoint
-ALTER TABLE "live_chat_message" RENAME TO "third_party_live_chat_message";
+DO $$ BEGIN
+  IF to_regclass('public.third_party_live_chat_message') IS NULL THEN
+    ALTER TABLE "live_chat_message" RENAME TO "third_party_live_chat_message";
+  END IF;
+END $$;
 --> statement-breakpoint
-ALTER SEQUENCE "live_chat_id_seq" RENAME TO "third_party_live_chat_id_seq";
+ALTER SEQUENCE IF EXISTS "live_chat_id_seq" RENAME TO "third_party_live_chat_id_seq";
 --> statement-breakpoint
-ALTER SEQUENCE "live_chat_message_id_seq" RENAME TO "third_party_live_chat_message_id_seq";
+ALTER SEQUENCE IF EXISTS "live_chat_message_id_seq" RENAME TO "third_party_live_chat_message_id_seq";
 --> statement-breakpoint
-ALTER TABLE "third_party_live_chat" RENAME CONSTRAINT "live_chat_pkey" TO "third_party_live_chat_pkey";
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'live_chat_pkey') THEN
+    ALTER TABLE "third_party_live_chat" RENAME CONSTRAINT "live_chat_pkey" TO "third_party_live_chat_pkey";
+  END IF;
+END $$;
 --> statement-breakpoint
-ALTER TABLE "third_party_live_chat_message" RENAME CONSTRAINT "live_chat_message_pkey" TO "third_party_live_chat_message_pkey";
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'live_chat_message_pkey') THEN
+    ALTER TABLE "third_party_live_chat_message" RENAME CONSTRAINT "live_chat_message_pkey" TO "third_party_live_chat_message_pkey";
+  END IF;
+END $$;
 --> statement-breakpoint
-ALTER TABLE "third_party_live_chat_message" RENAME CONSTRAINT "live_chat_message_chat_id_live_chat_id_fk" TO "third_party_live_chat_message_chat_id_fk";
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'live_chat_message_chat_id_live_chat_id_fk') THEN
+    ALTER TABLE "third_party_live_chat_message" RENAME CONSTRAINT "live_chat_message_chat_id_live_chat_id_fk" TO "third_party_live_chat_message_chat_id_fk";
+  END IF;
+END $$;
 --> statement-breakpoint
-ALTER INDEX "live_chat_idempotency_uq" RENAME TO "third_party_live_chat_idempotency_uq";
+ALTER INDEX IF EXISTS "live_chat_idempotency_uq" RENAME TO "third_party_live_chat_idempotency_uq";
 --> statement-breakpoint
-ALTER INDEX "live_chat_conversation_idx" RENAME TO "third_party_live_chat_provider_conversation_idx";
+ALTER INDEX IF EXISTS "live_chat_conversation_idx" RENAME TO "third_party_live_chat_provider_conversation_idx";
 --> statement-breakpoint
-ALTER INDEX "live_chat_connected_activity_idx" RENAME TO "third_party_live_chat_connected_activity_idx";
+ALTER INDEX IF EXISTS "live_chat_connected_activity_idx" RENAME TO "third_party_live_chat_connected_activity_idx";
 --> statement-breakpoint
-ALTER INDEX "live_chat_waiting_created_idx" RENAME TO "third_party_live_chat_waiting_created_idx";
+ALTER INDEX IF EXISTS "live_chat_waiting_created_idx" RENAME TO "third_party_live_chat_waiting_created_idx";
 --> statement-breakpoint
-ALTER INDEX "live_chat_unclosed_idx" RENAME TO "third_party_live_chat_unclosed_idx";
+ALTER INDEX IF EXISTS "live_chat_unclosed_idx" RENAME TO "third_party_live_chat_unclosed_idx";
 --> statement-breakpoint
-ALTER INDEX "live_chat_message_provider_uq" RENAME TO "third_party_live_chat_message_provider_uq";
+ALTER INDEX IF EXISTS "live_chat_message_provider_uq" RENAME TO "third_party_live_chat_message_provider_uq";
 --> statement-breakpoint
-ALTER INDEX "live_chat_message_chat_idx" RENAME TO "third_party_live_chat_message_chat_idx";
+ALTER INDEX IF EXISTS "live_chat_message_chat_idx" RENAME TO "third_party_live_chat_message_chat_idx";
 --> statement-breakpoint
-ALTER INDEX "live_chat_message_pending_idx" RENAME TO "third_party_live_chat_message_pending_idx";
+ALTER INDEX IF EXISTS "live_chat_message_pending_idx" RENAME TO "third_party_live_chat_message_pending_idx";
 --> statement-breakpoint
 -- migration-safety: allow blocking-index on "third_party_live_chat" because a
 -- partial UNIQUE index has no concurrent route, and the table is small and
 -- rarely written: one row per hand-off to a person, with a few open at a time.
 -- The build is milliseconds against writes that arrive at human speed.
-CREATE UNIQUE INDEX "third_party_live_chat_open_conversation_uq" ON "third_party_live_chat" USING btree ("org_id","caller_id","conversation_id") WHERE "third_party_live_chat"."state" in ('waiting', 'connected') and "third_party_live_chat"."conversation_id" is not null;
+CREATE UNIQUE INDEX IF NOT EXISTS "third_party_live_chat_open_conversation_uq" ON "third_party_live_chat" USING btree ("org_id","caller_id","conversation_id") WHERE "third_party_live_chat"."state" in ('waiting', 'connected') and "third_party_live_chat"."conversation_id" is not null;
 --> statement-breakpoint
-CREATE UNIQUE INDEX "third_party_live_chat_open_rest_uq" ON "third_party_live_chat" USING btree ("org_id","caller_id") WHERE "third_party_live_chat"."state" in ('waiting', 'connected') and "third_party_live_chat"."conversation_id" is null;
+CREATE UNIQUE INDEX IF NOT EXISTS "third_party_live_chat_open_rest_uq" ON "third_party_live_chat" USING btree ("org_id","caller_id") WHERE "third_party_live_chat"."state" in ('waiting', 'connected') and "third_party_live_chat"."conversation_id" is null;
 --> statement-breakpoint
-DROP INDEX "live_chat_open_caller_uq";
+DROP INDEX IF EXISTS "live_chat_open_caller_uq";
 --> statement-breakpoint
-CREATE VIEW "live_chat" AS SELECT * FROM "third_party_live_chat";
+CREATE OR REPLACE VIEW "live_chat" AS SELECT * FROM "third_party_live_chat";
 --> statement-breakpoint
-CREATE VIEW "live_chat_message" AS SELECT * FROM "third_party_live_chat_message";
+CREATE OR REPLACE VIEW "live_chat_message" AS SELECT * FROM "third_party_live_chat_message";
 --> statement-breakpoint
 UPDATE "knowledge_source"
 SET "config_json" = "config_json" || jsonb_build_object('thirdPartyLiveChat', "config_json" -> 'liveChat')
