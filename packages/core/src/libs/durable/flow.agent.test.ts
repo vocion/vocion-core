@@ -1,7 +1,7 @@
 /**
  * Who a flow's `do` steps are credited to: the agent the flow names, so that
- * agent's grants deny list applies, else `agent:workflow` and only the
- * workspace's list. Fixtures are fictional (Northwind).
+ * agent's grants deny list applies, else the flow itself (`workflow:<name>`)
+ * and only the workspace's list. Fixtures are fictional (Northwind).
  */
 import type { Flow, FlowEffects } from './flow';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -77,7 +77,7 @@ describe('productionFlowEffects.runAction credits the run', () => {
   it('to agent:<slug>, and names the agent on the proposal so approve and undo read its list', async () => {
     proposeAction.mockResolvedValue({ status: 'done', result: { ok: true } });
 
-    const out = await productionFlowEffects.runAction('org_flow_agent', 'gmail.send', { to: 'ops@kestrel.example' }, 'workflow:northwind/agent', 'support-lead');
+    const out = await productionFlowEffects.runAction('org_flow_agent', 'gmail.send', { to: 'ops@kestrel.example' }, 'workflow:northwind/agent', 'support-lead', 'northwind/agent');
     const args = proposeAction.mock.calls[0]![0];
 
     expect(args.principal.id).toBe('agent:support-lead');
@@ -86,20 +86,20 @@ describe('productionFlowEffects.runAction credits the run', () => {
     expect(out).toEqual({ status: 'done', result: { ok: true }, error: null });
   });
 
-  it('to agent:workflow with no agent on the proposal when the flow names none', async () => {
+  it('to the flow itself, naming no agent, when the flow names none (an agent slugged workflow lends it nothing)', async () => {
     proposeAction.mockResolvedValue({ status: 'done', result: {} });
 
-    await productionFlowEffects.runAction('org_flow_agent', 'gmail.send', {}, 'workflow:northwind/none', null);
+    await productionFlowEffects.runAction('org_flow_agent', 'gmail.send', {}, 'workflow:northwind/none', null, 'northwind/none');
     const args = proposeAction.mock.calls[0]![0];
 
-    expect(args.principal.id).toBe('agent:workflow');
+    expect(args.principal.id).toBe('workflow:northwind/none');
     expect(args.proposal).toBeUndefined();
   });
 
   it('keeps the flow\'s own grants and autonomy whoever it acts as', async () => {
     proposeAction.mockResolvedValue({ status: 'done', result: {} });
 
-    await productionFlowEffects.runAction('org_flow_agent', 'gmail.send', {}, 'by', 'support-lead');
+    await productionFlowEffects.runAction('org_flow_agent', 'gmail.send', {}, 'by', 'support-lead', 'northwind/test');
     const { principal } = proposeAction.mock.calls[0]![0];
 
     expect(principal).toMatchObject({ grants: ['*'], autonomy: 5 });
@@ -108,7 +108,7 @@ describe('productionFlowEffects.runAction credits the run', () => {
   it('refuses a slug the workspace has no agent for, without proposing anything', async () => {
     agentExists.mockResolvedValueOnce(false);
 
-    const out = await productionFlowEffects.runAction('org_flow_agent', 'northwind.record', {}, 'by', 'support-lad');
+    const out = await productionFlowEffects.runAction('org_flow_agent', 'northwind.record', {}, 'by', 'support-lad', 'northwind/test');
 
     expect(out.status).toBe('refused');
     expect(out.error).toContain('no agent by that name');
@@ -118,7 +118,7 @@ describe('productionFlowEffects.runAction credits the run', () => {
   it('reports a deny-list refusal as a refused step carrying the sentence', async () => {
     proposeAction.mockRejectedValue(new Error('Not allowed to run gmail.send: "gmail" is on the workspace\'s deny list'));
 
-    const out = await productionFlowEffects.runAction('org_flow_agent', 'gmail.send', {}, 'by', null);
+    const out = await productionFlowEffects.runAction('org_flow_agent', 'gmail.send', {}, 'by', null, 'northwind/test');
 
     expect(out.status).toBe('refused');
     expect(out.error).toContain('deny list');

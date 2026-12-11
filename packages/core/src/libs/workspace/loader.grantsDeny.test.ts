@@ -93,6 +93,13 @@ describe('deny entries are checked when the workspace loads', () => {
     expect(loaded.manifest.defaults?.grants?.deny).toEqual(['gmail.send', 'send_email', 'org.change.hire_agent', 'git.merge', 'browser']);
   });
 
+  it('loads an emptied list, `deny: []` or `grants: {}`, as denying nothing', () => {
+    const empty = loadWorkspace(workspace({ defaults: '  grants:\n    deny: []\n', harness: '  grants: {}\n' }));
+
+    expect(empty.manifest.defaults?.grants?.deny).toEqual([]);
+    expect(empty.agents[0]!.harness.grants?.deny).toEqual([]);
+  });
+
   it('loads a workspace that writes no grants, with no warning about one', () => {
     const loaded = loadWorkspace(workspace({}));
 

@@ -1270,7 +1270,9 @@ async function applyWorkspaceLeadConfig(
   const learningEagerness = loaded.manifest.defaults?.learningEagerness ?? null;
   // The workspace's grants deny list (`libs/actions/denyList.ts`), declarative
   // like the rest: omitted clears the column, which denies nothing.
-  const grantsDeny = loaded.manifest.defaults?.grants?.deny ?? null;
+  // An emptied list is stored as no list: denying nothing is the same as never writing `grants`.
+  const writtenDeny = loaded.manifest.defaults?.grants?.deny ?? [];
+  const grantsDeny = writtenDeny.length > 0 ? writtenDeny : null;
   // Which decisions Jev may make (ADR 0007); omitted clears the column, which is none.
   const jev = loaded.manifest.defaults?.jev ?? null;
   // The weekly org review's settings, declarative like the rest: the authored

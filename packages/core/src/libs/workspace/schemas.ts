@@ -35,11 +35,12 @@ export const AgentSkillSlugSchema = SlugSchema.superRefine((slug, ctx) => {
  * A grants deny list: entries naming actions that may not run
  * (`libs/actions/denyList.ts`, docs/guides/permissions.md). Strict, so a
  * misspelled key inside `grants` is an error rather than a list silently
- * ignored. Apply checks each entry against the registry and the workspace's
- * MCP sources (`denyEntryProblems`).
+ * ignored. An empty list, or `grants: {}`, denies nothing, the same as no
+ * `grants` at all. Apply checks each entry against the registry and the
+ * workspace's MCP sources (`denyEntryProblems`).
  */
 export const GrantsSchema = z.object({
-  deny: z.array(z.string().trim().min(1)).min(1),
+  deny: z.array(z.string().trim().min(1)).default([]),
 }).strict();
 
 /**

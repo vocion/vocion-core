@@ -76,6 +76,18 @@ describe('workspace apply: grants deny lists', () => {
     expect(await loadDenyLists(ORG, 'support-lead')).toEqual({ workspace: [], agent: [], agentSlug: 'support-lead' });
   });
 
+  it('applies an emptied list, `deny: []`, and stores it as no list', async () => {
+    await apply({ workspace: ['gmail'] });
+    const result = await apply({ workspace: [], agent: [] });
+
+    expect(result.errors).toEqual([]);
+
+    const [row] = await db.select({ grantsDeny: projectSchema.grantsDeny }).from(projectSchema).where(eq(projectSchema.id, ORG));
+
+    expect(row!.grantsDeny).toBeNull();
+    expect(await loadDenyLists(ORG, 'support-lead')).toEqual({ workspace: [], agent: [], agentSlug: 'support-lead' });
+  });
+
   it('replaces the workspace list rather than adding to it', async () => {
     await apply({ workspace: ['gmail'] });
     await apply({ workspace: ['browser'] });
