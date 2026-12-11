@@ -289,8 +289,12 @@ class Runner {
     if ('do' in st) {
       const input = compact(fill(st.input ?? {}, this.scope)) as Record<string, Value>;
       const by = st.by ? String(fill(st.by, this.scope)) : `workflow:${this.flow.name}`;
-      const agentSlug = flowAgentSlug(this.flow, this.scope);
-      const out = await this.ctx.step(this.name('do'), () => this.effects.runAction(this.orgId, st.do, input, by, agentSlug));
+      const agent = flowAgentOf(this.flow, this.scope);
+      // A named agent that fills to no slug refuses the step: run as `agent:workflow`
+      // instead, it would skip that agent's deny list without a word.
+      const out = agent.refusal
+        ? { status: 'refused', result: null, error: agent.refusal }
+        : await this.ctx.step(this.name('do'), () => this.effects.runAction(this.orgId, st.do, input, by, agent.slug));
       if (st.as) {
         this.scope.vars[st.as] = out;
       }
@@ -401,18 +405,27 @@ export async function runFlow(ctx: DurableContext, run: FlowRunInput, effects: F
   return { stage: signal && typeof signal === 'object' ? signal.end : 'done' };
 }
 
+/** The agent a flow's step runs as: a slug, none (null), or why the step may not run. */
+type FlowAgent = { slug: string | null; refusal: string | null };
+
 /**
- * The agent a flow works for, its template filled from the run's scope; null
- * when the flow names none or its template fills to nothing a slug can be.
+ * The agent a flow works for, its template filled from the run's scope. A
+ * flow that names none runs as `agent:workflow`; one whose template fills to
+ * nothing a slug can be gets a refusal, since running it would drop that
+ * agent's deny list.
  * @param flow - The flow.
  * @param scope - The run's input and variables.
  */
-function flowAgentSlug(flow: Flow, scope: Scope): string | null {
+function flowAgentOf(flow: Flow, scope: Scope): FlowAgent {
   if (!flow.agent) {
-    return null;
+    return { slug: null, refusal: null };
   }
   const filled = String(fill(flow.agent, scope) ?? '').trim();
-  return /^[\w-]+$/.test(filled) ? filled : null;
+  if (/^[\w-]+$/.test(filled)) {
+    return { slug: filled, refusal: null };
+  }
+  const got = filled ? `"${filled.slice(0, 80)}"` : 'nothing';
+  return { slug: null, refusal: `Not run: the flow works for the agent "${flow.agent}", which filled to ${got}, not an agent's slug. Running it anyway would skip that agent's deny list.` };
 }
 
 /**
@@ -426,6 +439,11 @@ export const productionFlowEffects: FlowEffects = {
   async runAction(orgId, actionId, input, invokedBy, agentSlug) {
     const { proposeAction } = await import('@/services/ActionService');
     try {
+      // A slug the workspace has no agent for reads an empty agent list: refused, not run without it.
+      const { agentExists } = await import('@/services/grants/denyLists');
+      if (agentSlug && !(await agentExists(orgId, agentSlug))) {
+        return { status: 'refused', result: null, error: `Not run: the flow works for the agent "${agentSlug}", and this workspace has no agent by that name. Running it anyway would skip that agent's deny list.` };
+      }
       const res = await proposeAction({
         orgId,
         actionId,

@@ -426,6 +426,19 @@ async function stampDefaultRelease(orgId: string, runId: number, reason: string,
 }
 
 /**
+ * A deny-list refusal from `executeAction`, kept as its reason so the clock
+ * settles instead of retrying a run that cannot go ahead until a person
+ * changes the list. Any other error is thrown on.
+ * @param err - What `executeAction` threw.
+ */
+function refusedByDenyList(err: unknown): { denied: string } {
+  if ((err as { code?: unknown })?.code === 'FORBIDDEN') {
+    return { denied: (err as Error).message };
+  }
+  throw err;
+}
+
+/**
  * Carry the default out. Returns null when it applied, or the reason it
  * could not — which the caller records and escalates; the decision is never
  * left half-decided without saying so.
@@ -484,7 +497,11 @@ async function applyDefault(row: DecisionClock, subject: Subject, verdict: Defau
     await rejectAction(subject.run.id, row.orgId, `Declined by default at its deadline (${when} UTC): ${verdict.reason}.`, { reviewedBy: DEFAULT_DECIDER });
     return { applied: true, problem: null };
   }
-  const outcome = await executeAction(subject.run.id, row.orgId, { reviewedBy: DEFAULT_DECIDER });
+  const outcome = await executeAction(subject.run.id, row.orgId, { reviewedBy: DEFAULT_DECIDER }).catch(refusedByDenyList);
+  // A grants deny list refused it: the default does not release it, and it waits in Review with the reason.
+  if ('denied' in outcome) {
+    return { applied: true, problem: `not run: ${outcome.denied}` };
+  }
   // What it was proposed on changed: the default does not release it, and it waits in Review with the line.
   if (outcome.stale) {
     return { applied: true, problem: `not run, what it was proposed on changed: ${outcome.stale.line}` };

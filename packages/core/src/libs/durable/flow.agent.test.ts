@@ -14,6 +14,9 @@ vi.mock('@/libs/DB');
 const proposeAction = vi.hoisted(() => vi.fn());
 vi.mock('@/services/ActionService', () => ({ proposeAction }));
 
+const agentExists = vi.hoisted(() => vi.fn(async () => true));
+vi.mock('@/services/grants/denyLists', () => ({ agentExists }));
+
 let n = 0;
 
 /**
@@ -57,10 +60,16 @@ describe('Flow.agent reaches the action effect', () => {
     expect(await agentSlugsSeen(flow, { agent: 'support-lead' })).toEqual([null]);
   });
 
-  it('an agent value that is not a slug is not credited to anyone (no deny list is read for it)', async () => {
+  it('an agent value that is not a slug refuses the step rather than run it without that agent\'s deny list', async () => {
     const flow = FlowSchema.parse({ name: 'northwind/odd', agent: '{{input.agent}}', steps: STEPS });
 
-    expect(await agentSlugsSeen(flow, { agent: 'a b/../c' })).toEqual([null]);
+    expect(await agentSlugsSeen(flow, { agent: 'a b/../c' })).toEqual([]);
+  });
+
+  it('a templated agent that fills to nothing refuses the step too', async () => {
+    const flow = FlowSchema.parse({ name: 'northwind/missing', agent: '{{input.agent}}', steps: STEPS });
+
+    expect(await agentSlugsSeen(flow, {})).toEqual([]);
   });
 });
 
@@ -94,6 +103,16 @@ describe('productionFlowEffects.runAction credits the run', () => {
     const { principal } = proposeAction.mock.calls[0]![0];
 
     expect(principal).toMatchObject({ grants: ['*'], autonomy: 5 });
+  });
+
+  it('refuses a slug the workspace has no agent for, without proposing anything', async () => {
+    agentExists.mockResolvedValueOnce(false);
+
+    const out = await productionFlowEffects.runAction('org_flow_agent', 'northwind.record', {}, 'by', 'support-lad');
+
+    expect(out.status).toBe('refused');
+    expect(out.error).toContain('no agent by that name');
+    expect(proposeAction).not.toHaveBeenCalled();
   });
 
   it('reports a deny-list refusal as a refused step carrying the sentence', async () => {

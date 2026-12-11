@@ -49,7 +49,7 @@ Use the workspace list only for actions no agent should ever have, because it al
 
 ## Why missions and workflows have no list
 
-A mission or workflow acts through an agent, so that agent's list applies. A workflow with no agent uses the workspace list. This keeps it to one list per actor, so there is no third place to look when something is refused.
+A mission or workflow acts through an agent, so that agent's list applies. A workflow with no agent uses the workspace list. A workflow whose `agent:` fills to something that is not an agent's slug, or names an agent the workspace does not have, refuses its steps rather than run them without that agent's list. This keeps it to one list per actor, so there is no third place to look when something is refused.
 
 ## Which lists are checked where
 

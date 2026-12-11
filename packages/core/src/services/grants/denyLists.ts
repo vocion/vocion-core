@@ -60,6 +60,22 @@ async function loadAgentDenyList(orgId: string, agentSlug: string): Promise<stri
 }
 
 /**
+ * Whether the workspace has this agent. A durable flow that names its agent
+ * asks before a step runs as it: a slug with no agent row reads an empty
+ * agent list, so the step would run with none of that agent's denies.
+ * @param orgId - The workspace.
+ * @param agentSlug - The agent.
+ */
+export async function agentExists(orgId: string, agentSlug: string): Promise<boolean> {
+  const [row] = await db
+    .select({ slug: agentSchema.slug })
+    .from(agentSchema)
+    .where(and(eq(agentSchema.orgId, orgId), eq(agentSchema.slug, agentSlug)))
+    .limit(1);
+  return Boolean(row);
+}
+
+/**
  * The two lists for a check in this workspace by this agent. With no agent
  * (an API token, a person in Review, a workflow with no agent) only the
  * workspace's list applies.
