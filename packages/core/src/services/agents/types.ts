@@ -600,8 +600,6 @@ export type RuntimeContext = {
     promptCache?: boolean;
     /** Run the zero-card backstop pass after turns that emit no recommend_action (see workspace schema doc). */
     recommendActionBackstop?: boolean;
-    /** The only actions this agent may offer as cards; unset offers every action. See `libs/actions/offeredCards.ts`. */
-    recommendActions?: string[];
     /** Action kinds this agent earns trust for on its own ledger (`<kind>.<agent-slug>`); see the workspace schema. */
     ownLedger?: string[];
   };

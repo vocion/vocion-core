@@ -1152,8 +1152,6 @@ export const agentSchema = pgTable(
       legworkModel?: 'fast' | 'main';
       /** Whether calls that read tool results think: off (default) or as the agent always does (`services/agents/effort.ts`). */
       legworkThinking?: 'off' | 'agent';
-      /** The only actions this agent may offer as cards; unset offers every action (`libs/actions/offeredCards.ts`). */
-      recommendActions?: string[];
     }>().default({}).notNull(),
     /**
      * agentcore provider only: ARN of the provisioned AgentCore harness.

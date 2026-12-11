@@ -44,7 +44,6 @@ import type { AgentEvent, RuntimeContext } from './types';
 import type { Action } from '@/libs/actions/types';
 import type { ModelRole } from '@/libs/llm';
 import { actionConnectionGuidance, actionInSourceScope } from '@/libs/actions/availability';
-import { notOfferedRefusal, offeredCardActions, offersCardFor } from '@/libs/actions/offeredCards';
 import { repairActionInput } from '@/libs/actions/repairInput';
 import { appBaseUrl } from '@/libs/links';
 
@@ -545,11 +544,6 @@ ${deps.actionCatalog()}${rules ? `\n\nThe agent's own rules, for what counts as 
 /**
  * The pass wired to the product: the org's models, the registry, the budget,
  * the tool_call ledger and Langfuse.
- *
- * An agent that lists its cards (`harness.recommendActions`) gets only those
- * from this pass too: the list pass is shown only them, and `precheck` refuses
- * any other id. This pass writes its cards without calling recommend_action,
- * so the tool's own refusal never reaches it (`libs/actions/offeredCards.ts`).
  * @param opts - The turn.
  * @param opts.ctx - The turn's runtime context (org, conversation, trace, emit).
  * @param opts.orgId - Tenant.
@@ -573,20 +567,16 @@ export async function realCardBackstopDeps(opts: { ctx: RuntimeContext; orgId: s
   // own; charged through `chargeModelCall`, never through the trace hook.
   const { handler } = createLangfuseCallback({ feature: FEATURES.CHAT_CARDS, slug: opts.agentSlug, orgId: opts.orgId, userId: opts.userId ?? 'system', metadata: { parentTraceId: opts.ctx.traceId ?? null, conversationId: opts.ctx.conversationId ?? null } });
   const ctx = { ...opts.ctx, orgId: opts.ctx.orgId ?? opts.orgId, agentSlug: opts.ctx.agentSlug ?? opts.agentSlug, emit: opts.emit } as RuntimeContext;
-  const offered = offeredCardActions(ctx.harnessConfig);
   return {
     listModel: () => buildChatModelForOrg('classifier', opts.orgId, { temperature: 0, streaming: false, maxTokens: 600 }),
     cardModel: () => buildChatModelForOrg('extractor', opts.orgId, { temperature: 0, streaming: false, maxTokens: 2_000 }),
     tool: actionIds => recommendActionTool(ctx, { actionIds }),
-    actionCatalog: () => registry.listActions().filter(a => actionInSourceScope(a, ctx) && offersCardFor(offered, a.id)).map(a => `${a.id} — ${a.description.split(/(?<=\.)\s/)[0]!.slice(0, 160)}`).join('\n'),
+    actionCatalog: () => registry.listActions().filter(a => actionInSourceScope(a, ctx)).map(a => `${a.id} — ${a.description.split(/(?<=\.)\s/)[0]!.slice(0, 160)}`).join('\n'),
     hasAction: (id) => {
       const action = id ? registry.getAction(id) : undefined;
-      return !!action && actionInSourceScope(action, ctx) && offersCardFor(offered, action.id);
+      return !!action && actionInSourceScope(action, ctx);
     },
     precheck: async (actionId, input) => {
-      if (offered && !offersCardFor(offered, actionId)) {
-        return notOfferedRefusal(offered, actionId);
-      }
       const action = registry.getAction(actionId);
       if (!action) {
         return `no registered action "${actionId}"`;
@@ -617,11 +607,6 @@ export async function realCardBackstopDeps(opts: { ctx: RuntimeContext; orgId: s
       return action ? repairCardInput(action, input, label, appBaseUrl()) : { input, repaired: [] };
     },
     filingTool: (objectType) => {
-      // A filing card this agent may not offer is not typed and never drafted:
-      // a refused filing would otherwise go up as a "Draft needed" card.
-      if (!offersCardFor(offered, FILE_ACTION)) {
-        return undefined;
-      }
       const spec = (ctx.filingTypes ?? []).find(t => t.slug === objectType && (ctx.objectTypeSlugs ?? []).includes(t.slug));
       if (!spec) {
         return undefined;

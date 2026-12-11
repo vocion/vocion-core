@@ -1472,21 +1472,6 @@ export const AgentManifestSchema = z.object({
      */
     recommendActionBackstop: z.boolean().optional(),
     /**
-     * The actions this agent may offer as cards, by action id
-     * (`recommendActions: [zendesk.create_ticket]`). Unset, an agent offers
-     * every action in its source scope, as before this field existed; set,
-     * recommend_action describes only these and refuses any other id, in
-     * process and from the agent runtime container alike, and the zero-card
-     * backstop writes only these. A former id of a renamed action still
-     * matches. Covers recommend_action and the backstop, not propose_action
-     * and not a purpose-built tool that offers its own fixed card. To offer
-     * no cards at all, exclude the tool (`excludeTools: [recommend_action]`),
-     * which is why the list cannot be empty. Optional rather than defaulted
-     * so agents applied before it exist keep every card they offer today.
-     * See `libs/actions/offeredCards.ts`.
-     */
-    recommendActions: z.array(z.string().min(1)).min(1).optional(),
-    /**
      * How many times one turn may go on while it is making progress — each
      * pass making calls it has not made before — when it has not answered
      * yet or ended on a promise (Chris, 2026-09-29: "if we are making real
