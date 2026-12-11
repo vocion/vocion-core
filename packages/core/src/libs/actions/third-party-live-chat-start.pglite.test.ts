@@ -20,6 +20,7 @@ import {
   isRetryableThirdPartyLiveChatStartFailure,
   startThirdPartyLiveChatForTap,
   THIRD_PARTY_LIVE_CHAT_UNAVAILABLE_SENTENCE,
+  thirdPartyLiveChatCodeOf,
   thirdPartyLiveChatStartAction,
   thirdPartyLiveChatStartFailureKind,
 } from './third-party-live-chat-start';
@@ -193,6 +194,17 @@ describe('a tap on Chat with a rep', () => {
   });
 });
 
+describe('a tap that cannot open a chat', () => {
+  it('refuses a tap from no conversation, and a conversation whose only message from the person is blank', async () => {
+    const orgId = await workspace();
+    const blank = await conversationWith(orgId, [['user', '   \n ']]);
+
+    await expect(startThirdPartyLiveChatForTap({ orgId, caller: CALLER, runId: 1 } as ActionContext, deps(zendesk()))).rejects.toThrow(/needs the conversation the tap came from/);
+    await expect(startThirdPartyLiveChatForTap(tapContext(orgId, blank), deps(zendesk()))).rejects.toThrow(/has none from them/);
+    expect(await chatsOf(orgId)).toHaveLength(0);
+  });
+});
+
 describe('whether the card can be tapped at all', () => {
   it('refuses the tap with one plain sentence when the workspace has third-party live chat off, and lets it through when on', async () => {
     const off = await workspace({ config: { thirdPartyLiveChat: { enabled: false } } });
@@ -287,6 +299,20 @@ describe('a Chat with a rep run never waits for a person', () => {
 });
 
 describe('how a failed run is read', () => {
+  it('wires the readers onto the action, so a failed run is read by them, and marks it as reaching outside Vocion', () => {
+    const unreachable = 'third_party_live_chat.start [PROVIDER_UNAVAILABLE] The support desk could not be reached.';
+
+    expect(thirdPartyLiveChatStartAction.retryableFailure?.(unreachable)).toBe(true);
+    expect(thirdPartyLiveChatStartAction.failureKind?.(unreachable)).toBe('unavailable');
+    expect(thirdPartyLiveChatStartAction.external).toBe(true);
+  });
+
+  it('reads a code only from an error this action wrote, not from an unrelated one with a bracket in it', () => {
+    expect(thirdPartyLiveChatCodeOf('third_party_live_chat.start [PROVIDER_REFUSED] The support desk would not open the chat.')).toBe('PROVIDER_REFUSED');
+    expect(thirdPartyLiveChatCodeOf('an unrelated failure from somewhere else [PROVIDER_UNAVAILABLE] and more')).toBeNull();
+    expect(thirdPartyLiveChatCodeOf('third_party_live_chat.start [PROVIDER_UNAVAILABLE no closing bracket')).toBeNull();
+  });
+
   it('lets Try again run at once only when the desk was busy or another start was underway', () => {
     expect(isRetryableThirdPartyLiveChatStartFailure('third_party_live_chat.start [PROVIDER_UNAVAILABLE] The support desk could not be reached.')).toBe(true);
     expect(isRetryableThirdPartyLiveChatStartFailure('third_party_live_chat.start [START_IN_PROGRESS] Another start was underway.')).toBe(true);

@@ -31,6 +31,7 @@ import {
   RELEASE,
   repReply,
   row,
+  setSourceConfig,
   settleEveryChat,
   START,
   USERS,
@@ -143,6 +144,18 @@ async function endChatsThenTransact(orgId: string, realTransaction: typeof db.tr
   return realTransaction(work);
 }
 
+/**
+ * Hook for {@link depsWithHook}: the person ends the workspace's open chat just as the hand-off call goes out.
+ * @param orgId - The workspace.
+ * @param path - The request's pathname.
+ */
+async function endOnPass(orgId: string, path: string): Promise<void> {
+  if (path === PASS) {
+    const [open] = await db.select().from(thirdPartyLiveChatSchema).where(eq(thirdPartyLiveChatSchema.orgId, orgId));
+    await endChat(open!.id, 'user', new Date(START));
+  }
+}
+
 describe('startThirdPartyLiveChat', () => {
   it('posts the first message before passing the conversation to Agent Workspace, which lets go of an empty one, and tags the ticket with the chat', async () => {
     const orgId = await workspace();
@@ -238,6 +251,7 @@ describe('startThirdPartyLiveChat', () => {
     ]);
 
     expect(a.chat.chatId).toBe(b.chat.chatId);
+    expect([a.created, b.created].sort()).toEqual([false, true]);
     expect(fake.sentTo(CONVERSATIONS)).toHaveLength(1);
   });
 
@@ -251,6 +265,7 @@ describe('startThirdPartyLiveChat', () => {
     ]);
 
     expect(a.chat.chatId).toBe(b.chat.chatId);
+    expect([a.created, b.created].sort()).toEqual([false, true]);
     expect(fake.sentTo(CONVERSATIONS)).toHaveLength(1);
   });
 
@@ -269,6 +284,40 @@ describe('startThirdPartyLiveChat', () => {
     expect([againInFirst.created, againInFirst.chat.chatId]).toEqual([false, first.chat.chatId]);
     expect([againOverRest.created, againOverRest.chat.chatId]).toEqual([false, rest.chat.chatId]);
     expect(fake.sentTo(CONVERSATIONS)).toHaveLength(3);
+  });
+
+  it('returns a connected chat, as it does a waiting one, for a second start in its conversation and over REST', async () => {
+    const orgId = await workspace();
+    const fake = zendesk();
+    const inConversation = await startThirdPartyLiveChat({ orgId, caller: CALLER, idempotencyKey: 'conn-101', message: FIRST_MESSAGE, conversationId: 101 }, deps(fake));
+    const overRest = await startThirdPartyLiveChat({ orgId, caller: CALLER, idempotencyKey: 'conn-rest', message: FIRST_MESSAGE }, deps(fake));
+    await db.update(thirdPartyLiveChatSchema).set({ state: 'connected' }).where(eq(thirdPartyLiveChatSchema.orgId, orgId));
+
+    const againInConversation = await startThirdPartyLiveChat({ orgId, caller: CALLER, idempotencyKey: 'conn-101-again', message: FIRST_MESSAGE, conversationId: 101 }, deps(fake));
+    const againOverRest = await startThirdPartyLiveChat({ orgId, caller: CALLER, idempotencyKey: 'conn-rest-again', message: FIRST_MESSAGE }, deps(fake));
+
+    expect([againInConversation.created, againInConversation.chat.chatId, againInConversation.chat.state]).toEqual([false, inConversation.chat.chatId, 'connected']);
+    expect([againOverRest.created, againOverRest.chat.chatId, againOverRest.chat.state]).toEqual([false, overRest.chat.chatId, 'connected']);
+  });
+
+  it('answers a repeated start with the chat it opened even after the workspace turned third-party live chat off', async () => {
+    const orgId = await workspace();
+    const fake = zendesk();
+    const first = await startThirdPartyLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(fake));
+    await setSourceConfig(orgId, 'zendesk', { thirdPartyLiveChat: { enabled: false } });
+
+    const repeat = await startThirdPartyLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(fake));
+
+    expect([repeat.created, repeat.chat.chatId]).toEqual([false, first.chat.chatId]);
+  });
+
+  it('leaves a chat the person ended while the desk was refusing it as ended, never overwriting it with failed', async () => {
+    const orgId = await workspace();
+    const refusing = zendesk({ [PASS]: [{ status: 400, body: { errors: [{ code: 'bad_request', title: 'No such integration' }] } }] });
+
+    const failure = await startThirdPartyLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, depsWithHook(deps(refusing), refusing, path => endOnPass(orgId, path))).catch(err => err);
+
+    expect(await row(failure.chatId)).toMatchObject({ state: 'ended', endedReason: 'user' });
   });
 
   it('never hands one person another person\'s open chat or their idempotency key, in a conversation or over REST', async () => {
