@@ -131,10 +131,13 @@ describe('migration 0241', () => {
 
   it('runs again on a database it already changed without an error, and changes nothing (CONVENTIONS.md, section 3)', async () => {
     const before = await rowsOf(`select id, state, conversation_id from third_party_live_chat order by id`);
+    // An admin changed the new key after the first run; a rerun must not copy the stale liveChat over it.
+    await rowsOf(`update knowledge_source set config_json = jsonb_set(config_json, '{thirdPartyLiveChat,idleMinutes}', '30') where slug = 'desk'`);
 
     await runTarget();
 
     expect(await rowsOf(`select id, state, conversation_id from third_party_live_chat order by id`)).toEqual(before);
+    expect(await rowsOf(`select config_json -> 'thirdPartyLiveChat' as settings from knowledge_source where slug = 'desk'`)).toEqual([{ settings: { enabled: true, idleMinutes: 30 } }]);
     expect(await rowsOf(`select indexname from pg_indexes where tablename = 'third_party_live_chat' and indexname like '%open%' order by indexname`)).toEqual([
       { indexname: 'third_party_live_chat_open_conversation_uq' },
       { indexname: 'third_party_live_chat_open_rest_uq' },
