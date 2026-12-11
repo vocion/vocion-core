@@ -152,6 +152,14 @@ describe('blockedByDenyLists and denialSentence', () => {
     expect(blocked.some(item => item.what === 'org.change.retire_agent')).toBe(false);
   });
 
+  it('lists a kind of change blocked through the action it runs inside itself', () => {
+    const blocked = blockedByDenyLists(lists(['team.hire_agent']));
+    const hire = blocked.find(item => item.what === 'org.change.hire_agent');
+
+    expect(hire?.match.entry).toBe('team.hire_agent');
+    expect(blocked.some(item => item.what === 'org.change.retire_agent')).toBe(false);
+  });
+
   it('blocks nothing for empty lists', () => {
     expect(blockedByDenyLists(NO_DENY_LISTS)).toEqual([]);
   });

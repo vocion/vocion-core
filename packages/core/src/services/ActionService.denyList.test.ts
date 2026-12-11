@@ -140,6 +140,16 @@ describe('propose', () => {
     expect(out.status).toBe('done');
   });
 
+  it('a flow with no agent (agent:workflow, actingAgent null) is not read as an agent slugged workflow', async () => {
+    await setLists(null);
+    await db.insert(agentSchema).values({ orgId: ORG, slug: 'workflow', name: 'workflow', systemPrompt: 'Be useful.', harnessConfig: { grants: { deny: ['test.denyable'] } } } as never);
+    const flow: Principal = { kind: 'agent', id: 'agent:workflow', grants: ['*'], autonomy: 5, scope: { orgId: ORG } } as Principal;
+    const asFlow = (actingAgent?: null) => proposeAction({ orgId: ORG, actionId: 'test.denyable', input: { value: 'hello' }, principal: flow, invokedBy: 'workflow:northwind/none', internal: true, ...(actingAgent === null ? { actingAgent } : {}) });
+
+    await expect(asFlow(null)).resolves.toMatchObject({ runId: expect.any(Number) });
+    await expect(asFlow()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
   it('refuses an org.change of the denied kind only (org.change.hire_agent)', async () => {
     await setLists(['org.change.hire_agent']);
 

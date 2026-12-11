@@ -84,35 +84,27 @@ export function denySubjectsFor(action: Action, input: Record<string, unknown> |
       subjects.add(`${MCP_ENTRY_PREFIX}${sourceSlug}`);
     }
   }
-  for (const innerId of innerActionIdsOf(action, input)) {
-    const inner = getAction(innerId);
-    if (!inner) {
-      continue;
-    }
-    for (const name of namesOf(inner)) {
-      subjects.add(name);
-    }
+  for (const name of innerActionNames(action, policyKey)) {
+    subjects.add(name);
   }
   return subjects;
 }
 
 /**
- * The inner action ids an action declares for this input; none when it
- * declares none, or when its hook throws on an input it did not expect (the
- * input is checked against the action's schema before the run anyway).
+ * The names (ids, former ids, services, grant words) of the actions this one
+ * runs inside itself for a policy key (`Action.innerActionIds`).
  * @param action - The registered action.
- * @param input - The run's input.
+ * @param policyKey - The run's policy key, or the action's own id.
  */
-function innerActionIdsOf(action: Action, input: Record<string, unknown> | null | undefined): readonly string[] {
-  if (!action.innerActionIds) {
-    return [];
+function innerActionNames(action: Action, policyKey: string): string[] {
+  const names: string[] = [];
+  for (const innerId of action.innerActionIds?.[policyKey] ?? []) {
+    const inner = getAction(innerId);
+    if (inner) {
+      names.push(...namesOf(inner));
+    }
   }
-  try {
-    return action.innerActionIds(input ?? {});
-  } catch (error) {
-    console.warn('deny list: an action\'s inner action ids could not be read from this input', { actionId: action.id, error: error instanceof Error ? error.message : String(error) });
-    return [];
-  }
+  return names;
 }
 
 /**
@@ -219,7 +211,8 @@ export function blockedByDenyLists(lists: DenyLists): BlockedItem[] {
       continue;
     }
     for (const key of action.policyKeys ?? []) {
-      const byKey = firstDeniedSubject(new Set([key]), lists);
+      // A kind is blocked by its own key or by an action it runs inside itself.
+      const byKey = firstDeniedSubject(new Set([key, ...innerActionNames(action, key)]), lists);
       if (byKey) {
         blocked.push({ what: key, match: byKey });
       }

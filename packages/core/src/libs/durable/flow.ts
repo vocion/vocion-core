@@ -93,9 +93,8 @@ export const FlowSchema = z.object({
    * The agent this flow works for (a slug, or a template such as
    * `{{input.agent}}`). Its `do` steps then run as that agent, so the agent's
    * grants deny list applies to them and their proposals are credited to it
-   * (`agent:<slug>`). Without one they run as `workflow:<flow name>`, which
-   * names no agent, so only the workspace's deny list applies
-   * (`libs/actions/denyList.ts`).
+   * (`agent:<slug>`). Without one they run as `agent:workflow` and only the
+   * workspace's deny list applies (`libs/actions/denyList.ts`).
    */
   agent: z.string().min(1).optional(),
   steps: z.array(Step),
@@ -104,8 +103,8 @@ export type Flow = z.infer<typeof FlowSchema>;
 
 /** What a flow does in the world, injected in tests. */
 export type FlowEffects = {
-  /** `agentSlug` is the agent the flow works for (`Flow.agent`), null when it names none; `flowName` names the flow. */
-  runAction: (orgId: string, actionId: string, input: Record<string, Value>, invokedBy: string, agentSlug: string | null, flowName: string) => Promise<{ status: string; result: Record<string, Value> | null; error: string | null }>;
+  /** `agentSlug` is the agent the flow works for (`Flow.agent`), null when it names none. */
+  runAction: (orgId: string, actionId: string, input: Record<string, Value>, invokedBy: string, agentSlug: string | null) => Promise<{ status: string; result: Record<string, Value> | null; error: string | null }>;
   /** Write a record's own status for a transition (`services/objects/statusField.markStatus`). */
   markRecord?: (orgId: string, recordId: number, transition: string, line: string) => Promise<void>;
 };
@@ -295,7 +294,7 @@ class Runner {
       // instead, it would skip that agent's deny list without a word.
       const out = agent.refusal
         ? { status: 'refused', result: null, error: agent.refusal }
-        : await this.ctx.step(this.name('do'), () => this.effects.runAction(this.orgId, st.do, input, by, agent.slug, this.flow.name));
+        : await this.ctx.step(this.name('do'), () => this.effects.runAction(this.orgId, st.do, input, by, agent.slug));
       if (st.as) {
         this.scope.vars[st.as] = out;
       }
@@ -411,7 +410,7 @@ type FlowAgent = { slug: string | null; refusal: string | null };
 
 /**
  * The agent a flow works for, its template filled from the run's scope. A
- * flow that names none runs as itself; one whose template fills to
+ * flow that names none runs as `agent:workflow`; one whose template fills to
  * nothing a slug can be gets a refusal, since running it would drop that
  * agent's deny list.
  * @param flow - The flow.
@@ -433,14 +432,13 @@ function flowAgentOf(flow: Flow, scope: Scope): FlowAgent {
  * Actions run through ActionService and its trust ladder. A flow that names
  * its agent runs as that agent (`agent:<slug>`), so the agent's deny list
  * applies and its proposals are credited to it; one that names none runs as
- * `workflow:<flow name>`, the form the workflow engine uses for a workflow
- * with no agent (`services/workflows/actionSteps.ts`). It names no agent, so
- * only the workspace's list applies, even where an agent is slugged
- * `workflow`. Both keep the flow's own autonomy and grants: only who acts
- * changes, never what a flow may do on its own.
+ * `agent:workflow`, as it always has. Either way the deny check is told the
+ * acting agent outright (`actingAgent`), so `agent:workflow` is never read as
+ * an agent slugged `workflow`. Both keep the flow's own autonomy and grants:
+ * only who acts changes, never what a flow may do on its own.
  */
 export const productionFlowEffects: FlowEffects = {
-  async runAction(orgId, actionId, input, invokedBy, agentSlug, flowName) {
+  async runAction(orgId, actionId, input, invokedBy, agentSlug) {
     const { proposeAction } = await import('@/services/ActionService');
     try {
       // A slug the workspace has no agent for reads an empty agent list: refused, not run without it.
@@ -452,9 +450,11 @@ export const productionFlowEffects: FlowEffects = {
         orgId,
         actionId,
         input,
-        principal: { kind: 'agent', id: agentSlug ? `agent:${agentSlug}` : `workflow:${flowName}`, scope: { orgId }, grants: ['*'], autonomy: 5 },
+        principal: { kind: 'agent', id: agentSlug ? `agent:${agentSlug}` : 'agent:workflow', scope: { orgId }, grants: ['*'], autonomy: 5 },
         invokedBy,
         internal: true,
+        // The deny check's acting agent, said outright: none for a flow with no agent.
+        actingAgent: agentSlug,
         // Named on the run, so approving or undoing it later reads the same
         // agent's deny list (`ActionService` reads `proposal.agentSlug`).
         ...(agentSlug ? { proposal: { agentSlug, suggestedDecision: null, suggestedDecisionReason: null } } : {}),

@@ -749,14 +749,17 @@ export type Action<S extends z.ZodType = z.ZodType> = {
    */
   policyKeys?: readonly string[];
   /**
-   * The ids of other registered actions this one runs inside itself for this
-   * input: `org.change` runs `team.hire_agent` for a hire. The grants deny
-   * check covers them before this action runs or is undone, so denying the
-   * inner action blocks the outer one too (`libs/actions/denyList.ts`). An
-   * action that calls another action's `execute` or `undo` must list it here;
-   * the guard test `actionExecuteGuard.test.ts` keeps that list short.
+   * Other registered actions this one runs inside its own `execute` or
+   * `undo`, keyed by the run's policy key (`policyKeyForRun`; an action with
+   * no derived keys uses its own id): `org.change` runs `team.hire_agent` for
+   * `org.change.hire_agent`. The grants deny check covers them before this
+   * action runs or is undone, so denying the inner action blocks the outer one
+   * too, and workspace:check lists the outer key as blocked
+   * (`libs/actions/denyList.ts`). An action that calls another action's
+   * `execute` or `undo` must list it here; the guard test
+   * `actionExecuteGuard.test.ts` keeps that list short.
    */
-  innerActionIds?: (input: z.infer<S>) => readonly string[];
+  innerActionIds?: Readonly<Record<string, readonly string[]>>;
   /**
    * Whether a rule on THIS action's bare id governs a derived key that has
    * no rule of its own. Opt-in, because the two families want opposite

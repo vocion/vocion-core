@@ -496,6 +496,13 @@ async function proposeActionInTurn(input: {
    * never for an action on the never-auto list (`isNeverAuto`).
    */
   approvedByTap?: boolean;
+  /**
+   * The agent whose grants deny list applies, said outright when the
+   * principal's id does not say it: a durable flow with no agent proposes as
+   * `agent:workflow`, which is the flow engine and not an agent, so it passes
+   * null. Absent: the agent principal, else `proposal.agentSlug`.
+   */
+  actingAgent?: string | null;
 }): Promise<ProposeResult> {
   const action = getAction(input.actionId);
   let storedProposal = withOrigin(proposalForStorage(input.proposal), input.origin);
@@ -545,7 +552,8 @@ async function proposeActionInTurn(input: {
   // The grants deny list is read with the parsed input, so an entry naming
   // one kind of change (`org.change.hire_agent`) or one MCP server refuses
   // that filing before it becomes a card (`libs/actions/denyList.ts`).
-  const denied = await denialFor(input.orgId, action, parsed as Record<string, unknown>, actingAgentForProposal(input.principal, input.proposal?.agentSlug));
+  const actingAgent = input.actingAgent !== undefined ? input.actingAgent : actingAgentForProposal(input.principal, input.proposal?.agentSlug);
+  const denied = await denialFor(input.orgId, action, parsed as Record<string, unknown>, actingAgent);
   let decision;
   try {
     decision = enforce(
