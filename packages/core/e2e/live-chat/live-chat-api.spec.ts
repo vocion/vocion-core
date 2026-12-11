@@ -11,7 +11,10 @@ import { expect, test } from '@playwright/test';
  * chat too (and Vocion's own release coming back does not); a solved ticket
  * reported by a Zendesk Support trigger to the desk-rules webhook ends one; a
  * start with no first message is refused; a delivery without the secret
- * changes nothing.
+ * changes nothing; and the agent puts up the "Chat with a rep" card
+ * (`live_chat.start`) in an MCP `ask_workspace` turn, and a tap on it over
+ * `run_workspace_card` opens the tapping person's chat with their latest
+ * message, which then goes on over the same API.
  *
  * Everything on our side is real: the routes, the token check, the vault that
  * holds the source's credential, the webhook secret check, the chat rows. The
@@ -20,7 +23,11 @@ import { expect, test } from '@playwright/test';
  * `VOCION_LIVE_CHAT_SCRIPT=e2e/live-chat/scripts/live-chat.json`, and the
  * project is defined only then. The scripted desk names the conversation for
  * chat 12 `scripted-conversation-12`, which is how a delivery here names a
- * chat.
+ * chat. The agent is the scripted model (`libs/llm/scripted.ts`): the server
+ * also runs with `VOCION_LLM_PROVIDER=scripted` and
+ * `VOCION_LLM_SCRIPT=e2e/live-chat/scripts/model.json`, whose one line puts up
+ * the card when the person asks to talk to someone; `npm run e2e:live-chat`
+ * sets all three.
  *
  * Uses Playwright's `request` fixture only: every assertion is on a JSON
  * answer or on the stored row (read by `support/read-live-chat.ts`).
@@ -29,6 +36,11 @@ import { expect, test } from '@playwright/test';
  */
 
 type SeedFixtures = { orgId: string; token: string };
+/** What a `run_workspace_card` tap answers. */
+type TapAnswer = { status: string; outcome: string; actionId: string; result: Record<string, unknown> | null };
+
+/** What `ask_workspace` answers, the parts this spec reads. */
+type AskAnswer = { conversationId: number; cards?: Array<{ id: string; label: string; actionId: string; input: Record<string, unknown> }> };
 
 type StoredChat = {
   state: string;
@@ -138,6 +150,28 @@ function repReply(chatId: number, id: string, text: string) {
 }
 
 /**
+ * One MCP `tools/call` over HTTP with the seeded token, its text content parsed as JSON.
+ * @param request - Playwright's request fixture.
+ * @param name - The MCP tool.
+ * @param args - Its arguments.
+ */
+async function callTool<Answer = TapAnswer>(request: APIRequestContext, name: string, args: Record<string, unknown>): Promise<Answer> {
+  const response = await request.post('/api/mcp', {
+    // Streamable HTTP requires the client to accept both.
+    headers: { ...auth(), accept: 'application/json, text/event-stream' },
+    data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+  });
+
+  expect(response.status()).toBe(200);
+
+  const body = await response.json();
+
+  expect(body.result?.isError === true, body.result?.content?.[0]?.text ?? JSON.stringify(body.error)).toBe(false);
+
+  return JSON.parse(body.result.content[0].text) as Answer;
+}
+
+/**
  * Read a chat as {@link CALLER}.
  * @param request - Playwright's request fixture.
  * @param chatId - Our chat id.
@@ -147,7 +181,7 @@ async function poll(request: APIRequestContext, chatId: number) {
 
   expect(read.status()).toBe(200);
 
-  return (await read.json()).chat as { state: string; endedReason: string | null; messages: Array<{ direction: string; body: string; status: string }> };
+  return (await read.json()).chat as { state: string; endedReason: string | null; messages: Array<{ direction: string; body: string; status: string; authorName: string | null }> };
 }
 
 test('a chat starts, takes the rep\'s webhook reply on the next poll, sends a message, and ends closed on the desk', async ({ request }) => {
@@ -220,4 +254,45 @@ test('a start with no first message is refused and opens nothing', async ({ requ
 
   expect(started.status()).toBe(400);
   expect((await started.json()).error.code).toBe('VALIDATION_FAILED');
+});
+
+test('the agent puts up Chat with a rep, a tap opens the tapping person\'s chat with their latest message, and the rep\'s named reply reaches the app over the live chat API', async ({ request }) => {
+  const first = await callTool<AskAnswer>(request, 'ask_workspace', { agent_slug: 'support-lead', message: 'My booking for Saturday did not save', end_user_cards: true });
+  const latestMessage = 'Can I talk to someone about it?';
+  const asked = await callTool<AskAnswer>(request, 'ask_workspace', { conversation_id: first.conversationId, message: latestMessage, end_user_cards: true });
+
+  // The card comes back to the app to show, with nothing for the agent to have written into it.
+  expect(asked.cards?.map(c => [c.label, c.actionId, c.input])).toEqual([['Chat with a rep', 'live_chat.start', {}]]);
+
+  const card = { conversationId: asked.conversationId, cardId: asked.cards![0]!.id, latestMessage };
+  const tap = await callTool(request, 'run_workspace_card', { conversation_id: card.conversationId, card_id: card.cardId, caller: CALLER });
+
+  expect(tap).toMatchObject({ actionId: 'live_chat.start', status: 'done', outcome: 'created' });
+  expect(tap.result).toEqual({ chatId: expect.any(Number), state: 'waiting', created: true, receipt: { text: 'Live chat opened' } });
+
+  const chatId = tap.result!.chatId as number;
+  // An app that keeps no chat id finds it again by the person and the conversation they tapped in; anyone else finds nothing there.
+  const found = await request.get(`/api/v1/live-chats?callerId=${CALLER.id}&conversationId=${card.conversationId}`, { headers: auth() });
+  const stranger = await request.get(`/api/v1/live-chats?callerId=golfer-e2e-2&conversationId=${card.conversationId}`, { headers: auth() });
+
+  expect(((await found.json()).chats as Array<{ chatId: number; state: string }>).map(c => [c.chatId, c.state])).toEqual([[chatId, 'waiting']]);
+  expect((await stranger.json()).chats).toEqual([]);
+  expect((await poll(request, chatId)).messages.map(m => [m.direction, m.body, m.status])).toEqual([['user', card.latestMessage, 'sent']]);
+
+  // One card, one run: a second tap hands back the same run with no result, so the app keeps the chat id from the first.
+  const again = await callTool(request, 'run_workspace_card', { conversation_id: card.conversationId, card_id: card.cardId, caller: CALLER });
+
+  expect(again).toMatchObject({ status: 'done', outcome: 'already_decided', result: null });
+
+  await deliver(request, WEBHOOK_SECRET, [repReply(chatId, 'zd_rep_card_1', 'Hi Robin, let me look at Saturday')]);
+  const polled = await poll(request, chatId);
+
+  expect(polled.state).toBe('connected');
+  // The rep's name comes from the reply's author on the webhook (Zendesk's displayName); the person's own message has none.
+  expect(polled.messages.map(m => [m.direction, m.body, m.authorName])).toEqual([['user', card.latestMessage, null], ['rep', 'Hi Robin, let me look at Saturday', 'Sam']]);
+
+  const ended = await request.post(`/api/v1/live-chats/${chatId}/end`, { headers: auth(), data: { callerId: CALLER.id } });
+
+  expect((await ended.json()).chat).toMatchObject({ state: 'ended', endedReason: 'user' });
+  expect(storedChat(chatId)).toMatchObject({ state: 'ended', endedReason: 'user', providerCloseOutcome: 'closed', messages: [{ direction: 'user', status: 'sent' }, { direction: 'rep', status: 'received' }] });
 });

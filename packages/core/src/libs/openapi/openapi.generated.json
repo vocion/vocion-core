@@ -3949,6 +3949,71 @@
       }
     },
     "/api/v1/live-chats": {
+      "get": {
+        "operationId": "get_live_chats",
+        "summary": "Find one end user's live chats from one conversation, so an app that keeps no chat id can show the chat in the thread it was asked for from.",
+        "tags": [
+          "live-chats"
+        ],
+        "security": [
+          {
+            "bearerToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was malformed or failed validation. Codes: `VALIDATION_FAILED`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token or session was missing or invalid. Codes: `UNAUTHORIZED`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Find one end user's live chats from one conversation, so an app that keeps\nno chat id can show the chat in the thread it was asked for from. A chat\nrecords its conversation when the person opens it by tapping Chat with a\nrep (`live_chat.start`) there; one started with `POST /api/v1/live-chats`\nhas none, so it is never listed here and is read by its id.\n\nAnswers 200 with `{ chats }`, oldest first, newest 50 at most, each with\n`chatId`, `state`, `endedReason`, `error`, `createdAt` and `endedAt` but no\nmessages: read one with `GET /api/v1/live-chats/:id` for those. The open\nchat, when there is one, is the last. No chat from that person there is an\nempty list, never a 404, and so is another person's chat or another\nworkspace's conversation. A missing `callerId`, or a `conversationId` that\nis not a whole number from 1 to 2147483647, answers 400 `VALIDATION_FAILED`.\n\nQuery parameters:\n- `callerId` — required. The app's id for the person, as sent in `caller.id` on the tap.\n- `conversationId` — required. The conversation the person tapped in.\n\n`callerId` is the app's word for who is asking, as on every live chat call:\nthe token is the workspace's, so Vocion cannot tell one end user from\nanother, and the app must send only the id of the person signed in to it.\nAuth: tenant API token or dashboard session.",
+        "parameters": [
+          {
+            "name": "callerId",
+            "in": "query",
+            "required": false,
+            "description": "required. The app's id for the person, as sent in `caller.id` on the tap.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "conversationId",
+            "in": "query",
+            "required": false,
+            "description": "required. The conversation the person tapped in.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
       "post": {
         "operationId": "post_live_chats",
         "summary": "Ask for a human rep for one of the app's end users: opens a live chat that a rep answers from the workspace's support desk, Zendesk Agent Workspace for a zende…",

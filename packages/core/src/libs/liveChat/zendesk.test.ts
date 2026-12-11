@@ -90,11 +90,20 @@ describe('zendeskLiveChatProvider.webhookEvents', () => {
 
     expect(zendeskLiveChatProvider.webhookEvents(delivery)).toEqual({
       events: [
-        { type: 'rep_replied', conversationId: 'conv_1', message: { id: 'msg_1', text: 'Hi, Sam here', receivedAt: '2026-12-07T15:01:00Z' } },
+        { type: 'rep_replied', conversationId: 'conv_1', message: { id: 'msg_1', text: 'Hi, Sam here', receivedAt: '2026-12-07T15:01:00Z', authorName: null } },
         { type: 'rep_closed', conversationId: 'conv_1' },
       ],
       received: 8,
     });
+  });
+
+  it('carries the rep\'s name from the reply\'s author, so the app can show who answered', () => {
+    const named = message('business', 'zd:agentWorkspace');
+    named.message.author = { type: 'business', displayName: '  Sam Rivera ' } as typeof named.message.author;
+
+    const { events } = zendeskLiveChatProvider.webhookEvents({ events: [event('conversation:message', named)] });
+
+    expect(events).toEqual([{ type: 'rep_replied', conversationId: 'conv_1', message: { id: 'msg_1', text: 'Hi, Sam here', receivedAt: '2026-12-07T15:01:00Z', authorName: 'Sam Rivera' } }]);
   });
 
   it.each([

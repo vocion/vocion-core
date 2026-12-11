@@ -32,6 +32,11 @@
  *   only through `getLiveChat` (`GET /api/v1/live-chats/{id}`); nothing calls
  *   the app back.
  *
+ * - THE APP NEED NOT KEEP THE CHAT ID. A chat opened from a conversation (a
+ *   card tap) records it, and `liveChatsInConversation` finds the person's
+ *   chats from that conversation, so Vocion stays the one place that knows
+ *   which chat is whose and an app holding no copy has none to go stale.
+ *
  * - THE POLL CURSOR NEVER SKIPS A MESSAGE. Every message insert first locks its
  *   chat's row, so one chat's messages commit in id order, and the cursor a read
  *   hands back never moves past a message still `pending`, so its final status
@@ -61,7 +66,7 @@ import type { ChatRow, LiveChatDeps, LiveChatEndedReason, LiveChatState } from '
 import type { ActionCaller } from '@/libs/actions/types';
 import type { DbTransaction } from '@/libs/DbTransaction';
 import type { LiveChatConnection, LiveChatProvider, LiveChatStartProgress } from '@/libs/liveChat/types';
-import { and, asc, eq, gt, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray } from 'drizzle-orm';
 import { db } from '@/libs/DB';
 import { logger } from '@/libs/Logger';
 import { liveChatMessageSchema, liveChatSchema } from '@/models/Schema';
@@ -76,11 +81,14 @@ export const MAX_LIVE_CHAT_PAGE = 200;
 /** A read with no limit returns this many. */
 const DEFAULT_LIVE_CHAT_PAGE = 100;
 /**
- * The largest id a chat or a message can have: both are 32-bit serials. A
- * larger chat id or cursor names nothing, and Postgres refuses it as out of
- * range, so it is answered before it reaches a query.
+ * The largest id a chat or a message can have: both are 32-bit serials, like
+ * the conversation a chat was opened from. A larger chat id, cursor or
+ * conversation id names nothing, and Postgres refuses it as out of range, so
+ * it is answered before it reaches a query.
  */
 export const MAX_LIVE_CHAT_ID = 2_147_483_647;
+/** The most chats one list returns: the newest, since each one in a conversation took a tap after the last had ended. */
+export const MAX_LIVE_CHATS_LISTED = 50;
 
 /** What a user message failure says when the support desk may have taken it. */
 export const MAY_HAVE_SENT_SENTENCE = 'The support desk did not confirm this message, so it may or may not have reached the rep. Check for a reply before sending it again.';
@@ -119,16 +127,22 @@ export type LiveChatMessageView = {
   /** `pending`, `sent` or `failed` for a user message; `received` for a rep's. */
   status: string;
   error: string | null;
+  /** The rep's name as the support desk showed it, on a rep's message; null on the user's own, or when the desk sent none. */
+  authorName: string | null;
   createdAt: string;
 };
 
-export type LiveChatView = {
+/** A chat without its messages: what a list of a person's chats holds. Read one with `getLiveChat` for its messages. */
+export type LiveChatSummary = {
   chatId: number;
   state: LiveChatState;
   endedReason: LiveChatEndedReason | null;
   error: string | null;
   createdAt: string;
   endedAt: string | null;
+};
+
+export type LiveChatView = LiveChatSummary & {
   messages: LiveChatMessageView[];
   /** Pass as `after` on the next read to get only newer messages. Null when the chat has none yet. */
   cursor: number | null;
@@ -142,10 +156,11 @@ export type LiveChatView = {
  * @param input.caller - The end user, as the calling app knows them.
  * @param input.idempotencyKey - The caller's key for this start; a repeat returns the same chat.
  * @param input.message - The first message, posted before the conversation reaches the reps.
+ * @param input.conversationId - The conversation the person asked from, when there is one (a card tap); stored so the app can find the chat by it.
  * @param deps - Injected for tests.
  */
 export async function startLiveChat(
-  input: { orgId: string; caller: ActionCaller; idempotencyKey: string; message: string },
+  input: { orgId: string; caller: ActionCaller; idempotencyKey: string; message: string; conversationId?: number | null },
   deps: LiveChatDeps = {},
 ): Promise<{ created: boolean; chat: LiveChatView }> {
   const { orgId, caller, idempotencyKey } = input;
@@ -166,6 +181,7 @@ export async function startLiveChat(
   const [inserted] = await db.insert(liveChatSchema).values({
     orgId,
     callerId: caller.id,
+    conversationId: input.conversationId ?? null,
     idempotencyKey,
     provider: source.provider.kind,
     sourceSlug: source.slug,
@@ -291,6 +307,28 @@ export async function getLiveChat(input: { orgId: string; callerId: string; chat
 }
 
 /** Records each id a start gets from the provider as it goes. Exported for its test. */
+/**
+ * This person's chats opened from one conversation, oldest first, without
+ * their messages: how an app that keeps no chat id finds the chat to show in
+ * that conversation (`GET /api/v1/live-chats?callerId=&conversationId=`). The
+ * open chat, when there is one, is the last. Empty when the person opened
+ * none there; another person's or another workspace's chats count the same
+ * as none, and so does a chat started without a conversation.
+ *
+ * One person can open several in one conversation (each after the last one
+ * ended), so the newest {@link MAX_LIVE_CHATS_LISTED} are returned. The read
+ * is served by `live_chat_idempotency_uq`, which leads with
+ * `(org_id, caller_id)`: it scans one person's chats, never the table.
+ * @param input - Whose chats, from where.
+ * @param input.orgId - The workspace.
+ * @param input.callerId - The end user's id.
+ * @param input.conversationId - The conversation the chats were opened from.
+ */
+export async function liveChatsInConversation(input: { orgId: string; callerId: string; conversationId: number }): Promise<LiveChatSummary[]> {
+  const newestFirst = await db.select().from(liveChatSchema).where(and(eq(liveChatSchema.orgId, input.orgId), eq(liveChatSchema.callerId, input.callerId), eq(liveChatSchema.conversationId, input.conversationId))).orderBy(desc(liveChatSchema.id)).limit(MAX_LIVE_CHATS_LISTED);
+  return newestFirst.reverse().map(summaryOf);
+}
+
 export class StartProgressRecorder implements LiveChatStartProgress {
   private readonly chatId: number;
   private readonly firstMessageId: number;
@@ -489,6 +527,14 @@ async function viewOf(chat: ChatRow, after?: number, limit?: number): Promise<Li
   const last = messages.at(-1);
   // Held just before a pending message, so its final status reaches the next read.
   const cursor = firstPending ? firstPending.id - 1 : (last?.id ?? after ?? null);
+  return { ...summaryOf(chat), messages, cursor };
+}
+
+/**
+ * The chat as the caller reads it, without its messages.
+ * @param chat - The row.
+ */
+function summaryOf(chat: ChatRow): LiveChatSummary {
   return {
     chatId: chat.id,
     state: chat.state as LiveChatState,
@@ -496,8 +542,6 @@ async function viewOf(chat: ChatRow, after?: number, limit?: number): Promise<Li
     error: chat.lastError,
     createdAt: chat.createdAt.toISOString(),
     endedAt: chat.endedAt?.toISOString() ?? null,
-    messages,
-    cursor,
   };
 }
 
@@ -514,7 +558,7 @@ function isPending(message: LiveChatMessageView): boolean {
  * @param row - The row.
  */
 function messageViewOf(row: typeof liveChatMessageSchema.$inferSelect): LiveChatMessageView {
-  return { id: row.id, direction: row.direction, body: row.body, status: row.status, error: row.lastError, createdAt: row.createdAt.toISOString() };
+  return { id: row.id, direction: row.direction, body: row.body, status: row.status, error: row.lastError, authorName: row.authorName, createdAt: row.createdAt.toISOString() };
 }
 
 /**

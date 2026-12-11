@@ -2,7 +2,7 @@
 
 <!-- GENERATED FILE. Do not edit by hand. Regenerate with: UPDATE_ACTIONS_REFERENCE=1 npx vitest run --project unit src/libs/actions/actionsReference.test.ts (run from packages/core). -->
 
-This page is generated from the action registry (`packages/core/src/libs/actions/registry.ts`). It lists every registered action: 76 today. To regenerate it after adding or changing an action, run from `packages/core`:
+This page is generated from the action registry (`packages/core/src/libs/actions/registry.ts`). It lists every registered action: 77 today. To regenerate it after adding or changing an action, run from `packages/core`:
 
 ```sh
 UPDATE_ACTIONS_REFERENCE=1 npx vitest run --project unit src/libs/actions/actionsReference.test.ts
@@ -52,6 +52,7 @@ Use it to write grants deny entries: see [Permissions](../guides/permissions.md)
 | `hubspot.create` | `hubspot` | `update_crm` | yes | Create a HubSpot deal, contact, or company, associated to the records it belongs with (a new deal to its company and contacts). |
 | `hubspot.update` | `hubspot` | `update_crm` | yes | Update properties on a HubSpot deal, contact, or company. |
 | `learning.adopt_rule` | `learning` | `write_learning` | no | Turn a correction a person made to an agent's work into a standing rule in the agent's learning step. |
+| `live_chat.start` | `live_chat` | `start_live_chat` | yes | Hand the conversation to a person in a live chat: open a chat with a rep on the workspace's support desk for the end user who taps the card, starting with their latest message here. |
 | `mcp.act` | `mcp` | `mcp_call` | yes | Make a request of a connected MCP system through one of its declared act tools (file a ticket, answer a question it asked). |
 | `mcp.call` | `mcp` | `mcp_call` | yes | Propose a declared MCP write. |
 | `me.set_phone` | `me` | `update_profile` | no | Keep the mobile number of the person you are talking with on their own Vocion profile, so a text from it is theirs: Vocion answers it, tells them about their requests by text, and a text reply can decide a card as them. |

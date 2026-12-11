@@ -2,8 +2,13 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { CardCallerSchema } from '@/libs/actions/cardRunnable';
 import { LiveChatError, liveChatHttpStatus } from '@/services/liveChat/chats';
-import { MAX_LIVE_CHAT_MESSAGE_CHARS, startLiveChat } from '@/services/liveChat/liveChat';
+import { liveChatsInConversation, MAX_LIVE_CHAT_ID, MAX_LIVE_CHAT_MESSAGE_CHARS, startLiveChat } from '@/services/liveChat/liveChat';
 import { authApi, isErrorResponse, jsonError, readJsonBody } from '../_shared';
+
+const ListQuery = z.object({
+  callerId: z.string().trim().min(1, 'callerId is required'),
+  conversationId: z.string().regex(/^\d{1,10}$/, 'conversationId must be a whole number').transform(Number).pipe(z.number().int().min(1).max(MAX_LIVE_CHAT_ID)),
+});
 
 const StartBody = z.object({
   caller: CardCallerSchema,
@@ -69,4 +74,44 @@ export async function POST(req: Request) {
     }
     throw err;
   }
+}
+
+/**
+ * GET /api/v1/live-chats?callerId=…&conversationId=…
+ *
+ * Find one end user's live chats from one conversation, so an app that keeps
+ * no chat id can show the chat in the thread it was asked for from. A chat
+ * records its conversation when the person opens it by tapping Chat with a
+ * rep (`live_chat.start`) there; one started with `POST /api/v1/live-chats`
+ * has none, so it is never listed here and is read by its id.
+ *
+ * Answers 200 with `{ chats }`, oldest first, newest 50 at most, each with
+ * `chatId`, `state`, `endedReason`, `error`, `createdAt` and `endedAt` but no
+ * messages: read one with `GET /api/v1/live-chats/:id` for those. The open
+ * chat, when there is one, is the last. No chat from that person there is an
+ * empty list, never a 404, and so is another person's chat or another
+ * workspace's conversation. A missing `callerId`, or a `conversationId` that
+ * is not a whole number from 1 to 2147483647, answers 400 `VALIDATION_FAILED`.
+ *
+ * Query parameters:
+ * - `callerId` — required. The app's id for the person, as sent in `caller.id` on the tap.
+ * - `conversationId` — required. The conversation the person tapped in.
+ *
+ * `callerId` is the app's word for who is asking, as on every live chat call:
+ * the token is the workspace's, so Vocion cannot tell one end user from
+ * another, and the app must send only the id of the person signed in to it.
+ * Auth: tenant API token or dashboard session.
+ * @param req - The request.
+ */
+export async function GET(req: Request) {
+  const caller = await authApi(req);
+  if (isErrorResponse(caller)) {
+    return caller;
+  }
+  const url = new URL(req.url);
+  const parsed = ListQuery.safeParse({ callerId: url.searchParams.get('callerId') ?? '', conversationId: url.searchParams.get('conversationId') ?? '' });
+  if (!parsed.success) {
+    return jsonError('VALIDATION_FAILED', parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; '), 400);
+  }
+  return NextResponse.json({ chats: await liveChatsInConversation({ orgId: caller.orgId, ...parsed.data }) });
 }

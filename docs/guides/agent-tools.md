@@ -259,9 +259,12 @@ A card is bound to the `caller.id` of its first tap, whatever that tap came to: 
 `caller.id` is refused with `CARD_NOT_AVAILABLE`, so each end user needs their own conversation.
 
 **A tap is not a workspace person's approval, unless the action says it is.** An action that opts in with
-`cardRunnable.tapIsApproval` (`zendesk.create_ticket`, where the tap is the end user asking for exactly that) runs at once at
-`execute-with-approval`; it is still turned off by a rung below that, a declared gate's hold still keeps it waiting, and after a failure that
-did not come back `retryable` the next tap waits in Review like any card's. An action on the never-auto list (`libs/actions/neverAuto.ts`) never
+`cardRunnable.tapIsApproval` (`zendesk.create_ticket` and `live_chat.start`, where the tap is the end user asking for exactly that) runs at once at
+`execute-with-approval`; it is still turned off by a rung below that. For `zendesk.create_ticket` a declared gate's hold still keeps it
+waiting, and after a failure that did not come back `retryable` the next tap waits in Review like any card's. `live_chat.start` runs only
+on the tap itself (`cardRunnable.tapOnly`) and never waits in Review: where it cannot run at once (a declared gate holds it, the workspace
+is paused, or an earlier tap failed without `retryable`), the tap is refused with `RUNS_ONLY_ON_TAP` and nothing is run or kept, and a
+decision made later (Review, an ask, a decision clock) never runs one. An action on the never-auto list (`libs/actions/neverAuto.ts`) never
 gets this, whatever it sets. For every other action:
 the card was written by an agent that may have read
 untrusted text (a Help Center article, the user's own message), and your end user is not a member of
@@ -303,7 +306,8 @@ it is `pending` for a person (`refreshed`), except TRY AGAIN: after a failure th
 `retryable: true`, the next tap is judged by the autonomy ladder again like the first and runs that
 same run at once, or leaves it waiting in Review. A run stops coming back `retryable` after
 `MAX_AUTOMATIC_ATTEMPTS` (3) failed tries, counting the first (`libs/actions/failureRecovery.ts`); any
-other failed run goes to a workspace person in Review. Only a card minted for an end user on a turn that asked for `end_user_cards` can be run: a card filed to Review, deferred,
+other failed run goes to a workspace person in Review, except a tap-only one (`live_chat.start`), whose later tap is refused with
+`RUNS_ONLY_ON_TAP` instead. Only a card minted for an end user on a turn that asked for `end_user_cards` can be run: a card filed to Review, deferred,
 expired or never put up is refused, and so is any card the dashboard chat drew.
 
 A refusal carries a typed code and nothing ran: `CONVERSATION_NOT_FOUND`, `CARD_NOT_FOUND`,
@@ -312,10 +316,10 @@ action behind a card that was put up is gone or is no longer card-runnable; tell
 be done from the card), `WORKSPACE_PAUSED` (a workspace person has paused the workspace and the tap
 would have run at once; nothing ran and the card's run is left `pending`. The message is fixed text (the card did not run, your request is kept) and never carries the pause note or who paused it and when. A tap after the workspace is
 resumed refreshes that same run (`refreshed`, `pending`) and does not run it: a workspace person approves
-it in Review. The paused tap itself leaves the card with no `runId` and no `lastAttempt` (the pause throws after the run exists, before the card is written); the next tap refreshes the run and stamps the card. Tell your user the request was received and cannot run right now), `ACTION_DISABLED`,
+it in Review. The paused tap itself leaves the card with no `runId` and no `lastAttempt` (the pause throws after the run exists, before the card is written); the next tap refreshes the run and stamps the card. Tell your user the request was received and cannot run right now. Not for `live_chat.start`, which keeps nothing: a paused workspace refuses its tap with `RUNS_ONLY_ON_TAP`), `ACTION_DISABLED`,
 `CARD_NEEDS_DRAFT`, `CARD_INPUT_INVALID`, `CALLER_INVALID` (the tool's input
 schema refuses a malformed caller; this is an action's own stricter rule), `FORBIDDEN` (the token
-lacks the action's grant), `VALIDATION_FAILED`, `RETURNED_FOR_REVISION` (the workspace's own check sent the request back before it ran, so nothing ran; the message is fixed text, never the check's note to the agent; tell your user it could not be done as asked and was not carried out) and `UNKNOWN_ACTION`.
+lacks the action's grant), `VALIDATION_FAILED`, `RUNS_ONLY_ON_TAP` (an action that runs only on the tap itself, `live_chat.start`, could not run at once, so nothing ran and nothing was kept to run later; the message is fixed text; tell your user it did not go through), `RETURNED_FOR_REVISION` (the workspace's own check sent the request back before it ran, so nothing ran; the message is fixed text, never the check's note to the agent; tell your user it could not be done as asked and was not carried out) and `UNKNOWN_ACTION`.
 `INTERNAL_ERROR` is different: a server error the code did not expect, after which whether the card ran
 is not known. Its message is fixed text and the real error is only in the server log; a repeat tap
 never runs the card twice and says what happened.
@@ -350,8 +354,9 @@ people with no card on screen. It takes:
   `zendesk.create_ticket`).
 - `caller`: `{ id, name, email? }`, the end user as **your app** knows them, exactly as for a card.
 
-Vocion writes the action's input from the conversation (for a ticket: its subject, summary and topic)
-with one forced tool call on the classifier model built for the workspace (`buildChatModelForOrg`),
+An action that takes no input at all (`live_chat.start`) needs no write: it is proposed with `{}`
+and no model is called. For any other, Vocion writes the action's input from the conversation (for a
+ticket: its subject, summary and topic) with one forced tool call on the classifier model built for the workspace (`buildChatModelForOrg`),
 reading the latest 12 messages from the end user and the agent, each cut at 3,000 characters
 (`services/chat/talkToAPerson.ts`). An action can add what its fields must follow in this workspace
 (`cardRunnable.inputGuide`): `zendesk.create_ticket` lists the topic names the source's
@@ -373,8 +378,8 @@ The written input is then proposed exactly as a card tap is (`proposeEndUserRun`
 token's grant, the action's gates, the autonomy ladder and Try again after a `retryable` failure all
 apply the same way. The agent's confidence is 1, because the end user chose the action by tapping; the
 model wrote only its words. At `execute-with-approval` the run waits in Review (`status: 'pending'`),
-except for an action whose tap is the approval (`cardRunnable.tapIsApproval`, `zendesk.create_ticket`),
-which runs at once on the tap, as for a card.
+except for an action whose tap is the approval (`cardRunnable.tapIsApproval`, `zendesk.create_ticket` or `live_chat.start`),
+which runs at once on the tap, as for a card (and `live_chat.start` is refused with `RUNS_ONLY_ON_TAP` rather than ever waiting).
 
 **One run per conversation and end user.** The dedup key is
 `card:<actionId>:c<conversationId>:person:<caller.id>` on the card prefix, so a second tap behaves as a
@@ -395,7 +400,8 @@ read exactly as `run_workspace_card`'s answer. Refusals carry a typed code and n
 `REQUEST_NOT_WRITTEN`, `CONVERSATION_NOT_FOUND`, `ACTION_NOT_RUNNABLE` (the action is not registered as
 one an end user may run), `CALLER_INVALID`, `FORBIDDEN` (the token does not hold the action's grant;
 checked before the write, so it costs no model call), `ACTION_DISABLED` (checked before the write when
-the action's rung does not depend on its input), `WORKSPACE_PAUSED`, `VALIDATION_FAILED`,
+the action's rung does not depend on its input), `WORKSPACE_PAUSED`, `VALIDATION_FAILED`, `RUNS_ONLY_ON_TAP`
+(as for `run_workspace_card`: a tap-only action that could not run at once; nothing ran or was kept),
 `RETURNED_FOR_REVISION` and `UNKNOWN_ACTION`. `INTERNAL_ERROR` is fixed text; the server log keeps the
 error's kind, code and stack frames, never its message, which can quote the written request or the end
 user's details.

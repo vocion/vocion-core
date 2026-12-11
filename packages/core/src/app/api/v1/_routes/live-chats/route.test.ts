@@ -29,7 +29,7 @@ const { knowledgeSourceSchema, liveChatSchema } = await import('@/models/Schema'
 const { authenticateBearer } = await import('@/services/ApiTokenService');
 const { clerkAuth } = await import('@/libs/Auth');
 const { eq } = await import('drizzle-orm');
-const { POST: START } = await import('./route');
+const { GET: FIND, POST: START } = await import('./route');
 const { GET: READ } = await import('./[id]/route');
 const { POST: SEND } = await import('./[id]/messages/route');
 const { POST: END } = await import('./[id]/end/route');
@@ -111,6 +111,18 @@ function solvedDelivery(secret: string, tags: string): Request {
     headers: { 'x-api-key': secret, 'content-type': 'application/json' },
     body: JSON.stringify({ ticketId: '1001', tags }),
   });
+}
+
+/**
+ * A stored chat row, as a tap or a REST start would have left it, without the desk.
+ * @param orgId - The workspace.
+ * @param callerId - The end user's id.
+ * @param conversationId - The conversation it opened from, or null for a REST start.
+ * @param state - Its state.
+ */
+function chatRow(orgId: string, callerId: string, conversationId: number | null, state: string) {
+  orgCount += 1;
+  return { orgId, callerId, conversationId, state, idempotencyKey: `row-${orgCount}`, provider: 'zendesk', sourceSlug: 'zendesk', idleMinutes: 15, waitingMinutes: 60 };
 }
 
 /** Zendesk's answer to reading conv_1 while Agent Workspace holds it. */
@@ -274,6 +286,57 @@ describe('/api/v1/live-chats', () => {
     const taken = await WEBHOOK(underLimit, params({ project: orgId, source: 'zendesk' }));
 
     expect([overLimit.headers.get('content-length'), refused.status, taken.status]).toEqual([null, 413, 200]);
+  });
+
+  it('finds the person\'s chats from one conversation oldest first, without messages, and none of anyone else\'s', async () => {
+    const orgId = await workspace();
+    const otherOrgId = `${orgId}_other`;
+    const [earlier, open] = await db.insert(liveChatSchema).values([
+      chatRow(orgId, CALLER.id, 41, 'ended'),
+      chatRow(orgId, CALLER.id, 41, 'waiting'),
+      chatRow(orgId, CALLER.id, 42, 'ended'),
+      chatRow(orgId, 'golfer-12', 41, 'ended'),
+      chatRow(orgId, CALLER.id, null, 'ended'),
+      chatRow(otherOrgId, CALLER.id, 41, 'ended'),
+    ]).returning();
+
+    const found = await FIND(api('GET', `/api/v1/live-chats?callerId=${CALLER.id}&conversationId=41`));
+    const { chats } = await found.json();
+
+    expect(found.status).toBe(200);
+    expect(chats.map((chat: { chatId: number; state: string }) => [chat.chatId, chat.state])).toEqual([[earlier!.id, 'ended'], [open!.id, 'waiting']]);
+    expect(chats[0]).not.toHaveProperty('messages');
+
+    // Another person, or a conversation the person never asked from, is an empty list, not a 404.
+    const stranger = await FIND(api('GET', '/api/v1/live-chats?callerId=golfer-99&conversationId=41'));
+    const elsewhere = await FIND(api('GET', `/api/v1/live-chats?callerId=${CALLER.id}&conversationId=43`));
+
+    expect([stranger.status, (await stranger.json()).chats, elsewhere.status, (await elsewhere.json()).chats]).toEqual([200, [], 200, []]);
+  });
+
+  it('lists only the newest 50 of a person\'s chats from one conversation, still oldest first', async () => {
+    const orgId = await workspace();
+    const rows = await db.insert(liveChatSchema).values(Array.from({ length: 51 }, () => chatRow(orgId, CALLER.id, 7, 'ended'))).returning({ id: liveChatSchema.id });
+
+    const { chats } = await (await FIND(api('GET', `/api/v1/live-chats?callerId=${CALLER.id}&conversationId=7`))).json();
+
+    expect(chats.map((chat: { chatId: number }) => chat.chatId)).toEqual(rows.slice(1).map(row => row.id));
+  });
+
+  it('refuses a find without a callerId, or with a conversationId that is missing, not a whole number, 0 or past the largest id', async () => {
+    await workspace();
+    const queries = [
+      'conversationId=41',
+      `callerId=${CALLER.id}`,
+      `callerId=${CALLER.id}&conversationId=forty`,
+      `callerId=${CALLER.id}&conversationId=0`,
+      `callerId=${CALLER.id}&conversationId=2147483648`,
+      'callerId=%20%20&conversationId=41',
+    ];
+
+    const statuses = await Promise.all(queries.map(async query => (await FIND(api('GET', `/api/v1/live-chats?${query}`))).status));
+
+    expect(statuses).toEqual([400, 400, 400, 400, 400, 400]);
   });
 
   it('answers 404 to a chat read with another person\'s callerId', async () => {

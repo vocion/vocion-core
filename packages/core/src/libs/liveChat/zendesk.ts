@@ -328,7 +328,7 @@ function zendeskEventFrom(item: unknown): LiveChatWebhookEvent | null {
     if (!message || !isRepReply(message) || message.text === null) {
       return null;
     }
-    return { type: 'rep_replied', conversationId, message: { id: message.id, text: message.text, receivedAt: message.received } };
+    return { type: 'rep_replied', conversationId, message: { id: message.id, text: message.text, receivedAt: message.received, authorName: message.authorName } };
   }
   if (type === 'switchboard:releaseControl') {
     return isRepRelease(payload) ? { type: 'rep_closed', conversationId } : null;

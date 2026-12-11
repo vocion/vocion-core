@@ -156,7 +156,8 @@ export type LiveChatConnection = {
 /** A typed event read from a provider's webhook delivery. */
 export type LiveChatWebhookEvent
   /** A human rep wrote in the conversation. Messages from the end user, bots and our own integration are never this. */
-  = | { type: 'rep_replied'; conversationId: string; message: { id: string; text: string; receivedAt: string | null } }
+  /** `authorName` is the rep's name as the desk shows it, or null when the desk sent none. */
+  = | { type: 'rep_replied'; conversationId: string; message: { id: string; text: string; receivedAt: string | null; authorName: string | null } }
   /** The rep's side closed the conversation. Vocion's own close echoing back is never this. */
     | { type: 'rep_closed'; conversationId: string }
   /**

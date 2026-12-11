@@ -15,6 +15,7 @@ import {
   conversationsRequest,
   findOrCreateUser,
   isRepReply,
+  MAX_AUTHOR_NAME_CHARS,
   messageFrom,
   passControl,
   postUserMessage,
@@ -291,6 +292,30 @@ describe('isRepReply', () => {
     const image = messageFrom({ id: 'm4', author: { type: 'business' }, source: { type: 'zd:agentWorkspace' }, content: { type: 'image', mediaUrl: 'https://example.com/a.png' } });
 
     expect([rep, echo, bot, image].map(message => isRepReply(message!))).toEqual([true, false, false, false]);
+  });
+});
+
+describe('messageFrom, the author\'s name', () => {
+  it('reads the name Zendesk shows for the author, trimmed, and null when it is missing, blank or not text', () => {
+    const named = messageFrom({ id: 'm1', author: { type: 'business', displayName: ' Sam Rivera ' }, content: { type: 'text', text: 'Hi' } });
+    const missing = messageFrom({ id: 'm2', author: { type: 'business' }, content: { type: 'text', text: 'Hi' } });
+    const blank = messageFrom({ id: 'm3', author: { type: 'business', displayName: '   ' }, content: { type: 'text', text: 'Hi' } });
+    const notText = messageFrom({ id: 'm4', author: { type: 'business', displayName: 42 }, content: { type: 'text', text: 'Hi' } });
+
+    expect([named, missing, blank, notText].map(message => message!.authorName)).toEqual(['Sam Rivera', null, null, null]);
+  });
+
+  it('keeps the name plain text the app can show beside a message: no control characters, and no longer than the cap', () => {
+    const withControls = messageFrom({ id: 'm1', author: { type: 'business', displayName: 'Sam\u0000 Riv\u001Bera\n' }, content: { type: 'text', text: 'Hi' } });
+    const onlyControls = messageFrom({ id: 'm2', author: { type: 'business', displayName: '\u0007\u0008' }, content: { type: 'text', text: 'Hi' } });
+    const long = messageFrom({ id: 'm3', author: { type: 'business', displayName: 'R'.repeat(MAX_AUTHOR_NAME_CHARS + 50) }, content: { type: 'text', text: 'Hi' } });
+    // An emoji (two UTF-16 units) straddling the cut is dropped whole, never left as half a character.
+    const emojiAtCut = messageFrom({ id: 'm4', author: { type: 'business', displayName: `${'R'.repeat(MAX_AUTHOR_NAME_CHARS - 1)}\u{1F600}` }, content: { type: 'text', text: 'Hi' } });
+
+    expect(withControls!.authorName).toBe('Sam Rivera');
+    expect(onlyControls!.authorName).toBeNull();
+    expect(long!.authorName).toBe('R'.repeat(MAX_AUTHOR_NAME_CHARS));
+    expect(emojiAtCut!.authorName).toBe('R'.repeat(MAX_AUTHOR_NAME_CHARS - 1));
   });
 });
 

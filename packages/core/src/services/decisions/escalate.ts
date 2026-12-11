@@ -96,6 +96,18 @@ function approvalOptions(rec: RecommendedActionPayload): AskOption[] {
 }
 
 /**
+ * The action's name when it runs only from an end user's tap
+ * (`cardRunnable.tapOnly`), or null. Loaded lazily, like the other action
+ * reads in this module.
+ * @param actionId - The recommendation's action.
+ */
+async function tapOnlyActionName(actionId: string): Promise<string | null> {
+  const { getAction } = await import('@/libs/actions/registry');
+  const action = getAction(actionId);
+  return action?.cardRunnable?.tapOnly ? action.name : null;
+}
+
+/**
  * A recommendation, as the Decision it is.
  * @param rec - What the producer recommended.
  * @param deps - The turn.
@@ -104,6 +116,14 @@ async function fromRecommendation(rec: RecommendedActionPayload, deps: Escalatio
   // Nothing to press: the agent's words already carry it.
   if (!rec.actionId) {
     return [];
+  }
+  // ONLY AN END USER'S TAP RUNS IT (`cardRunnable.tapOnly`, `live_chat.start`):
+  // no filing and no Allow once could make it run here (`proposeAction`
+  // refuses it with no tap behind it), so no Decision is raised; the person
+  // is told why on the turn instead.
+  const tapOnly = await tapOnlyActionName(rec.actionId);
+  if (tapOnly) {
+    return [{ type: 'tool_error', tool: 'decision', message: `"${rec.label}" was not put in front of you: ${tapOnly} runs only when an end user taps it in an app's chat.` }];
   }
   // AN UNCLEAR INSTRUCTION: a filing that misses its type's bar is asked as
   // one question — draft it here first — never filed as it stands.

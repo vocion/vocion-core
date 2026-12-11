@@ -34,6 +34,7 @@ import { GOOGLE_ADS_ACTIONS } from './google-ads';
 import { hubspotCreateAction } from './hubspot-create';
 import { hubspotUpdateAction } from './hubspot-update';
 import { learningAdoptRuleAction } from './learning-adopt-rule';
+import { liveChatStartAction } from './live-chat-start';
 import { mcpCallAction } from './mcp';
 import { mcpActAction } from './mcp-act';
 import { meSetPhoneAction } from './me-set-phone';
@@ -260,6 +261,9 @@ registerAction(adsSetStatusAction);
 // Hand a conversation to a person: one Zendesk ticket per conversation, opened
 // for the end user who tapped the card (`./zendesk-create-ticket.ts`).
 registerAction(zendeskCreateTicketAction);
+// Hand a conversation to a person in a live chat with a rep: the "Chat with a
+// rep" card, opened for the end user who tapped it (`./live-chat-start.ts`).
+registerAction(liveChatStartAction);
 // The app store family's writes (`services/appStores/provider.ts`).
 registerAction(appStoreReplyReviewAction);
 registerAction(appStoreSetRolloutAction);
@@ -295,10 +299,24 @@ export function actionInputHints(ids?: readonly string[]): string {
     if (!shape) {
       return `${a.id}: (see the action's description)`;
     }
+    if (actionTakesNoInput(a)) {
+      return `${a.id}: (no fields; send {})`;
+    }
     const alsoRequired = new Set((a as { inputRequired?: readonly string[] }).inputRequired ?? []);
     const fields = Object.entries(shape).map(([key, field]) => `${key}${isOptionalField(field) && !alsoRequired.has(key) ? '' : '*'}${valueHint(field)}`);
     return `${a.id}: ${fields.join(', ')}`;
   }).join('\n');
+}
+
+/**
+ * Does this action take no input at all (an object schema with no fields, like
+ * `live_chat.start`)? Then there is nothing for a model to write: its input is
+ * `{}`, and a caller can use that without asking one.
+ * @param action - The action.
+ */
+export function actionTakesNoInput(action: Action): boolean {
+  const shape = objectShape(action.inputSchema);
+  return shape !== null && Object.keys(shape).length === 0;
 }
 
 /**

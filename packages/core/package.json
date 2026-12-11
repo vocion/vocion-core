@@ -41,7 +41,7 @@
     "test:e2e": "playwright test",
     "e2e:chat-incomplete": "VOCION_LLM_PROVIDER=scripted VOCION_LLM_SCRIPT=e2e/chat-incomplete/scripts/mid-stream-failure.json WORKSPACE_PATH=templates/workspaces/client-documents VOCION_DISABLE_RUNTIME=1 playwright test --project=chat-incomplete --workers=1",
     "e2e:connect": "VOCION_LLM_PROVIDER=scripted VOCION_LLM_SCRIPT=e2e/connect/scripts/chat.json VOCION_CONNECT_SCRIPT=e2e/connect/scripts/connect.json WORKSPACE_PATH=templates/workspaces/client-documents VOCION_DISABLE_RUNTIME=1 playwright test --project=connect --workers=1",
-    "e2e:live-chat": "VOCION_LIVE_CHAT_SCRIPT=e2e/live-chat/scripts/live-chat.json playwright test --project=live-chat --workers=1",
+    "e2e:live-chat": "VOCION_LIVE_CHAT_SCRIPT=e2e/live-chat/scripts/live-chat.json VOCION_LLM_PROVIDER=scripted VOCION_LLM_SCRIPT=e2e/live-chat/scripts/model.json VOCION_DISABLE_RUNTIME=1 playwright test --project=live-chat --workers=1",
     "e2e:connect-systems": "VOCION_LLM_PROVIDER=scripted VOCION_LLM_SCRIPT=e2e/connect-systems/scripts/chat.json VOCION_CONNECT_SCRIPT=e2e/connect-systems/scripts/connect.json WORKSPACE_PATH=templates/workspaces/client-documents VOCION_DISABLE_RUNTIME=1 playwright test --project=connect-systems --workers=1",
     "e2e:decisions": "VOCION_LLM_PROVIDER=scripted VOCION_LLM_SCRIPT=e2e/decisions/scripts/chat.json WORKSPACE_PATH=templates/workspaces/client-documents VOCION_DISABLE_RUNTIME=1 playwright test --project=decisions --workers=1",
     "e2e:list-intake": "VOCION_LLM_PROVIDER=scripted VOCION_LLM_SCRIPT=e2e/list-intake/scripts/chat.json VOCION_DISABLE_RUNTIME=1 playwright test --project=list-intake --workers=1",

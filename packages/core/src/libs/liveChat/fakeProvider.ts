@@ -9,7 +9,7 @@
  *
  * The credential document names the account (`accountId`) and the webhook
  * secret (`signingSecret`). A delivery is `{ items: [{ kind: 'agent_message' |
- * 'agent_closed', thread, messageId?, text?, at? }] }` with the secret in
+ * 'agent_closed', thread, messageId?, text?, at?, author? }] }` with the secret in
  * `x-fake-desk-signature`; a desk-rules delivery is `{ resolvedChats: [12] }`.
  * A conversation counts as with the reps until a test puts it in
  * {@link FakeLiveChatProvider.notWithReps}.
@@ -111,7 +111,7 @@ export class FakeLiveChatProvider implements LiveChatProvider {
         continue;
       }
       if (item.kind === 'agent_message' && typeof item.messageId === 'string' && typeof item.text === 'string') {
-        events.push({ type: 'rep_replied', conversationId: item.thread, message: { id: item.messageId, text: item.text, receivedAt: typeof item.at === 'string' ? item.at : null } });
+        events.push({ type: 'rep_replied', conversationId: item.thread, message: { id: item.messageId, text: item.text, receivedAt: typeof item.at === 'string' ? item.at : null, authorName: typeof item.author === 'string' ? item.author : null } });
       } else if (item.kind === 'agent_closed') {
         events.push({ type: 'rep_closed', conversationId: item.thread });
       }

@@ -716,6 +716,17 @@ export type ConversationsMessage = {
   id: string;
   /** `user` (the end user) or `business` (anyone answering for the business). */
   authorType: string;
+  /**
+   * The name Zendesk shows for the author (`author.displayName`), as plain
+   * text: control characters removed, trimmed, cut to
+   * {@link MAX_AUTHOR_NAME_CHARS}. Null when it sends none or an empty one. On
+   * a rep's reply from Agent Workspace it should be the agent's name: in the
+   * AG-3688 spike (10 Dec 2026) a real rep reply showed the agent's name as its
+   * author, and the webhook capture received that message, but which payload
+   * field held the name was not recorded. So `services/liveChat/webhook.ts`
+   * logs a rep reply that arrives with none.
+   */
+  authorName: string | null;
   /** Where a business message came from, like `zd:agentWorkspace`; null when Zendesk did not say. */
   sourceType: string | null;
   /** The text, or null for a message that is not plain text. */
@@ -723,6 +734,30 @@ export type ConversationsMessage = {
   /** When Zendesk received it, ISO 8601. */
   received: string | null;
 };
+
+/** The longest author name kept. A name is a label beside a message, not a field for a paste. */
+export const MAX_AUTHOR_NAME_CHARS = 200;
+
+/** Control characters (C0 and DEL), which have no place in a name shown beside a message. */
+// eslint-disable-next-line no-control-regex -- matching control characters is the point: they are stripped from the name.
+const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F]/g;
+
+/**
+ * The author's name as plain text, or null when there is none to show.
+ * @param raw - `author.displayName` as Zendesk sent it.
+ */
+function authorNameFrom(raw: unknown): string | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  let name = raw.replace(CONTROL_CHARACTERS, '').trim().slice(0, MAX_AUTHOR_NAME_CHARS);
+  // Never end on half of a surrogate pair the cut split.
+  if (/[\uD800-\uDBFF]$/.test(name)) {
+    name = name.slice(0, -1);
+  }
+  name = name.trim();
+  return name.length > 0 ? name : null;
+}
 
 /**
  * Read a message object from the API or a webhook into the shape live chat uses.
@@ -743,6 +778,7 @@ export function messageFrom(raw: unknown): ConversationsMessage | null {
   return {
     id: message.id,
     authorType: typeof author.type === 'string' ? author.type : '',
+    authorName: authorNameFrom(author.displayName),
     sourceType: typeof source.type === 'string' ? source.type : null,
     text: content.type === 'text' && typeof content.text === 'string' ? content.text : null,
     received: typeof message.received === 'string' ? message.received : null,

@@ -32,7 +32,7 @@ import { noteConnectionNeeded } from '@/services/connect/triedAndFailed';
 import { composeAnswerWithModel, evidenceBlock, runAnswerBackstop } from './agents/answerBackstop';
 import { messageBreak } from './agents/answerJoin';
 import { AnswerStreamer } from './agents/answerStream';
-import { canDoNudge, failedStepsLine, OLD_FAILURE_LINE, toolThatPutsUp, triedNoAct, worthCheckingCanDo } from './agents/canDo';
+import { canDoActions, canDoNudge, failedStepsLine, OLD_FAILURE_LINE, toolThatPutsUp, triedNoAct, worthCheckingCanDo } from './agents/canDo';
 import { composeArtifactWithModel, runDeliverableBackstop } from './agents/deliverableBackstop';
 import { HandOffGateCallback, HandOffGuard, handsOff } from './agents/handOff';
 import { normalizeHarnessTarget } from './agents/harnessTarget';
@@ -615,6 +615,12 @@ async function runAgentDeepInScope(opts: {
    */
   personTurn?: boolean;
   /**
+   * The turn hands its caller cards to tap (`ask_workspace` with `end_user_cards`,
+   * `services/chat/workspaceTurn.ts`). Only such a turn offers or accepts a card for
+   * an action only an end user's tap can run (`cardRunnable.tapOnly`).
+   */
+  endUserCards?: boolean;
+  /**
    * What this turn OWES (`libs/chat/deliverable.ts`). `artifact` means the
    * turn must end with an artifact beside the conversation; if the loop does
    * not make one, `applyTurnGuarantees` does. `answer` (and absent) means the
@@ -996,6 +1002,7 @@ async function runAgentDeepInScope(opts: {
       turnMessage: opts.message,
       timeZone: opts.timeZone,
       personTurn: opts.personTurn,
+      endUserCards: opts.endUserCards,
       ...(opts.toolAllowlist?.length ? { toolAllowlist: opts.toolAllowlist } : {}),
     },
     { modelOverride, handOff: handOffGuard, turnMiddleware, ...(synthesisDue ? { synthesisDue } : {}) },
@@ -1580,6 +1587,7 @@ async function runAgentDeepInScope(opts: {
             turnMessage: opts.message,
             timeZone: opts.timeZone,
             personTurn: opts.personTurn,
+            endUserCards: opts.endUserCards,
             ...(opts.toolAllowlist?.length ? { toolAllowlist: opts.toolAllowlist } : {}),
           },
           { modelOverride: { ...(modelOverride ?? {}), model: fallback, provider }, handOff: handOffGuard, turnMiddleware, ...(synthesisDue ? { synthesisDue } : {}) },
@@ -1633,12 +1641,10 @@ async function runAgentDeepInScope(opts: {
       const reply = normalizeAnswerHtml(finalText).trim();
       if (worthCheckingCanDo({ personTurn, refused, handedOff: handOffGuard.stopped, writes: turn.writes, asks: intent.asks, reply, already: canDoRetried })) {
         canDoRetried = true;
-        const { getAction, listActions } = await import('@/libs/actions/registry');
-        const { actionOffered } = await import('@/libs/actions/availability');
+        const { getAction } = await import('@/libs/actions/registry');
         const { cardRunnableOf } = await import('@/libs/actions/cardRunnable');
         // A denied action is not one it has: nudging toward it would only end in the refusal.
-        const scope = { connectorSources: boundCtx.connectorSources ?? [], sourceKinds: boundCtx.sourceKinds, denyLists: boundCtx.denyLists };
-        const actions = listActions().filter(a => actionOffered(a, scope)).map(a => ({ id: a.id, line: a.description.split(/(?<=\.)\s/)[0]!.slice(0, 200) }));
+        const actions = await canDoActions({ orgId: opts.orgId, endUserCards: opts.endUserCards === true, scope: { connectorSources: boundCtx.connectorSources ?? [], sourceKinds: boundCtx.sourceKinds, denyLists: boundCtx.denyLists } });
         // Counted off the turn's own calls: with no action tried, a failure
         // the reply speaks of is an earlier turn's, and the read is told so.
         const triedNothing = triedNoAct(toolCallLog, failures);
@@ -1677,6 +1683,7 @@ async function runAgentDeepInScope(opts: {
             turnMessage: opts.message,
             timeZone: opts.timeZone,
             personTurn: opts.personTurn,
+            endUserCards: opts.endUserCards,
             ...(opts.toolAllowlist?.length ? { toolAllowlist: opts.toolAllowlist } : {}),
           },
           // A ModelOverride names its model; without one the provider lookup

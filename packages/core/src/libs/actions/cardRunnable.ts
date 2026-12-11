@@ -60,6 +60,19 @@ export function cardRunnableOf(action: Pick<Action, 'cardRunnable' | 'ownsDedupK
   return action?.ownsDedupKey ? undefined : action?.cardRunnable;
 }
 
+/**
+ * Whether an action may be offered in this turn. Every action may, except one
+ * that runs only from an end user's tap (`cardRunnable.tapOnly`) in a turn that
+ * hands nobody cards to tap (`RuntimeContext.endUserCards` unset). Lists that
+ * offer actions to a model for one turn ask this, so the model is never pointed
+ * at one it would be refused.
+ * @param action - A registered action.
+ * @param endUserCards - Whether the turn hands its caller cards to tap.
+ */
+export function offeredInTurn(action: Pick<Action, 'cardRunnable' | 'ownsDedupKey'>, endUserCards: boolean): boolean {
+  return endUserCards || !cardRunnableOf(action)?.tapOnly;
+}
+
 /** What a card's input came to against its action. */
 export type CardInputCheck
   = | { ok: true; input: Record<string, unknown> }

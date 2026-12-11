@@ -193,7 +193,9 @@ for scripted answers while keeping its webhook check and parsing
 - Who may call `/api/v1/live-chats`: any tenant API token or member session,
   with no capability beyond that, the same as `/api/v1/conversations`. The
   app is trusted to name its own end users; a chat is read only with the
-  `callerId` that started it.
+  `callerId` that started it, and the list by conversation only lists that
+  `callerId`'s chats. A token scoped to one end user, so Vocion checks who is
+  asking itself, is vocion/vocion-core#1643.
 
 ## The sweep
 

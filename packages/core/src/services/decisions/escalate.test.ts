@@ -26,6 +26,17 @@ beforeEach(async () => {
   await db.delete(actionRunSchema);
 });
 
+describe('an action only an end user\'s tap can run', () => {
+  it('raises no approval for it, since Allow once could only fail, and says why on the turn', async () => {
+    const chat = { type: 'recommended_action' as const, recommendation: { actionId: 'live_chat.start', input: {}, label: 'Chat with a rep', agentSlug: 'revenue-lead', suggestedDecision: 'approve' as const } };
+    const out = await escalate(chat, turn);
+
+    expect(out).toEqual([{ type: 'tool_error', tool: 'decision', message: expect.stringContaining('runs only when an end user taps it') }]);
+    expect(await db.select().from(askSchema)).toEqual([]);
+    expect(await db.select().from(actionRunSchema)).toEqual([]);
+  });
+});
+
 describe('a revision replaces the draft it revises (2026-10-23)', () => {
   const rec = (label: string, body: string, extra: Record<string, unknown> = {}) => ({ type: 'recommended_action' as const, recommendation: { actionId: 'hubspot.update', input: { objectType: 'deal', id: '4410', properties: { description: body } }, label, agentSlug: 'revenue-lead', suggestedDecision: 'approve' as const, ...extra } });
 

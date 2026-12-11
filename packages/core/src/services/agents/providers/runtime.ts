@@ -82,6 +82,8 @@ export type RuntimeRunOptions = {
   pageContext?: import('@/services/chat/pageContext').PageContext;
   /** A turn a person started in chat: their own MCP servers join it, on the claim too (`followingSources.ts`). */
   personTurn?: boolean;
+  /** The turn hands its caller cards to tap; signed into the claim for the tools (`claims.ts`). */
+  endUserCards?: boolean;
   /**
    * What this turn's spans are grouped under, as `session.id`.
    *
@@ -165,6 +167,7 @@ export async function runAgentOnRuntime(opts: RuntimeRunOptions): Promise<{
     timeZone,
     pageContext: opts.pageContext,
     ...(opts.personTurn && !opts.missionRunId ? { personTurn: true } : {}),
+    ...(opts.endUserCards ? { endUserCards: true } : {}),
     ...(work.workProjectId !== null ? { workProjectId: work.workProjectId } : {}),
   });
 

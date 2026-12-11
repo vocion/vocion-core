@@ -663,6 +663,7 @@ can only be read by the caller who started it.
 | Call | What it does |
 |---|---|
 | `POST /api/v1/live-chats` `{ caller, idempotencyKey, message }` | Opens a chat, or returns the one this person already has open, or the one this key made. 201 for new, 200 for existing. `message` is required (400 `VALIDATION_FAILED` without it): it is the chat's first message, posted before the chat goes to Agent Workspace, because Agent Workspace lets go of a conversation with no messages at once. It comes back as the chat's first message with its status; on a 200 it is not posted, so send it with `/messages`. If the start fails with an error, the message is marked failed with "The chat did not open, so this message did not reach a rep." (A start cut off mid-way, by a crash or a deploy, is failed later by the sweep, and a first message it left unconfirmed reads as one that may have arrived.) 409 `LIVE_CHAT_OFF` or `LIVE_CHAT_NOT_CONFIGURED` when the workspace cannot open one, or `START_IN_PROGRESS` when another start for the same person was being made at that moment (try again); 502 `PROVIDER_REFUSED` or 503 `PROVIDER_UNAVAILABLE` when the support desk did not, with the failed chat's id in `details.chatId`. A key keeps its chat even when the start failed, so try again with a new `idempotencyKey`. |
+| `GET /api/v1/live-chats?callerId=&conversationId=` | The person's chats opened by a tap in that conversation (the Chat with a rep card or `talk_to_a_person`), oldest first, the newest 50 at most, without messages: `chatId`, `state`, `endedReason`, `error`, `createdAt`, `endedAt`. The open chat, if there is one, is last. Read one with the call below for its messages. Another person's chats, another conversation's, and a chat started with `POST` (it has no conversation) are left out, and none at all is `{ chats: [] }`, not a 404. 400 `VALIDATION_FAILED` without `callerId`, or for a `conversationId` that is not a whole number from 1 to 2147483647. |
 | `GET /api/v1/live-chats/:id?callerId=&after=` | State and messages after the cursor, in the order they were stored (sort by `id`, not by `createdAt`). Poll this: it is the only way the app learns a chat ended. 404 `CHAT_NOT_FOUND` for a chat this caller did not start. The cursor waits on a message still sending, so a read can repeat a message with its final status: replace messages by `id`. While one is sending, every read starts from it; the sweep marks a message failed once it has been sending longer than a start or a send can take (about 16 minutes for Zendesk, never under five). |
 | `POST /api/v1/live-chats/:id/messages` `{ callerId, text }` | Sends the person's message. Before posting it, Vocion reads the conversation and posts only while Agent Workspace still holds it. If the rep already ended the session and Vocion hasn't heard yet, the message is kept as failed, the chat ends as `rep`, and the answer is 409 `CHAT_CLOSED` with "This chat has ended, so this message was not sent. Start a new chat to talk to a rep." (posting it would open a new ticket whose replies the person never sees). 409 `CHAT_NOT_READY` until the chat has reached Agent Workspace, 409 `CHAT_CLOSED` once it ended, 409 `LIVE_CHAT_NOT_CONFIGURED` when the source's credential no longer has what live chat needs; 404 `CHAT_NOT_FOUND` for a chat this caller did not start; 502 `MESSAGE_NOT_SENT` with the stored message when the support desk did not take it, or could not be read before it. |
 | `POST /api/v1/live-chats/:id/end` `{ callerId }` | Ends it, posts "The customer left the chat. Replies here will not reach them." into the conversation for the rep, then asks Zendesk to let go of the conversation (`releaseControl`, which leaves the rep's ticket open; see "Ending a chat from Agent Workspace" below). 404 `CHAT_NOT_FOUND` for a chat this caller did not start. |
@@ -685,6 +686,81 @@ Zendesk already let go of it. A chat ended by a solve is released by the
 sweep, like one the person ended, but with no note to the rep. A rep's reply that arrives up to
 ten minutes after the rep closed the chat is still shown. Errors are fixed
 sentences; Zendesk's own words go to the server log only.
+
+Each message carries `authorName`. On a rep's reply it is the rep's name,
+read from the webhook message's `author.displayName`, so the app can say who
+answered. That field is not yet confirmed on a live webhook delivery: in the
+AG-3688 spike (10 Dec 2026) a real rep reply showed the agent's name as its
+author and the webhook capture received that message, but which payload field
+held the name was not recorded, so the server logs
+`live chat rep reply has no author name` for any rep reply that arrives
+without one. It is null on the person's own
+messages and on a rep reply with no name (the reply is still stored and
+shown). It is plain text the desk supplied, with control characters removed
+and at most 200 characters: show it as text, never as HTML.
+
+### Offering it as a card: Chat with a rep
+
+An agent offers live chat the same way it offers a ticket: it puts up a card
+with `recommend_action`, action `live_chat.start`, with an empty
+`action_input` (`{}`). The calling app taps it with `run_workspace_card`, and
+the chat opens at once for the person who tapped, the tap being their request
+(`cardRunnable.tapIsApproval`, like `zendesk.create_ticket`). Nothing on the
+card is the model's: the first message is that person's latest message in the
+conversation, and the desk is the workspace's live chat source.
+
+- **The answer.** A tap that ran answers `status: done` with `result`
+  `{ chatId, state, created, receipt }`. Use `chatId` with the calls above. A
+  person who already has a chat open gets that chat back (`created: false`),
+  and nothing from this tap is posted to it: to send the person's latest
+  message, send it with `POST /api/v1/live-chats/:id/messages`.
+- **Find it again by the conversation.** One card is one run, so a second
+  tap on the same card answers `already_decided` with `result: null`. The
+  chat records the conversation the tap came from, so an app that keeps no
+  chat id finds it with `GET /api/v1/live-chats?callerId=&conversationId=`.
+  A person who taps in a second conversation while their first chat is still
+  open gets that chat back, and it stays listed under the first conversation
+  only.
+- **Live chat off.** With no source that has `liveChat.enabled`, the card is
+  not put up: `recommend_action` refuses it with the sentence below, so the
+  agent hears why and says something else, and `ask_workspace` returns no
+  such card. A tap on one put up earlier is
+  refused with "Live chat with a rep is not available right now." and opens
+  nothing.
+- **Try again.** When the desk could not be reached, the run fails with
+  `retryable: true`, and the next tap opens a new chat rather than returning
+  the failed one. After a failure without `retryable` (live chat not set up,
+  nothing the person said), the failure text says a later tap will not run
+  it, and that tap is refused with `RUNS_ONLY_ON_TAP`.
+- **Turning it off** for a workspace's end users is the same as for any card:
+  put `live_chat.start` below `execute-with-approval` in `trust.yaml`.
+- **Grant.** The action's grant is `start_live_chat`. A workspace token,
+  admin or member, holds every grant (`ROLE_GRANTS` in
+  `services/authz.ts`), so a tap needs no setup; a principal with only an
+  explicit grant list needs `start_live_chat` on it.
+- **Only from a tap.** `live_chat.start` sets `cardRunnable.tapOnly`: it
+  opens a chat for the person who tapped, so a proposal with no tap behind it
+  (`propose_action`, a card in the web app or Slack) is refused with
+  `VALIDATION_FAILED` and never filed to Review. Outside an `ask_workspace`
+  turn that asked for `end_user_cards` (a member's dashboard chat, Slack,
+  email, a mission, a schedule, or an app's turn without `end_user_cards`,
+  such as a member's own MCP client) `recommend_action` refuses it, so the
+  agent never says a button is there, and the agent's can-do retry and card
+  pass leave it out of what they offer there and while live chat is off.
+- **On the tap or not at all.** A Chat with a rep run never waits in Review,
+  because a person approving it later would open a chat for an end user who
+  has gone. When the tap cannot run it at once (a declared gate holds it, the
+  workspace is paused, or an earlier tap failed without `retryable`), the tap
+  is refused with `RUNS_ONLY_ON_TAP` and nothing is run or kept. A decision
+  made later (Review, an ask, a decision clock) never runs one either, and
+  an ask cannot offer it as an answer's effect: filing one is refused.
+- **From the app's own button.** `talk_to_a_person` runs `live_chat.start`
+  too, with `{}` and no model write. It keeps one run per conversation and
+  person, so a second press in the same conversation answers
+  `already_decided` with the first run's id and opens no second chat, even
+  after that chat has ended. For a new chat after one ends, start a new
+  conversation, or tap a Chat with a rep card the agent puts up (each card is
+  its own run).
 
 ### What runs on its own
 

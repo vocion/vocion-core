@@ -30,6 +30,7 @@ import type { DbTransaction } from '@/libs/DbTransaction';
 import type { LiveChatProvider, LiveChatWebhookEvent } from '@/libs/liveChat/types';
 import { and, asc, eq, gt, inArray, or, sql } from 'drizzle-orm';
 import { db } from '@/libs/DB';
+import { logger } from '@/libs/Logger';
 import { liveChatMessageSchema, liveChatSchema } from '@/models/Schema';
 import { endChat, nowOf, OPEN_STATES, updatedAtWhileOpen } from './chats';
 import { MAX_LIVE_CHAT_ID } from './liveChat';
@@ -126,7 +127,12 @@ async function applyWebhookEvent(chat: ChatRow | undefined, event: LiveChatWebho
   }
   const now = nowOf(deps);
   if (event.type === 'rep_replied') {
-    return recordRepReply(chat.id, event.message, now);
+    const stored = await recordRepReply(chat.id, event.message, now);
+    if (stored && event.message.authorName === null) {
+      // The app shows the rep's name from this; a desk that stops sending it should be seen, not just leave names blank.
+      logger.warn('live chat rep reply has no author name', { orgId: chat.orgId, chatId: chat.id, provider: chat.provider });
+    }
+    return stored;
   }
   if (event.type === 'rep_closed') {
     // `endChat` ends only a chat still open.
@@ -192,6 +198,7 @@ async function storeRepReply(tx: DbTransaction, chatId: number, reply: RepReply,
     body: reply.text,
     status: 'received',
     providerMessageId: reply.id,
+    authorName: reply.authorName,
     createdAt: received,
   }).onConflictDoNothing().returning({ id: liveChatMessageSchema.id });
   if (inserted.length === 0) {

@@ -58,7 +58,7 @@ import type { Principal } from '@/services/authz';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { CARD_CALLER_KEY, cardRunnableOf, checkCardInput } from '@/libs/actions/cardRunnable';
 import { denialMessage } from '@/libs/actions/denyMatch';
-import { getAction } from '@/libs/actions/registry';
+import { actionTakesNoInput, getAction } from '@/libs/actions/registry';
 import { db } from '@/libs/DB';
 import { FEATURES } from '@/libs/Langfuse/features';
 import { actionRunSchema, conversationMessageSchema, conversationSchema } from '@/models/Schema';
@@ -67,7 +67,7 @@ import { AuthzDeniedError, enforce } from '@/services/authz';
 import { chargeModelCall } from '@/services/budget/chargeModelCall';
 import { getConversation } from '@/services/ConversationService';
 import { denialFor } from '@/services/grants/denyLists';
-import { cardActionEnabled, cardRunStatusOf, cardTapPrincipal, endUserCaller, failureAnswer, proposeEndUserRun, withCardLock, WorkspaceCardError } from './workspaceCards';
+import { cardActionEnabled, cardRunStatusOf, cardTapPrincipal, endUserCaller, failureAnswer, proposeEndUserRun, TAP_ONLY_FAILURE_WORDING, withCardLock, WorkspaceCardError } from './workspaceCards';
 
 /** The tool the writer must call; its arguments are the action's input. */
 const WRITE_TOOL = 'write_request';
@@ -222,7 +222,7 @@ export async function talkToAPerson(input: TalkToAPersonInput, deps: TalkToAPers
     status: cardRunStatusOf(ran.status),
     outcome: ran.outcome,
     result: ran.result ?? null,
-    ...failureAnswer(ran, { failed: TALK_RUN_FAILED_MESSAGE, retryable: TALK_RUN_RETRYABLE_MESSAGE }),
+    ...failureAnswer(ran, cardRunnableOf(action)?.tapOnly ? TAP_ONLY_FAILURE_WORDING : { failed: TALK_RUN_FAILED_MESSAGE, retryable: TALK_RUN_RETRYABLE_MESSAGE }),
     ...(ran.underway ? { underway: { line: ran.underway.line } } : {}),
   };
 }
@@ -323,6 +323,10 @@ async function earlierRequestInput(orgId: string, dedupKey: string): Promise<Rec
  * @param deps - The writer, in tests.
  */
 async function freshRequestInput(tap: CheckedTap, deps: TalkToAPersonDeps): Promise<Record<string, unknown>> {
+  // An action with no fields (live_chat.start) has nothing to write: its input is {} and no model is paid to say so.
+  if (actionTakesNoInput(tap.action)) {
+    return {};
+  }
   const writeRequest = deps.writeRequest ?? writeRequestFromConversation;
   const conversation = await conversationAsText(tap.orgId, tap.conversationId);
   const guide = await cardRunnableOf(tap.action)?.inputGuide?.(tap.orgId) ?? null;

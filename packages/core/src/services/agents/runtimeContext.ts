@@ -189,6 +189,12 @@ export type RuntimeContextOptions = {
   missionRunId?: number;
   /** The persisted conversation this turn belongs to, stamped on `tool_call` rows. */
   conversationId?: number;
+  /**
+   * The turn hands its caller cards to tap (`ask_workspace` with `end_user_cards`,
+   * `services/chat/workspaceTurn.ts`). Only such a turn offers or accepts a card for
+   * an action only an end user's tap can run (`cardRunnable.tapOnly`).
+   */
+  endUserCards?: boolean;
   /** Where the person is in the app right now, read by the `page_context` tool. */
   pageContext?: RuntimeContext['pageContext'];
   /** The person's message this turn, for gates on the turn's own ask. */
@@ -260,6 +266,7 @@ export function runtimeContextFromScope(
     missionSlug: opts.missionSlug,
     missionRunId: opts.missionRunId,
     conversationId: opts.conversationId,
+    ...(opts.endUserCards ? { endUserCards: true } : {}),
     pageContext: opts.pageContext,
     turnMessage: opts.turnMessage,
     provider: opts.provider,

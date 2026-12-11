@@ -6257,6 +6257,15 @@ export const liveChatSchema = pgTable(
     orgId: text('org_id').notNull(),
     /** The end user, by the calling app's own id. */
     callerId: text('caller_id').notNull(),
+    /**
+     * The conversation the chat was opened from: the one where the end user
+     * tapped Chat with a rep (`live_chat.start`). Null for a chat started over
+     * `POST /api/v1/live-chats`, which has none. The app finds the person's
+     * chats from a conversation by it (`liveChatsInConversation`), so it never
+     * has to store a chat id. No foreign key and no index of its own: see
+     * migration 0240.
+     */
+    conversationId: integer('conversation_id'),
     /** Sent by the caller with `start`; a repeat returns the chat it already opened. */
     idempotencyKey: text('idempotency_key').notNull(),
     /** The connector kind of the provider that carries the chat, like `zendesk` (`libs/liveChat/registry.ts`). */
@@ -6347,6 +6356,12 @@ export const liveChatMessageSchema = pgTable(
     status: text('status').notNull(),
     providerMessageId: text('provider_message_id'),
     lastError: text('last_error'),
+    /**
+     * The rep's name as the support desk showed it on their reply, for the app
+     * to show beside it (AG-3726). Null on the end user's own messages, and on
+     * a rep reply whose desk sent no name.
+     */
+    authorName: text('author_name'),
     createdAt: timestamp('created_at', { mode: 'date' }).defaultNow().notNull(),
   },
   table => [

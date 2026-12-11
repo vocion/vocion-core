@@ -38,7 +38,7 @@ import { withWorkProject, workProjectId } from '@/services/connect/connectionSco
 import { assertOutboundAllowed } from '@/services/crm/outboundPolicy';
 import { denialFor } from '@/services/grants/denyLists';
 import { getCredentialsForSource } from '@/services/SourceCredentialService';
-import { assertWorkspaceRunning } from '@/services/workspacePause';
+import { assertWorkspaceRunning, WorkspacePausedError } from '@/services/workspacePause';
 
 export class ActionError extends Error {
   code: string;
@@ -46,6 +46,48 @@ export class ActionError extends Error {
     super(message);
     this.name = 'ActionError';
     this.code = code;
+  }
+}
+
+/**
+ * The refusal code for an action only an end user's tap can run
+ * (`cardRunnable.tapOnly`) when it cannot run on the tap itself: nothing ran,
+ * and nothing was kept to run later.
+ */
+export const RUNS_ONLY_ON_TAP = 'RUNS_ONLY_ON_TAP';
+
+/**
+ * What a tap-only action's refusal says. Fixed and plain: the calling app tells
+ * its end user, so it names no gate, pause or earlier failure.
+ * @param action - The action.
+ */
+function runsOnlyOnTapMessage(action: Pick<Action, 'name'>): string {
+  return `${action.name} did not run. It runs only at the moment it is tapped and could not run now, so nothing was kept to run later.`;
+}
+
+/**
+ * Refuse a tap on a tap-only action (`cardRunnable.tapOnly`) that would not run
+ * at once: the tap is not the approval, a gate holds the run, or the workspace
+ * is paused. Such an action acts for the end user who is there now
+ * (`live_chat.start` opens a chat for them), so a run left waiting and approved
+ * later would act for someone who has gone.
+ * @param action - The tap-only action.
+ * @param orgId - The workspace.
+ * @param runsNow - The tap is the approval and no gate holds the run.
+ */
+async function refuseTapOnlyThatWouldWait(action: Action, orgId: string, runsNow: boolean): Promise<void> {
+  if (!runsNow) {
+    throw new ActionError(RUNS_ONLY_ON_TAP, runsOnlyOnTapMessage(action));
+  }
+  // Asked before the run is written: `executeAction` would refuse a paused
+  // workspace only after the row exists, and leave it there to run later.
+  try {
+    await assertWorkspaceRunning(orgId, 'gated_action');
+  } catch (error) {
+    if (error instanceof WorkspacePausedError) {
+      throw new ActionError(RUNS_ONLY_ON_TAP, runsOnlyOnTapMessage(action));
+    }
+    throw error;
   }
 }
 
@@ -515,6 +557,11 @@ async function proposeActionInTurn(input: {
   if (!action) {
     throw new ActionError('UNKNOWN_ACTION', `No registered action: ${input.actionId}`);
   }
+  // An action only an end user's tap can run (`cardRunnable.tapOnly`) is never
+  // filed without one: nobody approving it in Review could make it work.
+  if (action.cardRunnable?.tapOnly && !input.origin?.caller) {
+    throw new ActionError('VALIDATION_FAILED', `${action.name} runs only when an end user taps it in an app's chat, so it cannot be filed for approval. Offer it as a card in that app's chat instead.`);
+  }
   // A schema violation (missing `dedupOn`, a payload the type's shape
   // rejects, …) is the caller's mistake, not a server fault. Every caller of
   // `proposeAction` — the agent's `propose_action` tool, the write API, the
@@ -642,6 +689,11 @@ async function proposeActionInTurn(input: {
   const gated = (!input.approvedByTap && (decision.gate === 'approve'
     || (input.principal.kind === 'agent' && typeof input.proposal?.confidence === 'number')))
   || gateHold !== null;
+  // A TAP-ONLY ACTION RUNS ON ITS TAP OR NOT AT ALL: never left waiting in
+  // Review, where an approval hours later would act for an end user who has gone.
+  if (action.cardRunnable?.tapOnly) {
+    await refuseTapOnlyThatWouldWait(action, input.orgId, input.approvedByTap === true && !gated);
+  }
   // WHAT THE RECOMMENDATION ASSUMES, read now, for the check made when it is
   // decided (`Action.basisFor`, `services/proposals/staleness.ts`). Only for a
   // run that will wait for a decision: one that runs now is checked by nothing.
@@ -678,6 +730,13 @@ async function proposeActionInTurn(input: {
       // `result.failedAttempts`, the way an edit of a failed run does below:
       // clearing `error` alone would erase that it ever failed.
       const failed = existing.status === 'failed';
+      // The failures so far are the ones already set aside plus the one on the run now.
+      const failedSafeToRetry = failed && mayTryAgainAutomatically(action, existing.error, failedAttemptsOf(existing.result).length + 1);
+      // A tap-only action's run comes back only for Try again, which runs it
+      // below; any other refresh would leave it waiting for a person.
+      if (action.cardRunnable?.tapOnly && !failedSafeToRetry) {
+        throw new ActionError(RUNS_ONLY_ON_TAP, runsOnlyOnTapMessage(action));
+      }
       await tx
         .update(actionRunSchema)
         .set({
@@ -708,9 +767,6 @@ async function proposeActionInTurn(input: {
           decidedAt: null,
         })
         .where(eq(actionRunSchema.id, existing.id));
-      // Read before the write above cleared the error. The failures so far are
-      // the ones already set aside plus the one on the run now.
-      const failedSafeToRetry = failed && mayTryAgainAutomatically(action, existing.error, failedAttemptsOf(existing.result).length + 1);
       return { id: existing.id, input: stored.input, proposal: stored.proposal, failedSafeToRetry };
     });
     if (refreshed) {
@@ -1146,6 +1202,11 @@ async function executeActionInScope(
   // `done` and `rejected` have real outcomes that a re-run would undo.
   if (run.status !== 'pending' && run.status !== 'approved' && run.status !== 'failed') {
     throw new ActionError('INVALID_STATE', `action_run ${runId} is ${run.status} — already decided, cannot execute`);
+  }
+  // A tap-only action runs only on its tap, never on a decision made later
+  // (Review, an ask, a decision clock): that would act for an end user who has gone.
+  if (action.cardRunnable?.tapOnly && opts?.reviewedBy) {
+    throw new ActionError(RUNS_ONLY_ON_TAP, runsOnlyOnTapMessage(action));
   }
   // THE GRANTS DENY LIST, read again at the decision: a run filed before an
   // entry was added is refused when it is approved, and the run stays where

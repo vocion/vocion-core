@@ -19,6 +19,12 @@ describe('the fields each action takes, for a model', () => {
     expect(hints).toMatch(/^tracker\.comment: .*kind=completion\|sensitive\|update/m);
   });
 
+  it('tells the model an action with no fields takes {}, never a blank line it might fill in', () => {
+    expect(actionInputHints(['live_chat.start'])).toBe('live_chat.start: (no fields; send {})');
+    // An action with fields still lists them.
+    expect(actionInputHints(['zendesk.create_ticket'])).toMatch(/^zendesk\.create_ticket: .*subject\*/);
+  });
+
   it('describes every registered action when asked for none in particular', () => {
     expect(actionInputHints().split('\n').length).toBeGreaterThan(10);
   });

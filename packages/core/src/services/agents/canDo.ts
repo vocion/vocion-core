@@ -24,6 +24,8 @@
  * (`triedNoAct`) is read as such, and both passes say to try again now.
  */
 
+import type { ActionSourceScope } from '@/libs/actions/availability';
+
 /** The harness rule, stated once in every agent's prompt (`services/agents/harness.ts`). */
 export const CAN_DO_RULE = 'CAN BEFORE CAN\'T: before you tell the person an action or a tool is unavailable, look for it — in ACTIONS (what propose_action takes) and with tool search — and try it. Never say you cannot do something you have not tried. When a step you ran failed, say which step and the error it gave, not "I can\'t".';
 
@@ -105,4 +107,21 @@ export function canDoNudge(actionId: string, failures: readonly FailedStep[], ho
     ...(how.triedNothing ? [OLD_FAILURE_LINE] : []),
     failed ? `These steps failed this turn:\n${failed}\nIf the action fails too, say which step failed and its error, in one line; never "I can't".` : 'If it fails, say which step failed and its error, in one line; never "I can\'t".',
   ].join('\n');
+}
+
+/**
+ * The actions the can-do read may match a reply against, one short line each:
+ * the ones this turn may offer (`services/agents/offerableActions.ts`), so a
+ * retry is never a whole second run spent on a card recommend_action would
+ * refuse (`live_chat.start` in a turn that hands nobody cards, or with live chat
+ * off).
+ * @param turn - The turn.
+ * @param turn.orgId - The workspace.
+ * @param turn.endUserCards - Whether the turn hands its caller cards to tap.
+ * @param turn.scope - The agent's sources and deny lists.
+ */
+export async function canDoActions(turn: { orgId: string; endUserCards: boolean; scope: ActionSourceScope }): Promise<Array<{ id: string; line: string }>> {
+  const { offerableActions } = await import('./offerableActions');
+  const offered = await offerableActions(turn);
+  return offered.map(action => ({ id: action.id, line: action.description.split(/(?<=\.)\s/)[0]!.slice(0, 200) }));
 }

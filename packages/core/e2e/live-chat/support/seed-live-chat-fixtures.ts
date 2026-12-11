@@ -5,6 +5,9 @@
  * Conversations API key and webhook secret), and an API token. Earlier runs'
  * workspace is removed first, so every run starts with no chats.
  *
+ * The workspace's agent (`support-lead`) is what the spec's `ask_workspace`
+ * turns talk to; the scripted model answers for it.
+ *
  * Prints one JSON line on stdout, `{ orgId, token }`; everything else goes to
  * stderr.
  *
@@ -18,7 +21,7 @@
 import process from 'node:process';
 import { eq } from 'drizzle-orm';
 import { db } from '@/libs/DB';
-import { knowledgeSourceSchema, liveChatSchema, projectSchema, tenantAccountSchema } from '@/models/Schema';
+import { actionRunSchema, agentSchema, conversationSchema, knowledgeSourceSchema, liveChatSchema, projectSchema, tenantAccountSchema } from '@/models/Schema';
 import { issueToken } from '@/services/ApiTokenService';
 import { storeCredentialForSource } from '@/services/SourceCredentialService';
 import 'dotenv/config';
@@ -37,24 +40,32 @@ const CREDENTIAL = {
   conversationsWebhookSecret: 'zd-webhook-fixture-not-real-e2e3',
 };
 
-/** Remove the workspace an earlier run made, chats and all. */
+/** Remove the workspace an earlier run made, chats, card conversations and their runs too. */
 async function removeEarlierRun(): Promise<void> {
   const [existing] = await db.select({ id: projectSchema.id }).from(projectSchema).where(eq(projectSchema.slug, PROJECT_SLUG)).limit(1);
   if (existing) {
     await db.delete(liveChatSchema).where(eq(liveChatSchema.orgId, existing.id));
+    await db.delete(actionRunSchema).where(eq(actionRunSchema.orgId, existing.id));
+    // Messages go with their conversation (FK cascade).
+    await db.delete(conversationSchema).where(eq(conversationSchema.orgId, existing.id));
     await db.delete(knowledgeSourceSchema).where(eq(knowledgeSourceSchema.orgId, existing.id));
+    await db.delete(agentSchema).where(eq(agentSchema.orgId, existing.id));
     await db.delete(projectSchema).where(eq(projectSchema.id, existing.id));
   }
   await db.delete(tenantAccountSchema).where(eq(tenantAccountSchema.slug, ACCOUNT_SLUG));
 }
 
-/** Make the workspace and its Zendesk source, and store the source's credential. */
+/** The agent `ask_workspace` asks; what it says comes from the scripted model (`scripts/model.json`). */
+const AGENT_SLUG = 'support-lead';
+
+/** Make the workspace, its agent and its Zendesk source, and store the source's credential. */
 async function createWorkspace(): Promise<string> {
   const stamp = Date.now();
   const accountId = `acct-e2e-live-chat-${stamp}`;
   const orgId = `proj-e2e-live-chat-${stamp}`;
   await db.insert(tenantAccountSchema).values({ id: accountId, name: 'E2E Live Chat', slug: ACCOUNT_SLUG });
-  await db.insert(projectSchema).values({ id: orgId, accountId, slug: PROJECT_SLUG, name: 'E2E Live Chat' });
+  await db.insert(projectSchema).values({ id: orgId, accountId, slug: PROJECT_SLUG, name: 'E2E Live Chat', leadAgentSlug: AGENT_SLUG });
+  await db.insert(agentSchema).values({ orgId, slug: AGENT_SLUG, name: 'Support lead', systemPrompt: 'Help the app\'s users. When they ask for a person, offer Chat with a rep.' });
   await db.insert(knowledgeSourceSchema).values({ orgId, slug: 'zendesk', kind: 'zendesk', configJson: { liveChat: { enabled: true } } });
   await storeCredentialForSource({ orgId, sourceSlug: 'zendesk', raw: CREDENTIAL, displayName: 'E2E live chat Zendesk' });
   return orgId;

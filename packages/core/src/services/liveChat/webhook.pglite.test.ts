@@ -10,6 +10,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeLiveChatProvider } from '@/libs/liveChat/fakeProvider';
 import { registerLiveChatProvider, unregisterLiveChatProvider } from '@/libs/liveChat/registry';
+import { logger } from '@/libs/Logger';
+import { getLiveChat } from './liveChat';
 import { runLiveChatSweep } from './sweep';
 import {
   addSource,
@@ -116,6 +118,36 @@ describe('applyLiveChatWebhook, a rep\'s reply', () => {
     expect([first, again]).toEqual([{ events: 1, applied: 1 }, { events: 1, applied: 0 }]);
     expect(await row(chat!.id)).toMatchObject({ state: 'connected', firstRepReplyAt: new Date('2026-12-07T15:01:00Z'), lastActivityAt: new Date('2026-12-07T15:01:00Z') });
     expect((await messagesOf(chat!.id)).map(m => [m.direction, m.body, m.status, m.providerMessageId])).toEqual([['rep', 'Hi, Sam here', 'received', 'zd_rep_1']]);
+  });
+
+  it('saves the rep\'s name on their reply and returns it on the next read, and leaves it null when the desk sent none', async () => {
+    const orgId = await workspace();
+    const [chat] = await insertChats({ orgId, callerId: 'person-1', state: 'waiting', providerConversationId: 'conv_1' });
+    const unnamed = repReply('zd_rep_2', 'Still with you', 'conv_1', '2026-12-07T15:02:00Z');
+    (unnamed.payload.message.author as { displayName?: string }).displayName = undefined;
+
+    await applyLiveChatWebhook(orgId, 'zendesk', delivery(repReply('zd_rep_1', 'Hi, Sam here', 'conv_1', '2026-12-07T15:01:00Z')), AT);
+    await applyLiveChatWebhook(orgId, 'zendesk', delivery(unnamed), AT);
+    const read = await getLiveChat({ orgId, callerId: 'person-1', chatId: chat!.id });
+
+    expect(read.messages.map(m => [m.body, m.authorName])).toEqual([['Hi, Sam here', 'Sam'], ['Still with you', null]]);
+  });
+
+  it('logs a stored rep reply that came with no name, once, and never a named one or a repeat delivery', async () => {
+    const orgId = await workspace();
+    const [chat] = await insertChats({ orgId, callerId: 'person-1', state: 'waiting', providerConversationId: 'conv_1' });
+    const unnamed = repReply('zd_rep_2', 'Still with you', 'conv_1', '2026-12-07T15:02:00Z');
+    (unnamed.payload.message.author as { displayName?: string }).displayName = undefined;
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+
+    await applyLiveChatWebhook(orgId, 'zendesk', delivery(repReply('zd_rep_1', 'Hi, Sam here', 'conv_1', '2026-12-07T15:01:00Z')), AT);
+    await applyLiveChatWebhook(orgId, 'zendesk', delivery(unnamed), AT);
+    await applyLiveChatWebhook(orgId, 'zendesk', delivery(unnamed), AT);
+    // LogTape's warn is overloaded, so the spy types its calls by the last overload; they are (message, properties) here.
+    const nameWarnings = (warn.mock.calls as unknown[][]).filter(call => call[0] === 'live chat rep reply has no author name');
+    warn.mockRestore();
+
+    expect(nameWarnings).toEqual([['live chat rep reply has no author name', { orgId, chatId: chat!.id, provider: 'zendesk' }]]);
   });
 
   it('keeps the first reply\'s time when later replies come', async () => {

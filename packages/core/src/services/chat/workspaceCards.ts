@@ -131,6 +131,13 @@ export async function cardActionEnabled(orgId: string, actionId: string, input: 
 
 /**
  * Decide what a card an agent put up becomes for the calling app.
+ *
+ * A card whose tap the action's own `precheck` would refuse right now is
+ * refused here too, so the end user is never shown a button that can only fail
+ * (`live_chat.start` in a workspace with live chat off). The precheck is asked
+ * with the workspace alone (`{ orgId }`), since no one has tapped yet;
+ * `live_chat.start`'s reads nothing else. A precheck that throws drops the
+ * card, as any card that cannot be checked is dropped (`settleCardVerdict`).
  * @param orgId - The workspace.
  * @param card - The recommendation as the turn saw it.
  * @param card.actionId - The action it names.
@@ -153,7 +160,8 @@ export async function judgeCard(orgId: string, card: { actionId: string; label: 
   }
   const checked = checkCardInput(action, card.input);
   if (checked.ok) {
-    return { kind: 'card' };
+    const refusal = action.precheck ? await action.precheck({ orgId }, checked.input) : undefined;
+    return refusal ? { kind: 'refused', why: refusal } : { kind: 'card' };
   }
   if (checked.reason === 'reserved-field') {
     return { kind: 'refused', why: checked.problem };
@@ -358,6 +366,24 @@ export const CARD_RUN_FAILED_MESSAGE = 'the action did not complete. Tell your u
  * as {@link CARD_RUN_FAILED_MESSAGE}.
  */
 export const CARD_RUN_RETRYABLE_MESSAGE = 'the action could not finish because a service it needs was busy or could not be reached, so it may or may not have gone through. Tell your user that, and that tapping the card again tries again without doing it twice, or puts it in front of a workspace person if it cannot run on its own now.';
+
+/** The fixed text a failed tap answers with: one for a failure, one for a failure that is safe to repeat. */
+export type TapFailureWording = { failed: string; retryable: string };
+
+/** A card tap's failure text. */
+const CARD_FAILURE_WORDING: TapFailureWording = { failed: CARD_RUN_FAILED_MESSAGE, retryable: CARD_RUN_RETRYABLE_MESSAGE };
+
+/**
+ * The failure text for an action only a tap can run (`cardRunnable.tapOnly`), on
+ * a card or a button alike. Such a run never waits in Review (`RUNS_ONLY_ON_TAP`
+ * in `services/ActionService.ts`), so unlike {@link CARD_RUN_FAILED_MESSAGE} a
+ * later tap puts nothing in front of a workspace person. Fixed text for the
+ * same reason.
+ */
+export const TAP_ONLY_FAILURE_WORDING: TapFailureWording = {
+  failed: 'the action did not complete. Tell your user it did not go through. Tapping again does not run it again, and nothing was kept to run later.',
+  retryable: 'the action could not finish because a service it needs was busy or could not be reached, so it may or may not have gone through. Tell your user that, and that tapping again tries again without doing it twice.',
+};
 
 /**
  * What `run_workspace_card` tells the app when the workspace's own check sent
@@ -621,16 +647,10 @@ export async function runWorkspaceCard(input: RunWorkspaceCardInput): Promise<Ru
     status: cardRunStatusOf(ran.status),
     outcome: ran.outcome,
     result: ran.result ?? null,
-    ...failureAnswer(ran),
+    ...failureAnswer(ran, cardRunnable.tapOnly ? TAP_ONLY_FAILURE_WORDING : CARD_FAILURE_WORDING),
     ...(ran.underway ? { underway: { line: ran.underway.line } } : {}),
   };
 }
-
-/** The fixed text a failed tap answers with: one for a failure, one for a failure that is safe to repeat. */
-export type TapFailureWording = { failed: string; retryable: string };
-
-/** A card tap's failure text. */
-const CARD_FAILURE_WORDING: TapFailureWording = { failed: CARD_RUN_FAILED_MESSAGE, retryable: CARD_RUN_RETRYABLE_MESSAGE };
 
 /**
  * The fixed text, and the Try again flag, for a tap whose run failed; nothing when it did not.

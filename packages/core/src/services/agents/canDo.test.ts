@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CAN_DO_RULE, canDoNudge, failedStepsLine, toolThatPutsUp, triedNoAct, worthCheckingCanDo } from './canDo';
+import { CAN_DO_RULE, canDoActions, canDoNudge, failedStepsLine, toolThatPutsUp, triedNoAct, worthCheckingCanDo } from './canDo';
 
 vi.mock('@/services/budget/chargeModelCall', () => ({ chargeModelCall: vi.fn(async () => undefined) }));
+// Whether the workspace has live chat on, as `live_chat.start`'s precheck reads it.
+const liveChat = vi.hoisted(() => ({ on: true }));
+vi.mock('@/services/liveChat/sources', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/services/liveChat/sources')>()),
+  enabledLiveChatSource: async () => (liveChat.on ? { slug: 'zendesk' } : null),
+}));
 
 const { readUnableClaim } = await import('./turnJudge');
 
@@ -99,5 +105,31 @@ describe('can before can\'t (a HubSpot deal update, 2026-10-28)', () => {
     expect(again).not.toContain('propose_action');
     expect(again).toContain('the person is asking again, so try it again now');
     expect(canDoNudge('hubspot.update', [{ tool: 'mcp_call', message: 'tool not found' }])).not.toContain('asking again');
+  });
+});
+
+describe('the actions the can-do read checks a reply against', () => {
+  const scope = { connectorSources: ['zendesk'], sourceKinds: { zendesk: 'zendesk' } };
+
+  it('leaves out Chat with a rep in a turn that hands nobody cards to tap, so no second run is spent on a card that would be refused', async () => {
+    const ids = (await canDoActions({ orgId: 'org_cando', endUserCards: false, scope })).map(action => action.id);
+
+    expect(ids).not.toContain('live_chat.start');
+    expect(ids).toContain('zendesk.create_ticket');
+  });
+
+  it('keeps Chat with a rep in a turn that hands its end user cards to tap', async () => {
+    const ids = (await canDoActions({ orgId: 'org_cando', endUserCards: true, scope })).map(action => action.id);
+
+    expect(ids).toContain('live_chat.start');
+  });
+
+  it('leaves out Chat with a rep in a card turn while live chat is off, since its card would be refused', async () => {
+    liveChat.on = false;
+    const ids = (await canDoActions({ orgId: 'org_cando', endUserCards: true, scope })).map(action => action.id);
+    liveChat.on = true;
+
+    expect(ids).not.toContain('live_chat.start');
+    expect(ids).toContain('zendesk.create_ticket');
   });
 });

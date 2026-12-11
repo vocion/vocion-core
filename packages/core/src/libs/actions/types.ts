@@ -619,6 +619,20 @@ export type Action<S extends z.ZodType = z.ZodType> = {
      */
     tapIsApproval?: true;
     /**
+     * The action runs only for the end user who tapped it: it reads
+     * `ctx.caller` and has nothing to do without one (`live_chat.start` opens
+     * a chat FOR that person). A proposal with no tap behind it (an agent's
+     * card in the web app or Slack, `propose_action`, a mission) is refused
+     * before anything is filed (`proposeAction`), because a member approving
+     * it in Review could only watch it fail. And a tap runs it at once or not
+     * at all: a tap that is not the approval (`tapIsApproval`), a gate that
+     * holds the run, a paused workspace, or an earlier failure that is not safe
+     * to repeat refuses the tap (`RUNS_ONLY_ON_TAP`) and keeps nothing, and a
+     * later decision (Review, an ask, a decision clock) never runs it, since by
+     * then the end user it acts for has gone.
+     */
+    tapOnly?: true;
+    /**
      * What a model writing this action's input from a conversation, with no
      * card (`talk_to_a_person`), must know about this workspace that the input
      * schema cannot say, such as the names a field has to be one of. Read per
@@ -887,6 +901,12 @@ export type Action<S extends z.ZodType = z.ZodType> = {
    * on tenant state — an object type the org never defined, a source with no
    * credentials. Return a plain-language reason to refuse the proposal, or
    * nothing to let it through.
+   *
+   * For a card-runnable action, `judgeCard` (`services/chat/workspaceCards.ts`)
+   * also asks it when an agent puts the card up, with `{ orgId }` alone (no
+   * tap yet, so no caller and no turn), and drops the card on a refusal or a
+   * throw. A card-runnable action's precheck that needs more than the
+   * workspace must let that call through, or its card never shows.
    *
    * Refusing here leaves no queue item behind. That matters: an action whose
    * `onProposed` quietly gives up still reports success to its caller, and an
