@@ -35,7 +35,18 @@ vi.mock('@/services/ReviewService', () => ({
 }));
 
 const proposeAction = vi.fn();
+/** The real error's shape (`code` + message), so writeApi's `instanceof ActionError` mapping runs. */
+const { ActionError } = vi.hoisted(() => ({
+  ActionError: class ActionError extends Error {
+    code: string;
+    constructor(code: string, message: string) {
+      super(message);
+      this.code = code;
+    }
+  },
+}));
 vi.mock('@/services/ActionService', () => ({
+  ActionError,
   proposeAction: (...args: unknown[]) => proposeAction(...args),
 }));
 
@@ -498,5 +509,42 @@ describe('apiProposeReview', () => {
       .rejects
       .toMatchObject({ status: 400 });
     expect(proposeAction).not.toHaveBeenCalled();
+  });
+});
+
+describe('a grants deny list refusal reaches the caller as a 403 with the sentence', () => {
+  const SENTENCE = 'Not allowed to run gmail.send: "gmail" is on the workspace\'s deny list (defaults.grants.deny in workspace.yaml), which blocks it for every agent, workflow, API token and person.';
+
+  it('propose: FORBIDDEN from ActionService is a 403 FORBIDDEN carrying the message, not a 400 or a 500', async () => {
+    proposeAction.mockRejectedValue(new ActionError('FORBIDDEN', SENTENCE));
+
+    const refused = await apiProposeReview(owner, { ...ADVICE, actionId: 'gmail.send', input: { to: 'ops@kestrel.example' }, agentSlug: 'sweeper' }).catch((error: unknown) => error);
+
+    expect(refused).toBeInstanceOf(WriteApiError);
+    expect(refused).toMatchObject({ status: 403, code: 'FORBIDDEN', message: SENTENCE });
+  });
+
+  it('propose: other ActionError codes keep their own mapping (a bad payload is still not a 403)', async () => {
+    proposeAction.mockRejectedValue(new ActionError('VALIDATION_FAILED', 'to: Required'));
+
+    const refused = await apiProposeReview(owner, { ...ADVICE, actionId: 'gmail.send', input: {}, agentSlug: 'sweeper' }).catch((error: unknown) => error);
+
+    expect(refused).toBeInstanceOf(WriteApiError);
+    expect((refused as WriteApiError).status).not.toBe(403);
+  });
+
+  it('decide: FORBIDDEN from the approval is a 403 FORBIDDEN carrying the message', async () => {
+    mockDecide.mockRejectedValueOnce(new ActionError('FORBIDDEN', SENTENCE));
+
+    const refused = await apiDecideReview(owner, { kind: 'action', id: 9, action: 'approve' }).catch((error: unknown) => error);
+
+    expect(refused).toBeInstanceOf(WriteApiError);
+    expect(refused).toMatchObject({ status: 403, code: 'FORBIDDEN', message: SENTENCE });
+  });
+
+  it('decide: INVALID_STATE is still a 409, so the 403 mapping did not swallow it', async () => {
+    mockDecide.mockRejectedValueOnce(new ActionError('INVALID_STATE', 'action_run 9 is done'));
+
+    await expect(apiDecideReview(owner, { kind: 'action', id: 9, action: 'approve' })).rejects.toMatchObject({ status: 409, code: 'INVALID_STATE' });
   });
 });

@@ -6,6 +6,7 @@
  * lock-step. New runtime, same events.
  */
 
+import type { DenyLists } from '@/libs/actions/denyMatch';
 import type { SelfUpdateReceipt } from '@/libs/actions/selfUpdate';
 import type { SuggestedDecision } from '@/libs/actions/suggestedDecision';
 
@@ -602,7 +603,16 @@ export type RuntimeContext = {
     recommendActionBackstop?: boolean;
     /** Action kinds this agent earns trust for on its own ledger (`<kind>.<agent-slug>`); see the workspace schema. */
     ownLedger?: string[];
+    /** This agent's grants deny list (`harness.grants.deny`, `libs/actions/denyList.ts`). */
+    grants?: { deny?: string[] };
   };
+  /**
+   * The deny lists this turn runs under: the workspace's and this agent's
+   * (`libs/actions/denyList.ts`). The cards the turn offers leave out what
+   * they deny outright; ActionService still checks every run. Absent denies
+   * nothing.
+   */
+  denyLists?: DenyLists;
   /**
    * Side-channel for emitting structured events the LLM stream can't
    * naturally produce (documents sidebar, skill_result cards). Tool

@@ -34,6 +34,7 @@ import type { HandOffGuard } from './handOff';
 import type { ToolLoadingSummary } from './toolLoading';
 import type { FilingType } from './tools/fileRecord';
 import type { RuntimeContext } from './types';
+import type { DenyLists } from '@/libs/actions/denyMatch';
 import type { LangChainProvider } from '@/libs/llm';
 import type { RestSourceSpec } from '@/libs/rest/spec';
 import type { OperatingIntentManifest } from '@/libs/workspace/schemas';
@@ -66,7 +67,7 @@ import { FINISH_THE_READ } from './finishTheRead';
 import { createHandOffMiddleware } from './handOff';
 import { createMemoryDigestMiddleware } from './memoryDigest';
 import { PROGRESS_WORDS } from './progressWords';
-import { agentScope, createEvidenceHandoffMiddleware, createLookupMemoMiddleware, runtimeContextFromScope, workScopeFor } from './runtimeContext';
+import { agentScope, createEvidenceHandoffMiddleware, createLookupMemoMiddleware, runtimeContextFromScope, turnDenyLists, workScopeFor } from './runtimeContext';
 import { NO_SCREEN_CLAIMS } from './screenClaims';
 import { createSeenImagesMiddleware, takesToolResultImages } from './toolResultImages';
 import { buildDomainTools } from './tools/registry';
@@ -305,6 +306,8 @@ type AgentBlueprint = {
   restSources?: RestSourceSpec[];
   /** Connector kinds retained for source-gated tools in every chat runtime. */
   sourceKinds?: Record<string, string>;
+  /** The workspace's grants deny list as read with the scope; a turn reads it again per request (`turnDenyLists`). */
+  grantsDeny?: string[];
   /** The tools this agent keeps loaded; the rest are found by tool search (`toolTiers.ts`). Null defers nothing. */
   hotTools?: string[] | null;
   /** In `core` tool loading, the text of the agent's skills and playbooks: a tool they name stays loaded (`toolLoading.ts`). */
@@ -388,7 +391,7 @@ export async function buildAgentDefinition(orgId: string, agentSlug: string): Pr
   // tool (`file_<slug>`), references resolved to this workspace's record
   // slugs; and the REST sources it holds with the endpoints each declares.
   // An apply resets the blueprint cache, so a toggle reaches the next turn.
-  const { enabledPlugins, defaultTimeZone, filingTypes, restSources, sourceKinds, workspaceKind } = await agentScope(orgId, row);
+  const { enabledPlugins, defaultTimeZone, filingTypes, restSources, sourceKinds, workspaceKind, grantsDeny } = await agentScope(orgId, row);
   // The workspace's stated operating intent, once per blueprint, from the
   // column the applier writes. `null` is "nobody has told this factory
   // anything", which the note says out loud rather than treating as permission.
@@ -556,7 +559,10 @@ export async function buildAgentDefinition(orgId: string, agentSlug: string): Pr
   // tools point at it. An agent that holds neither tool carries none of it.
   const heldTools = new Set(canonicalToolNames(row.harnessConfig?.excludeTools));
   const { actionCatalog } = await import('@/libs/actions/registry');
-  const ACTIONS = heldTools.has('recommend_action') && heldTools.has('propose_action') ? '' : actionCatalog({ connectorSources: row.connectorSources ?? [], sourceKinds });
+  // Actions a grants deny list names outright are left out. This list is
+  // cached with the blueprint, which a turn rebuilds when the lists it reads
+  // differ (`denyListsChanged`); the cards and every run read them fresh.
+  const ACTIONS = heldTools.has('recommend_action') && heldTools.has('propose_action') ? '' : actionCatalog({ connectorSources: row.connectorSources ?? [], sourceKinds, denyLists: { workspace: grantsDeny ?? [], agent: row.harnessConfig?.grants?.deny ?? [], agentSlug: row.slug } });
   const { CAN_DO_RULE } = await import('./canDo');
   systemPrompt = [systemPrompt, OUTPUT_DISCIPLINE, CAN_DO_RULE, ACTIONS].filter(Boolean).join('\n\n');
 
@@ -587,7 +593,7 @@ export async function buildAgentDefinition(orgId: string, agentSlug: string): Pr
   const teammateGrants = granted.length > 0 ? Object.fromEntries(granted.map(d => [d.slug, d.grantTools!])) : undefined;
   const withholding = registered.filter(d => d.excludeTools?.length);
   const teammateExcludes = withholding.length > 0 ? Object.fromEntries(withholding.map(d => [d.slug, canonicalToolNames(d.excludeTools)])) : undefined;
-  return { agentRow: row, systemPrompt, subagentSpecs, teammateNames, ...(teammateModels ? { teammateModels } : {}), ...(teammateSkills ? { teammateSkills } : {}), ...(teammatePlaybooks ? { teammatePlaybooks } : {}), ...(teammateGrants ? { teammateGrants } : {}), ...(teammateExcludes ? { teammateExcludes } : {}), defaultTimeZone, enabledPlugins, filingTypes, restSources, sourceKinds, workspaceKind };
+  return { agentRow: row, systemPrompt, subagentSpecs, teammateNames, ...(teammateModels ? { teammateModels } : {}), ...(teammateSkills ? { teammateSkills } : {}), ...(teammatePlaybooks ? { teammatePlaybooks } : {}), ...(teammateGrants ? { teammateGrants } : {}), ...(teammateExcludes ? { teammateExcludes } : {}), defaultTimeZone, enabledPlugins, filingTypes, restSources, sourceKinds, workspaceKind, grantsDeny };
 }
 
 async function buildBlueprint(orgId: string, agentSlug: string, modelOverride?: ModelOverride): Promise<AgentBlueprint> {
@@ -684,6 +690,23 @@ async function buildBlueprint(orgId: string, agentSlug: string, modelOverride?: 
 }
 
 /**
+ * Whether the deny lists a cached blueprint's ACTIONS list was built with differ from the ones read
+ * for this request. An apply runs in its own process and cannot clear this server's cache, so a
+ * turn that reads changed lists rebuilds the blueprint rather than name a denied action in its
+ * prompt. Unread lists (undefined) keep the cached one.
+ * @param blueprint - The cached blueprint.
+ * @param lists - The lists read for this request (`turnDenyLists`).
+ */
+function denyListsChanged(blueprint: AgentBlueprint, lists: DenyLists | undefined): boolean {
+  if (!lists) {
+    return false;
+  }
+  const bakedWorkspace = JSON.stringify(blueprint.grantsDeny ?? []);
+  const bakedAgent = JSON.stringify(blueprint.agentRow.harnessConfig?.grants?.deny ?? []);
+  return bakedWorkspace !== JSON.stringify(lists.workspace) || bakedAgent !== JSON.stringify(lists.agent);
+}
+
+/**
  * This agent's blueprint, from the cache when it is already there.
  *
  * Reading it moves the key to the back of the LRU, so a busy agent stays
@@ -719,12 +742,14 @@ async function getBlueprint(orgId: string, agentSlug: string): Promise<AgentBlue
  * @param work - The work's project and the connections it may not use (`workScopeFor`).
  * @param work.workProjectId
  * @param work.withheldSourceSlugs
+ * @param denyLists - The grants deny lists read for this request (`turnDenyLists`).
  */
-function buildRequestContext(orgId: string, blueprint: AgentBlueprint, request: AgentRequest, followingMcp?: RuntimeContext['followingMcp'], work?: { workProjectId: number | null; withheldSourceSlugs: string[] }): RuntimeContext {
+function buildRequestContext(orgId: string, blueprint: AgentBlueprint, request: AgentRequest, followingMcp?: RuntimeContext['followingMcp'], work?: { workProjectId: number | null; withheldSourceSlugs: string[] }, denyLists?: DenyLists): RuntimeContext {
   const { personTurn: _personTurn, ...rest } = request;
   return runtimeContextFromScope(orgId, blueprint.agentRow, blueprint, {
     ...rest,
     ...work,
+    ...(denyLists ? { denyLists } : {}),
     ...(followingMcp && followingMcp.length > 0 ? { followingMcp } : {}),
     provider: 'local',
     // Delegation attribution for this turn only: the tool-call record reads
@@ -777,7 +802,7 @@ export async function compileAgentForRequest(
   // a blueprint holding the candidate model would answer the next ordinary
   // chat turn on it. Building it per call keeps the agent's own model the
   // only one the cache ever holds.
-  const blueprint = opts.modelOverride
+  let blueprint = opts.modelOverride
     ? await buildBlueprint(orgId, agentSlug, opts.modelOverride)
     : await getBlueprint(orgId, agentSlug);
 
@@ -792,8 +817,14 @@ export async function compileAgentForRequest(
     : undefined;
   // Which connections this turn's work may use, read per request: the blueprint
   // is cached, and a connection moved into a project must leave the next turn.
-  const work = await workScopeFor(orgId, request.workProjectId);
-  const ctx = buildRequestContext(orgId, blueprint, request, followingMcp, work);
+  // The grants deny lists too, so an entry an apply added takes its cards
+  // away on the next turn, cached blueprint or not (`libs/actions/denyList.ts`).
+  const [work, denyLists] = await Promise.all([workScopeFor(orgId, request.workProjectId), turnDenyLists(orgId, blueprint.agentRow.slug)]);
+  if (!opts.modelOverride && denyListsChanged(blueprint, denyLists)) {
+    forgetAgentBlueprint(orgId, agentSlug);
+    blueprint = await getBlueprint(orgId, agentSlug);
+  }
+  const ctx = buildRequestContext(orgId, blueprint, request, followingMcp, work, denyLists);
   // A tool may show this turn's model a picture (a chart's review) only where
   // the model's API takes an image in a tool result (`toolResultImages.ts`).
   ctx.toolResultImages = takesToolResultImages(blueprint.model);

@@ -43,7 +43,9 @@ import type { StructuredToolInterface } from '@langchain/core/tools';
 import type { AgentEvent, RuntimeContext } from './types';
 import type { Action } from '@/libs/actions/types';
 import type { ModelRole } from '@/libs/llm';
-import { actionConnectionGuidance, actionInSourceScope } from '@/libs/actions/availability';
+import { actionConnectionGuidance, actionOffered } from '@/libs/actions/availability';
+import { deniedActionMatch } from '@/libs/actions/denyList';
+import { denialMessage, NO_DENY_LISTS } from '@/libs/actions/denyMatch';
 import { repairActionInput } from '@/libs/actions/repairInput';
 import { appBaseUrl } from '@/libs/links';
 
@@ -571,15 +573,22 @@ export async function realCardBackstopDeps(opts: { ctx: RuntimeContext; orgId: s
     listModel: () => buildChatModelForOrg('classifier', opts.orgId, { temperature: 0, streaming: false, maxTokens: 600 }),
     cardModel: () => buildChatModelForOrg('extractor', opts.orgId, { temperature: 0, streaming: false, maxTokens: 2_000 }),
     tool: actionIds => recommendActionTool(ctx, { actionIds }),
-    actionCatalog: () => registry.listActions().filter(a => actionInSourceScope(a, ctx)).map(a => `${a.id} — ${a.description.split(/(?<=\.)\s/)[0]!.slice(0, 160)}`).join('\n'),
+    actionCatalog: () => registry.listActions().filter(a => actionOffered(a, ctx)).map(a => `${a.id} — ${a.description.split(/(?<=\.)\s/)[0]!.slice(0, 160)}`).join('\n'),
     hasAction: (id) => {
       const action = id ? registry.getAction(id) : undefined;
-      return !!action && actionInSourceScope(action, ctx);
+      return !!action && actionOffered(action, ctx);
     },
     precheck: async (actionId, input) => {
       const action = registry.getAction(actionId);
       if (!action) {
         return `no registered action "${actionId}"`;
+      }
+      // A card for an action a deny list names is never written: this pass
+      // writes cards without calling recommend_action, so its refusal is made
+      // here too (`libs/actions/denyList.ts`).
+      const denied = deniedActionMatch(action, input, ctx.denyLists ?? NO_DENY_LISTS);
+      if (denied) {
+        return denialMessage(action.id, denied);
       }
       const guidance = actionConnectionGuidance(action, ctx);
       if (guidance) {

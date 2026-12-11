@@ -24,7 +24,7 @@ import type { BrowserOutputSpec, BrowserStep, BrowserWaiting } from '@/libs/brow
 import type { RoutineWrite } from '@/libs/routines/types';
 import { HumanMessage, SystemMessage, ToolMessage } from '@langchain/core/messages';
 import { BROWSER_RUN_LIMITS, needsApproval } from '@/libs/browser/run';
-import { act, describeElement, formSubmitOf, markTarget, pageShows, snapshot } from './browserEngine';
+import { act, describeElement, formSubmitOf, markTarget, pageShows, refuseDeniedSite, snapshot } from './browserEngine';
 
 /** What the loop asks of the service around it. */
 export type LoopHooks = {
@@ -141,6 +141,20 @@ export type LoopResult
   = | { status: 'done'; summary: string; result: Record<string, unknown> }
     | { status: 'failed'; summary: string; result: Record<string, unknown> | null; error: string }
     | { status: 'stopped'; summary: string };
+
+/**
+ * The ending of a run whose browser refused a site of a denied service (`refuseDeniedSite` in
+ * `browserEngine.ts`), or null while nothing was refused. Checked before every model call, so a
+ * denial stops the run before more is spent, and the run ends failed with the reason on it rather
+ * than letting the model try another way in.
+ * @param s - The run's browser.
+ */
+export function deniedEnding(s: Pick<Session, 'denial'>): LoopResult | null {
+  if (!s.denial) {
+    return null;
+  }
+  return { status: 'failed', summary: s.denial, result: null, error: s.denial };
+}
 
 /**
  * The loop's tools, as plain JSON Schema definitions for `bindTools`: the model is only ever asked
@@ -342,6 +356,15 @@ export async function runBrowserLoop(model: BaseChatModel, s: Session, input: Lo
   for (let n = 0; n < budget; n += 1) {
     if (hooks.stopped()) {
       return { status: 'stopped', summary: 'Stopped by the person.' };
+    }
+    // A redirect lands without passing the route handler (Playwright routes only the first request
+    // of a redirect chain), so the page the browser is on is checked too, before it is read.
+    if (!s.page.isClosed()) {
+      refuseDeniedSite(s, s.page.url());
+    }
+    const denied = deniedEnding(s);
+    if (denied) {
+      return denied;
     }
     if (s.page.isClosed()) {
       throw new BrowserLostError();

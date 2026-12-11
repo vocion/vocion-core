@@ -239,6 +239,10 @@ export const proposeFromRecommendationRoute = os
       if (code === 'VALIDATION_FAILED' || code === 'UNKNOWN_ACTION') {
         throw new ORPCError('BAD_REQUEST', { message: (err as Error).message });
       }
+      // A grants deny list refused it: the sentence names the entry and the list.
+      if (code === 'FORBIDDEN') {
+        throw new ORPCError('FORBIDDEN', { status: 403, message: (err as Error).message });
+      }
       throw err;
     }
     return res;
@@ -572,6 +576,12 @@ export const decideActionRoute = os
       // the screen can explain; a stack trace is not.
       if (err instanceof ActionError && err.code === 'INVALID_STATE') {
         throw ApiError.badRequest(err.message);
+      }
+      // Not allowed, such as a run a grants deny list names: a 403 carrying
+      // the reason, which the approving screen shows as it is
+      // (`libs/actions/denyList.ts`), never an "Internal server error".
+      if (err instanceof ActionError && err.code === 'FORBIDDEN') {
+        throw new ORPCError('FORBIDDEN', { status: 403, message: err.message });
       }
       throw err;
     }

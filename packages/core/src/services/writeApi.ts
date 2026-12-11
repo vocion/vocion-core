@@ -341,6 +341,11 @@ export async function apiDecideReview(
     if (error instanceof ActionError && error.code === 'NOT_FOUND') {
       throw new WriteApiError(404, 'NOT_FOUND', error.message);
     }
+    // A run a grants deny list names is refused at approval with the entry
+    // that names it (`libs/actions/denyList.ts`): a 403, not a server fault.
+    if (error instanceof ActionError && error.code === 'FORBIDDEN') {
+      throw new WriteApiError(403, 'FORBIDDEN', error.message);
+    }
     throw error;
   }
   const stale = outcome?.execution?.stale;
@@ -557,6 +562,11 @@ export async function apiProposeReview(caller: ApiCaller, input: ProposeInput) {
       expiresAt: input.expiresInDays ? new Date(Date.now() + input.expiresInDays * DAY_IN_MS) : undefined,
     });
   } catch (error) {
+    // Not allowed (a grants deny list names it, or the token lacks the
+    // grant) is a 403 with the reason, never a 400.
+    if (error instanceof ActionError && error.code === 'FORBIDDEN') {
+      throw new WriteApiError(403, 'FORBIDDEN', error.message);
+    }
     // An unknown action or a payload the action's schema rejects is the
     // caller's mistake, not a server fault — say so with a 400.
     console.error(`[writeApi] proposeAction("${input.actionId}") failed`, error);

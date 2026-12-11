@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fillSecrets, maskSecrets } from './browserLoop';
 
 describe('a secret input', () => {
@@ -37,5 +37,28 @@ describe('a secret the page echoes back', () => {
     expect(typedSecretNote('{{email}}', secrets)).toBeNull();
     expect(SECRET_ECHO_RULE).toContain('never the braces');
     expect(SECRET_ECHO_RULE).toContain('never blame the placeholder');
+  });
+});
+
+describe('a page the browser was redirected to', () => {
+  it('ends the run failed with the reason, before the page is read or the model called', async () => {
+    const { runBrowserLoop } = await import('./browserLoop');
+    const { deniedSiteSentence } = await import('@/libs/actions/browserSites');
+    const url = 'https://mail.google.com/mail/u/0/';
+    const deny = { workspace: ['gmail'], agent: [], agentSlug: null };
+    const invoke = vi.fn(async () => {
+      throw new Error('the model must not be called');
+    });
+    const session = { deny, denial: null as string | null, page: { url: () => url, isClosed: () => false } };
+    const hooks = { step: vi.fn(async () => {}), wait: vi.fn(), charge: vi.fn(async () => {}), stopped: () => false, now: () => 0 };
+    const input = { task: 'Read the open tickets', startUrl: null, inputs: {}, secrets: {}, outputs: [], continuing: true };
+
+    const result = await runBrowserLoop({ bindTools: () => ({ invoke }) } as never, session as never, input as never, hooks as never);
+
+    expect(result).toMatchObject({ status: 'failed', error: expect.stringContaining('"gmail" is on the workspace\'s deny list') });
+    expect(result.summary).toContain('mail.google.com');
+    expect(result.summary).toBe(deniedSiteSentence(url, { entry: 'gmail', list: 'workspace', agentSlug: null }));
+    expect(invoke).not.toHaveBeenCalled();
+    expect(hooks.charge).not.toHaveBeenCalled();
   });
 });

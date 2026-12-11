@@ -1541,6 +1541,13 @@
       "when": 1796790000000,
       "tag": "0238_live_chat",
       "breakpoints": true
+    },
+    {
+      "idx": 239,
+      "version": "7",
+      "when": 1796790060000,
+      "tag": "0239_project_grants_deny",
+      "breakpoints": true
     }
   ]
 }

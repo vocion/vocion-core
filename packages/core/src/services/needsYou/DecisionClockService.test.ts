@@ -348,6 +348,22 @@ describe('at the deadline', () => {
     expect(await clockOf('proposal', run.id)).toMatchObject({ status: 'applied' });
   });
 
+  it('settles a default approval a grants deny list refuses, instead of retrying it every sweep', async () => {
+    const denied = Object.assign(new Error('Not allowed to run ask.file: "ask" is on the workspace\'s deny list (defaults.grants.deny in workspace.yaml).'), { code: 'FORBIDDEN' });
+    actions.executeAction.mockRejectedValueOnce(denied);
+    const run = await propose(ORG, 'ask.file', 'approve', { title: 'Ask the board', kind: 'approval' });
+
+    await toDeadline();
+    await toDeadline();
+
+    expect(actions.executeAction).toHaveBeenCalledTimes(1);
+
+    const clock = await clockOf('proposal', run.id);
+
+    expect(clock).toMatchObject({ status: 'applied' });
+    expect(clock!.outcomeReason).toContain('deny list');
+  });
+
   it('releases a reversible, low-risk proposal and stamps it as applied by default', async () => {
     const run = await propose(ORG, 'ask.file', 'approve', { title: 'Ask the board', kind: 'approval' });
 

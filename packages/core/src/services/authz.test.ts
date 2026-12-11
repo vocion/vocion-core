@@ -160,3 +160,36 @@ describe('enforce', () => {
     expect(d.gate).toBe('approve');
   });
 });
+
+describe('authorize — grants deny list', () => {
+  const match = { entry: 'send_email', list: 'workspace' as const, agentSlug: null };
+
+  it('refuses a denied action for an admin, before the grant is read', () => {
+    const admin: Principal = { kind: 'user', id: 'u1', role: 'admin', scope: { orgId: ORG } };
+    const d = authorize(admin, { kind: 'action', action: 'send_email', external: true, denied: match }, 'mutate');
+
+    expect(d).toEqual({ allowed: false, gate: 'none', reason: 'denied', denied: match });
+  });
+
+  it('refuses a denied action even for an agent granted everything (a deny cannot be allowed back with *)', () => {
+    const agent: Principal = { kind: 'agent', id: 'tm1', scope: { orgId: ORG }, autonomy: 5, grants: ['*'] };
+    const d = authorize(agent, { kind: 'action', action: 'send_email', denied: match }, 'mutate');
+
+    expect(d.allowed).toBe(false);
+    expect(d.reason).toBe('denied');
+  });
+
+  it('reports denied, not no-grant, for a principal that also lacks the grant', () => {
+    const agent: Principal = { kind: 'agent', id: 'tm1', scope: { orgId: ORG }, autonomy: 5, grants: ['draft'] };
+
+    expect(authorize(agent, { kind: 'action', action: 'send_email', denied: match }, 'mutate').reason).toBe('denied');
+  });
+
+  it('behaves as before when nothing is denied (null or absent)', () => {
+    const admin: Principal = { kind: 'user', id: 'u1', role: 'admin', scope: { orgId: ORG } };
+    const absent = authorize(admin, { kind: 'action', action: 'send_email', external: true }, 'mutate');
+
+    expect(absent).toEqual({ allowed: true, gate: 'none', reason: 'human-grant' });
+    expect(authorize(admin, { kind: 'action', action: 'send_email', external: true, denied: null }, 'mutate')).toEqual(absent);
+  });
+});

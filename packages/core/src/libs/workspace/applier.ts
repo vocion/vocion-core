@@ -1268,6 +1268,11 @@ async function applyWorkspaceLeadConfig(
   // nothing", which reads as the shipped default of 7 — a stored 7 is a
   // workspace that chose it, and the two must stay tellable apart.
   const learningEagerness = loaded.manifest.defaults?.learningEagerness ?? null;
+  // The workspace's grants deny list (`libs/actions/denyList.ts`), declarative
+  // like the rest: omitted clears the column, which denies nothing.
+  // An emptied list is stored as no list: denying nothing is the same as never writing `grants`.
+  const writtenDeny = loaded.manifest.defaults?.grants?.deny ?? [];
+  const grantsDeny = writtenDeny.length > 0 ? writtenDeny : null;
   // Which decisions Jev may make (ADR 0007); omitted clears the column, which is none.
   const jev = loaded.manifest.defaults?.jev ?? null;
   // The weekly org review's settings, declarative like the rest: the authored
@@ -1303,6 +1308,7 @@ async function applyWorkspaceLeadConfig(
           regenerateSkills: projectSchema.regenerateSkills,
           clientFacingPlaybooks: projectSchema.clientFacingPlaybooks,
           learningEagerness: projectSchema.learningEagerness,
+          grantsDeny: projectSchema.grantsDeny,
           jev: projectSchema.jev,
           orgReview: projectSchema.orgReview,
           voiceRules: projectSchema.voiceRules,
@@ -1347,7 +1353,7 @@ async function applyWorkspaceLeadConfig(
     if (mode.offline) {
       return;
     }
-    if (outboundDryRun || lead !== null || loaded.manifest.accountableUser !== undefined || enabledSurfaces.length > 0 || enabledPlugins.length > 0 || embeddingConfig !== null || regenerateSkills !== null || clientFacingPlaybooks !== null || learningEagerness !== null || jev !== null || orgReview !== null || voiceRules !== null || operatingIntent !== null || goal !== null || mailboxEnabled) {
+    if (outboundDryRun || lead !== null || loaded.manifest.accountableUser !== undefined || enabledSurfaces.length > 0 || enabledPlugins.length > 0 || embeddingConfig !== null || regenerateSkills !== null || clientFacingPlaybooks !== null || learningEagerness !== null || grantsDeny !== null || jev !== null || orgReview !== null || voiceRules !== null || operatingIntent !== null || goal !== null || mailboxEnabled) {
       console.warn(`[workspace:apply] no project row matches org "${orgId}" — workspace lead/accountableUser/surfaces/embedding defaults NOT applied. Pass --project <id|slug> so they land on a real project.`);
     }
     return;
@@ -1387,6 +1393,7 @@ async function applyWorkspaceLeadConfig(
     && regenerateUnchanged
     && clientFacingUnchanged
     && (project.learningEagerness ?? null) === learningEagerness
+    && JSON.stringify(project.grantsDeny ?? null) === JSON.stringify(grantsDeny)
     && JSON.stringify(project.jev ?? null) === JSON.stringify(jev)
     && orgReviewUnchanged
     && voiceUnchanged
@@ -1402,7 +1409,7 @@ async function applyWorkspaceLeadConfig(
   if (!mode.dryRun) {
     await db
       .update(projectSchema)
-      .set({ leadAgentSlug: lead, accountableUserId, enabledSurfaces, enabledPlugins, enabledDurable, embeddingConfig, regenerateSkills, clientFacingPlaybooks, learningEagerness, jev, orgReview, voiceRules, operatingIntent, goal, timeZone, outboundDryRun, mailboxEnabled, mailboxAddress })
+      .set({ leadAgentSlug: lead, accountableUserId, enabledSurfaces, enabledPlugins, enabledDurable, embeddingConfig, regenerateSkills, clientFacingPlaybooks, learningEagerness, grantsDeny, jev, orgReview, voiceRules, operatingIntent, goal, timeZone, outboundDryRun, mailboxEnabled, mailboxAddress })
       .where(eq(projectSchema.id, project.id));
   }
 }

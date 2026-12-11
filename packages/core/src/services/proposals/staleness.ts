@@ -85,7 +85,7 @@ async function inTime<T>(work: Promise<T>, what: string): Promise<T> {
  * @param input - Its input.
  */
 async function credentialsFor(orgId: string, action: Action, input: Record<string, unknown>): Promise<Record<string, unknown> | undefined> {
-  const { sourceSlugOf } = await import('@/services/ActionService');
+  const { sourceSlugOf } = await import('@/libs/actions/sourceSlug');
   const slug = sourceSlugOf(action, input);
   if (!slug) {
     return undefined;

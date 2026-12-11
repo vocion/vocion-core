@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mayLoad } from './browserEngine';
+import { act, mayLoad, refuseDeniedSite } from './browserEngine';
+import { deniedEnding } from './browserLoop';
 import { PRACTICE_ORIGIN } from './practiceSite';
 
 describe('where a person\'s browser may go', () => {
@@ -28,5 +29,38 @@ describe('where a person\'s browser may go', () => {
 
     await expect(mayLoad('http://localhost:4010/portal')).resolves.toBe(true);
     await expect(mayLoad('http://localhost:4011/portal')).resolves.toBe(false);
+  });
+});
+
+describe('a site of a denied service', () => {
+  const deny = { workspace: [], agent: ['gmail'], agentSlug: 'northwind-support' };
+
+  function fakeSession(lists: typeof deny | null) {
+    return { deny: lists, denial: null as string | null, page: {} } as unknown as Parameters<typeof act>[0];
+  }
+
+  it('is not opened: the action says why and the reason stays on the browser for the run to end with', async () => {
+    const s = fakeSession(deny);
+
+    const outcome = await act(s, { kind: 'open', url: 'https://mail.google.com/mail/u/0/' });
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.detail).toContain('mail.google.com');
+    expect(outcome.detail).toContain('northwind-support');
+    expect(s.denial).toBe(outcome.detail);
+    expect(deniedEnding(s)).toMatchObject({ status: 'failed', summary: outcome.detail, error: outcome.detail });
+  });
+
+  it('keeps the first reason and leaves a browser with no lists unrefused', () => {
+    const s = fakeSession(deny);
+
+    expect(refuseDeniedSite(s, 'https://mail.google.com/')).not.toBeNull();
+
+    const first = s.denial;
+    refuseDeniedSite(s, 'https://mail.google.com/other');
+
+    expect(s.denial).toBe(first);
+    expect(refuseDeniedSite(fakeSession(null), 'https://mail.google.com/')).toBeNull();
+    expect(deniedEnding(fakeSession(null))).toBeNull();
   });
 });

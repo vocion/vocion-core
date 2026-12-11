@@ -14,7 +14,8 @@ vi.mock('@/libs/DB');
 
 const { db } = await import('@/libs/DB');
 const { agentSchema, businessObjectTypeSchema, knowledgeSourceSchema, projectSchema, tenantAccountSchema } = await import('@/models/Schema');
-const { agentScope, runtimeContextForAgent, runtimeContextFromScope, workspaceScope } = await import('./runtimeContext');
+const { agentScope, runtimeContextForAgent, runtimeContextFromScope, turnDenyLists, workspaceScope } = await import('./runtimeContext');
+const { eq } = await import('drizzle-orm');
 
 const ORG = 'org_runtime_context';
 
@@ -68,7 +69,20 @@ async function agentRow() {
 
 describe('workspaceScope', () => {
   it('reads the plugins the workspace has on, its zone and its kind', async () => {
-    await expect(workspaceScope(ORG)).resolves.toEqual({ enabledPlugins: ['wiki'], defaultTimeZone: 'Europe/Paris', workspaceKind: 'shared' });
+    await expect(workspaceScope(ORG)).resolves.toEqual({ enabledPlugins: ['wiki'], defaultTimeZone: 'Europe/Paris', workspaceKind: 'shared', grantsDeny: [] });
+  });
+
+  it('carries the workspace\'s grants deny list, and each turn reads the agent\'s list fresh, so an apply takes cards away on the next turn', async () => {
+    await db.update(projectSchema).set({ grantsDeny: ['gmail'] }).where(eq(projectSchema.id, ORG));
+    await db.update(agentSchema).set({ harnessConfig: { excludeTools: ['crawl_site'], grants: { deny: ['send_email'] } } }).where(eq(agentSchema.orgId, ORG));
+
+    try {
+      expect((await workspaceScope(ORG)).grantsDeny).toEqual(['gmail']);
+      expect(await turnDenyLists(ORG, 'delivery-lead')).toEqual({ workspace: ['gmail'], agent: ['send_email'], agentSlug: 'delivery-lead' });
+    } finally {
+      await db.update(projectSchema).set({ grantsDeny: null }).where(eq(projectSchema.id, ORG));
+      await db.update(agentSchema).set({ harnessConfig: { excludeTools: ['crawl_site'] } }).where(eq(agentSchema.orgId, ORG));
+    }
   });
 
   it('answers for a workspace that does not exist rather than throwing', async () => {

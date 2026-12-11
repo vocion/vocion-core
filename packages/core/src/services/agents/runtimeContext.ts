@@ -28,6 +28,7 @@
  */
 
 import type { RuntimeContext } from './types';
+import type { DenyLists } from '@/libs/actions/denyMatch';
 import type { agentSchema } from '@/models/Schema';
 import { ToolMessage } from '@langchain/core/messages';
 import { createMiddleware } from 'langchain';
@@ -51,6 +52,12 @@ export type WorkspaceScope = {
   defaultTimeZone: string;
   /** `project.kind`: a personal workspace's agent may reach the person's other workspaces. Absent reads as shared. */
   workspaceKind?: 'shared' | 'personal';
+  /**
+   * The workspace's grants deny list (`project.grants_deny`), as read with
+   * the scope. A turn reads it again per call (`turnDenyLists`); this copy
+   * serves the cached blueprint's ACTIONS list and callers with no turn.
+   */
+  grantsDeny?: string[];
 };
 
 /** The workspace facts plus the agent's own resolved tool inputs. */
@@ -70,12 +77,59 @@ export type AgentScope = WorkspaceScope & Pick<RuntimeContext, 'filingTypes' | '
 export async function workspaceScope(orgId: string): Promise<WorkspaceScope> {
   const { enabledPluginsForOrg } = await import('@/services/PluginService');
   const { workspaceTimeZone } = await import('@/libs/time/workspaceTimeZone');
-  const [enabledPlugins, defaultTimeZone, workspaceKind] = await Promise.all([
+  const [enabledPlugins, defaultTimeZone, workspaceKind, grantsDeny] = await Promise.all([
     enabledPluginsForOrg(orgId).catch(() => [] as string[]),
     workspaceTimeZone(orgId),
     workspaceKindOf(orgId),
+    workspaceDenyListForScope(orgId),
   ]);
-  return { enabledPlugins, defaultTimeZone, workspaceKind };
+  return { enabledPlugins, defaultTimeZone, workspaceKind, grantsDeny };
+}
+
+/**
+ * The workspace's grants deny list for its scope. An unreadable list is
+ * empty here, said out loud: this copy only decides which cards and ACTIONS
+ * lines a turn shows, and every run is checked against a fresh read anyway
+ * (`services/grants/denyLists.ts`).
+ * @param orgId - The workspace.
+ */
+async function workspaceDenyListForScope(orgId: string): Promise<string[]> {
+  const { loadWorkspaceDenyList } = await import('@/services/grants/denyLists');
+  try {
+    return await loadWorkspaceDenyList(orgId);
+  } catch (error) {
+    console.warn('agent scope: the workspace deny list could not be read; cards are not filtered by it this turn', { orgId, error: error instanceof Error ? error.message : String(error) });
+    return [];
+  }
+}
+
+/**
+ * The deny lists one turn runs under, read per call like the work scope: the
+ * blueprint is cached, and an entry added by an apply must take its cards
+ * away on the next turn. Undefined when they cannot be read, and the turn
+ * falls back to the copy on its scope (`deniedListsFromScope`); every run is
+ * still checked against a fresh read.
+ * @param orgId - The workspace.
+ * @param agentSlug - The agent taking the turn.
+ */
+export async function turnDenyLists(orgId: string, agentSlug: string): Promise<DenyLists | undefined> {
+  const { loadDenyLists } = await import('@/services/grants/denyLists');
+  try {
+    return await loadDenyLists(orgId, agentSlug);
+  } catch (error) {
+    console.warn('agent turn: the deny lists could not be read; cards follow the cached copy this turn', { orgId, agentSlug, error: error instanceof Error ? error.message : String(error) });
+    return undefined;
+  }
+}
+
+/**
+ * The deny lists as the agent's row and scope hold them, for a caller with
+ * no per-call read.
+ * @param row - The agent.
+ * @param scope - Its resolved scope.
+ */
+function deniedListsFromScope(row: AgentContextRow, scope: AgentScope): DenyLists {
+  return { workspace: scope.grantsDeny ?? [], agent: row.harnessConfig?.grants?.deny ?? [], agentSlug: row.slug };
 }
 
 /**
@@ -149,6 +203,8 @@ export type RuntimeContextOptions = {
   delegations?: RuntimeContext['delegations'];
   /** The scope already resolved by the caller (a blueprint, a definition), so nothing is read again. */
   scope?: AgentScope;
+  /** The deny lists read for this call (`turnDenyLists`); the scope's copy when absent. */
+  denyLists?: DenyLists;
   /** The person's own MCP servers joining this turn (`followingMcpSources`); a person's chat turn only. */
   followingMcp?: RuntimeContext['followingMcp'];
   /** The Project this work is for, or null for none (`connectionScope.ts`). */
@@ -193,6 +249,7 @@ export function runtimeContextFromScope(
     ...(withheld.size > 0 ? { withheldSourceSlugs: [...withheld] } : {}),
     searchConfig: (row.searchConfig as RuntimeContext['searchConfig']) ?? {},
     harnessConfig: row.harnessConfig ?? {},
+    denyLists: opts.denyLists ?? deniedListsFromScope(row, scope),
     defaultTimeZone: scope.defaultTimeZone,
     // The person's zone for this turn, else the workspace's.
     timeZone: resolveTimeZone(opts.timeZone, scope.defaultTimeZone),
@@ -241,8 +298,8 @@ export async function runtimeContextForAgent(
   opts: RuntimeContextOptions = {},
 ): Promise<RuntimeContext> {
   const { scope, ...rest } = opts;
-  const work = await workScopeFor(orgId, rest.workProjectId);
-  return runtimeContextFromScope(orgId, row, scope ?? await agentScope(orgId, row), { ...rest, ...work });
+  const [work, denyLists] = await Promise.all([workScopeFor(orgId, rest.workProjectId), rest.denyLists ?? turnDenyLists(orgId, row.slug)]);
+  return runtimeContextFromScope(orgId, row, scope ?? await agentScope(orgId, row), { ...rest, ...work, ...(denyLists ? { denyLists } : {}) });
 }
 
 /**

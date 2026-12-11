@@ -15,6 +15,7 @@ import { fromRepoRoot } from '@/libs/repo-root';
 import { listAppIds } from './apps';
 import { composeKind, resolveActivation } from './compose';
 import { assertEvalCheckPaths } from './evalCheckPaths';
+import { defaultsKeyWarnings, denyListIssues, harnessKeyWarnings } from './grantsCheck';
 import { assertAgentHierarchy } from './hierarchy';
 import { EXTENDS_CORE } from './merge';
 import { resolveAutomations } from './missionSchedules';
@@ -234,7 +235,8 @@ export function loadWorkspace(contextPath: string): LoadedWorkspace {
   const activated = packRaw ? resolveActivation(packRaw, manifest.use, manifest.disable) : null;
   const layer = composeInherited(packRaw, activated, plugins, manifest.disable);
 
-  const agents = composeEntries('agent', join(abs, 'agents'), isYamlFile, layer?.full.agents, layer?.active.agents, files)
+  const agentEntries = composeEntries('agent', join(abs, 'agents'), isYamlFile, layer?.full.agents, layer?.active.agents, files);
+  const agents = agentEntries
     .map((entry) => {
       const parsed = validateOrThrow(AgentManifestSchema, entry.raw, entry.sourceFile, 'agent');
       const resolvedSystemPrompt = resolvePromptField(entry.sourceFile, parsed.systemPromptFile, parsed.systemPrompt, files);
@@ -444,6 +446,15 @@ export function loadWorkspace(contextPath: string): LoadedWorkspace {
   assertUniqueSlugs(evalDatasets, 'eval dataset');
   assertEvalCheckPaths(evalDatasets, objectTypes);
   assertUniqueSlugs(sources, 'source');
+  // Every grants deny entry must name something this core knows, and an
+  // `mcp:<slug>` an MCP source this workspace ships (`./grantsCheck.ts`).
+  const manifestFile = join(abs, 'workspace.yaml');
+  const denyIssues = denyListIssues(manifestFile, manifest, agents, sources);
+  if (denyIssues.length > 0) {
+    throw new WorkspaceValidationError(manifestFile, 'grants deny list', denyIssues);
+  }
+  // A setting name the schema does not read is a warning, never an error.
+  const settingWarnings = [...defaultsKeyWarnings(manifestFile), ...agentEntries.flatMap(entry => harnessKeyWarnings(entry.raw, entry.sourceFile))];
   assertOwnership(agents, automations, workflows);
   assertDoTargets(automations, missions, workflows);
   assertWorkflowSteps(agents, workflows);
@@ -470,7 +481,7 @@ export function loadWorkspace(contextPath: string): LoadedWorkspace {
     workflows,
     missions,
     automations,
-    deprecations,
+    deprecations: [...(deprecations ?? []), ...settingWarnings],
     notifications: composeNotifications(plugins, manifest),
     trust,
     voice,

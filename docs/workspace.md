@@ -198,6 +198,20 @@ workspace that manages spend with its provider's limits instead. Per-agent caps,
 what happens at the cap, and how this compares with AWS and Anthropic limits:
 [budgets guide](./guides/budgets.md).
 
+## What nothing may do (`defaults.grants.deny`)
+
+```yaml
+# workspace.yaml
+defaults:
+  grants:
+    deny: [finance, mcp:billing-mcp]
+```
+
+Blocks these for every agent, workflow, MCP call, API token and person in the
+workspace, and no agent can allow them back. Use it only for actions no agent
+should ever have; deny per agent (`harness.grants.deny`) by default. Entry
+kinds, routes and what a refusal looks like: [permissions guide](./guides/permissions.md).
+
 ## Decisions Jev may make (`defaults.jev`)
 
 ```yaml

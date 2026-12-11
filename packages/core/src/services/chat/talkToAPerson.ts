@@ -57,6 +57,7 @@ import type { ProposeResult } from '@/services/ActionService';
 import type { Principal } from '@/services/authz';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { CARD_CALLER_KEY, cardRunnableOf, checkCardInput } from '@/libs/actions/cardRunnable';
+import { denialMessage } from '@/libs/actions/denyMatch';
 import { getAction } from '@/libs/actions/registry';
 import { db } from '@/libs/DB';
 import { FEATURES } from '@/libs/Langfuse/features';
@@ -65,6 +66,7 @@ import { CARD_DEDUP_PREFIX } from '@/services/ActionService';
 import { AuthzDeniedError, enforce } from '@/services/authz';
 import { chargeModelCall } from '@/services/budget/chargeModelCall';
 import { getConversation } from '@/services/ConversationService';
+import { denialFor } from '@/services/grants/denyLists';
 import { cardActionEnabled, cardRunStatusOf, cardTapPrincipal, endUserCaller, failureAnswer, proposeEndUserRun, withCardLock, WorkspaceCardError } from './workspaceCards';
 
 /** The tool the writer must call; its arguments are the action's input. */
@@ -202,7 +204,7 @@ export async function talkToAPerson(input: TalkToAPersonInput, deps: TalkToAPers
     throw new WorkspaceCardError('ACTION_NOT_RUNNABLE', `${input.actionId} is not an action an end user can run. Tell your user this cannot be done from the button.`);
   }
   const caller = endUserCaller(cardRunnable, input.caller);
-  refuseWhenNotGranted(input.principal, conversation.agentSlug, action, orgId);
+  await refuseWhenNotGranted(input.principal, conversation.agentSlug, action, orgId);
 
   // An action whose rung does not depend on its input is checked before paying for a write.
   if (!action.policyKeyFor) {
@@ -231,21 +233,27 @@ export async function talkToAPerson(input: TalkToAPersonInput, deps: TalkToAPers
  * with the token's grants: `cardTapPrincipal`) and in the same words, but only
  * after the write; and a refused propose stores no run, so without this every
  * tap by such a token would pay for a write that could never be used.
+ *
+ * The grants deny lists of the workspace and the card's agent are read here
+ * too (`libs/actions/denyList.ts`), by the action's names alone: the card's
+ * input is not written yet, and `proposeAction` checks it again with the
+ * input once it is.
  * @param principal - The token's principal.
  * @param agentSlug - The conversation's agent.
  * @param action - The action the button runs.
  * @param orgId - The workspace.
  */
-function refuseWhenNotGranted(principal: Principal, agentSlug: string, action: Action, orgId: string): void {
+async function refuseWhenNotGranted(principal: Principal, agentSlug: string, action: Action, orgId: string): Promise<void> {
+  const denied = await denialFor(orgId, action, {}, agentSlug);
   try {
     enforce(
       cardTapPrincipal(principal, agentSlug),
-      { kind: 'action', action: action.grant, external: action.external, approvalRequired: action.approvalRequired, scope: { orgId } },
+      { kind: 'action', action: action.grant, external: action.external, approvalRequired: action.approvalRequired, scope: { orgId }, denied },
       'mutate',
     );
   } catch (error) {
     if (error instanceof AuthzDeniedError) {
-      throw new WorkspaceCardError('FORBIDDEN', `Not allowed to run ${action.id}: ${error.decision.reason}`);
+      throw new WorkspaceCardError('FORBIDDEN', error.decision.denied ? denialMessage(action.id, error.decision.denied) : `Not allowed to run ${action.id}: ${error.decision.reason}`);
     }
     throw error;
   }

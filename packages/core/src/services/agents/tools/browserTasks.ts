@@ -144,7 +144,7 @@ export function browserTaskTools(ctx: RuntimeContext): StructuredToolInterface[]
     tool(
       async (raw: unknown) => {
         const args = raw as TaskArgs;
-        const { createBrowserRun, waitForBrowserRun, BrowserRunBusyError } = await svc();
+        const { createBrowserRun, waitForBrowserRun, BrowserRunBusyError, BrowserRunError } = await svc();
         // The person's word starts it; an agent's idea waits for their Start.
         // The person's word: a tagged @browser, a token caller of their own, or a model reading their words.
         let asked = Boolean(ctx.pageContext?.askedFor?.includes('browser')) || (userId.startsWith('token:') && !ctx.turnIntent);
@@ -173,6 +173,11 @@ export function browserTaskTools(ctx: RuntimeContext): StructuredToolInterface[]
         } catch (e) {
           if (e instanceof BrowserRunBusyError) {
             return `Not started: ${e.message} Its run is ${browserRunLabel(e.runId)}.`;
+          }
+          // Refused before it began (a grants deny list names `browser`): the
+          // reason goes back to the agent, to tell the person plainly.
+          if (e instanceof BrowserRunError) {
+            return `Not started: ${e.message}`;
           }
           throw e;
         }

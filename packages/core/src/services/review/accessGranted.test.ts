@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const credentials = vi.fn<(orgId: string, source: string) => Promise<Record<string, unknown> | undefined>>();
 vi.mock('@/services/SourceCredentialService', () => ({ getCredentialsForSource: (orgId: string, source: string) => credentials(orgId, source) }));
-vi.mock('@/services/ActionService', () => ({ sourceSlugOf: (action: { sourceSlug?: string }) => action.sourceSlug ?? null }));
+vi.mock('@/libs/actions/sourceSlug', () => ({ sourceSlugOf: (action: { sourceSlug?: string }) => action.sourceSlug ?? null }));
 vi.mock('@/libs/actions/registry', () => ({ getAction: (id: string) => (id.startsWith('gmail.') ? { id, sourceSlug: 'gmail' } : { id }) }));
 
 const { accessGrantedSince } = await import('./accessGranted');

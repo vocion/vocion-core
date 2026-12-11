@@ -1,0 +1,14 @@
+-- 0239 — the workspace's grants deny list.
+--
+-- Authored as `defaults.grants.deny` in workspace.yaml and replaced on every
+-- apply, the same declarative rule as learning_eagerness. Each entry names
+-- actions every agent, workflow, MCP call, API token and person in the
+-- workspace may not run (`libs/actions/denyList.ts`); an agent's own list
+-- lives in its harness_config.
+--
+-- Nullable with no default: NULL is "this workspace denies nothing", which
+-- is every workspace until one writes the setting, so adding the column
+-- changes nothing. Reverse with
+-- `ALTER TABLE "project" DROP COLUMN IF EXISTS "grants_deny";` once no
+-- deployed image reads it.
+ALTER TABLE "project" ADD COLUMN IF NOT EXISTS "grants_deny" jsonb;
