@@ -1,10 +1,10 @@
-import { handleLiveChatDelivery } from './handleDelivery';
+import { handleThirdPartyLiveChatDelivery } from './handleDelivery';
 
 /**
- * POST /api/webhooks/live-chat/<project>/<source> — a live chat provider's
- * webhook for one workspace's source (`services/liveChat/webhook.ts`). The
- * source's provider (`libs/liveChat/registry.ts`) checks the secret and reads
- * the events, so a source whose kind has no live chat provider refuses every
+ * POST /api/webhooks/live-chat/<project>/<source> — a third-party live chat provider's
+ * webhook for one workspace's source (`services/thirdPartyLiveChat/webhook.ts`). The
+ * source's provider (`libs/thirdPartyLiveChat/registry.ts`) checks the secret and reads
+ * the events, so a source whose kind has no third-party live chat provider refuses every
  * delivery. For Zendesk, an admin points the Conversations API webhook here
  * with the `conversation:message` and `switchboard:releaseControl` triggers,
  * and saves the secret Zendesk shows on the source's Zendesk credential as the
@@ -21,5 +21,5 @@ import { handleLiveChatDelivery } from './handleDelivery';
  * @param ctx.params - The workspace and the source.
  */
 export async function POST(request: Request, ctx: { params: Promise<{ project: string; source: string }> }) {
-  return handleLiveChatDelivery(request, ctx, 'conversations');
+  return handleThirdPartyLiveChatDelivery(request, ctx, 'conversations');
 }

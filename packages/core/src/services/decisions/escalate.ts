@@ -117,7 +117,7 @@ async function fromRecommendation(rec: RecommendedActionPayload, deps: Escalatio
   if (!rec.actionId) {
     return [];
   }
-  // ONLY AN END USER'S TAP RUNS IT (`cardRunnable.tapOnly`, `live_chat.start`):
+  // ONLY AN END USER'S TAP RUNS IT (`cardRunnable.tapOnly`, `third_party_live_chat.start`):
   // no filing and no Allow once could make it run here (`proposeAction`
   // refuses it with no tap behind it), so no Decision is raised; the person
   // is told why on the turn instead.

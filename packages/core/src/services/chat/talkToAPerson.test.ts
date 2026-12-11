@@ -110,7 +110,7 @@ registerAction({
   execute: openTestTicket,
 });
 
-// Takes no input at all and runs only from a tap, like `live_chat.start`: nothing for a model to write.
+// Takes no input at all and runs only from a tap, like `third_party_live_chat.start`: nothing for a model to write.
 registerAction({
   id: NO_INPUT_ACTION_ID,
   name: 'Test person chat',

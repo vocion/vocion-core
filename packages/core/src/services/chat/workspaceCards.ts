@@ -134,9 +134,9 @@ export async function cardActionEnabled(orgId: string, actionId: string, input: 
  *
  * A card whose tap the action's own `precheck` would refuse right now is
  * refused here too, so the end user is never shown a button that can only fail
- * (`live_chat.start` in a workspace with live chat off). The precheck is asked
+ * (`third_party_live_chat.start` in a workspace with third-party live chat off). The precheck is asked
  * with the workspace alone (`{ orgId }`), since no one has tapped yet;
- * `live_chat.start`'s reads nothing else. A precheck that throws drops the
+ * `third_party_live_chat.start`'s reads nothing else. A precheck that throws drops the
  * card, as any card that cannot be checked is dropped (`settleCardVerdict`).
  * @param orgId - The workspace.
  * @param card - The recommendation as the turn saw it.

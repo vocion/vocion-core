@@ -30,7 +30,7 @@ describe('normaliseOptions', () => {
   });
 
   it('refuses an answer whose effect only an end user\'s tap can run, since choosing it could only fail, and keeps any other effect', () => {
-    expect(() => svc.normaliseOptions([{ id: 'chat', label: 'Chat with a rep now', action: { id: 'live_chat.start', input: {} } }])).toThrow(/option "chat" cannot run .*runs only when an end user taps it/);
+    expect(() => svc.normaliseOptions([{ id: 'chat', label: 'Chat with a rep now', action: { id: 'third_party_live_chat.start', input: {} } }])).toThrow(/option "chat" cannot run .*runs only when an end user taps it/);
     expect(svc.normaliseOptions([{ id: 'ticket', label: 'Open a ticket', action: { id: 'zendesk.create_ticket', input: { subject: 'Refund' } } }])).toEqual([
       { id: 'ticket', label: 'Open a ticket', action: { id: 'zendesk.create_ticket', input: { subject: 'Refund' } } },
     ]);

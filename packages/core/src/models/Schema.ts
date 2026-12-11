@@ -6229,9 +6229,9 @@ export const ticketHandoffSchema = pgTable(
 );
 
 /**
- * One live chat between an end user and a support rep, carried by a conversation
- * on a live chat provider (`libs/liveChat/`, Zendesk first) and run by
- * `services/liveChat/`. The id is ours: a caller holds it, reads state and
+ * One third-party live chat between an end user and a support rep, carried by a conversation
+ * on a third-party live chat provider (`libs/thirdPartyLiveChat/`, Zendesk first) and run by
+ * `services/thirdPartyLiveChat/`. The id is ours: a caller holds it, reads state and
  * messages by it, and the provider only sees it as conversation metadata. Every
  * read is scoped by `(org_id, caller_id)`, so holding another person's id reads
  * nothing.
@@ -6239,10 +6239,14 @@ export const ticketHandoffSchema = pgTable(
  * `state` is `waiting` (a rep was asked for and none has answered yet),
  * `connected` (a rep has answered), `ended` (the user, a timeout or the rep's
  * side finished it) or `failed` (it could not be opened, with `last_error`). It is
- * stored, so a page refresh finds the same chat still waiting. One caller has at
- * most one open chat per workspace (`live_chat_open_caller_uq`), so a double click
- * cannot open two tickets, and `idempotency_key` makes a retried start return the
- * chat it already made.
+ * stored, so a page refresh finds the same chat still waiting. A caller has at
+ * most one open chat per Vocion conversation
+ * (`third_party_live_chat_open_conversation_uq`), and at most one open chat
+ * started with no conversation over the REST API
+ * (`third_party_live_chat_open_rest_uq`), so a double click cannot open two
+ * tickets; and `idempotency_key` makes a retried start return the chat it
+ * already made. A chat never spans two conversations: a tap in a second
+ * conversation opens a second chat.
  *
  * Both timeouts are copied onto the row when the chat starts, so the sweep ends
  * every overdue chat in one statement, and a YAML change applies only to chats
@@ -6250,8 +6254,8 @@ export const ticketHandoffSchema = pgTable(
  * (the last message either way), a waiting one `waiting_minutes` after
  * `created_at` (ended reason `no_rep`).
  */
-export const liveChatSchema = pgTable(
-  'live_chat',
+export const thirdPartyLiveChatSchema = pgTable(
+  'third_party_live_chat',
   {
     id: serial('id').primaryKey(),
     orgId: text('org_id').notNull(),
@@ -6259,16 +6263,16 @@ export const liveChatSchema = pgTable(
     callerId: text('caller_id').notNull(),
     /**
      * The conversation the chat was opened from: the one where the end user
-     * tapped Chat with a rep (`live_chat.start`). Null for a chat started over
-     * `POST /api/v1/live-chats`, which has none. The app finds the person's
-     * chats from a conversation by it (`liveChatsInConversation`), so it never
+     * tapped Chat with a rep (`third_party_live_chat.start`). Null for a chat started over
+     * `POST /api/v1/third-party-live-chats`, which has none. The app finds the person's
+     * chats from a conversation by it (`thirdPartyLiveChatsInConversation`), so it never
      * has to store a chat id. No foreign key and no index of its own: see
      * migration 0240.
      */
     conversationId: integer('conversation_id'),
     /** Sent by the caller with `start`; a repeat returns the chat it already opened. */
     idempotencyKey: text('idempotency_key').notNull(),
-    /** The connector kind of the provider that carries the chat, like `zendesk` (`libs/liveChat/registry.ts`). */
+    /** The connector kind of the provider that carries the chat, like `zendesk` (`libs/thirdPartyLiveChat/registry.ts`). */
     provider: text('provider').notNull(),
     /** The source the chat was opened through, so closing it uses that source's credential and settings. */
     sourceSlug: text('source_slug').notNull(),
@@ -6293,9 +6297,9 @@ export const liveChatSchema = pgTable(
     providerOpenedAt: timestamp('provider_opened_at', { mode: 'date' }),
     /** When a rep first replied, the moment the chat went from `waiting` to `connected`. */
     firstRepReplyAt: timestamp('first_rep_reply_at', { mode: 'date' }),
-    /** The source's `liveChat.idleMinutes` when the chat started. */
+    /** The source's `thirdPartyLiveChat.idleMinutes` when the chat started. */
     idleMinutes: integer('idle_minutes').notNull(),
-    /** The source's `liveChat.waitingMinutes` when the chat started. */
+    /** The source's `thirdPartyLiveChat.waitingMinutes` when the chat started. */
     waitingMinutes: integer('waiting_minutes').notNull(),
     /** Why the last attempt failed, when it did. Cleared on success. */
     lastError: text('last_error'),
@@ -6323,32 +6327,36 @@ export const liveChatSchema = pgTable(
     providerCloseOutcome: text('provider_close_outcome'),
   },
   table => [
-    uniqueIndex('live_chat_open_caller_uq').on(table.orgId, table.callerId).where(sql`${table.state} in ('waiting', 'connected')`),
-    uniqueIndex('live_chat_idempotency_uq').on(table.orgId, table.callerId, table.idempotencyKey),
-    index('live_chat_conversation_idx').on(table.providerConversationId),
-    // The sweep's three reads (`services/liveChat/sweep.ts`): idle connected
+    // One open chat per Vocion conversation, and one open chat with no
+    // conversation (a REST start). Two partial indexes, because NULLs never
+    // collide in a plain unique index (migration 0241 says why not NULLS NOT DISTINCT).
+    uniqueIndex('third_party_live_chat_open_conversation_uq').on(table.orgId, table.callerId, table.conversationId).where(sql`${table.state} in ('waiting', 'connected') and ${table.conversationId} is not null`),
+    uniqueIndex('third_party_live_chat_open_rest_uq').on(table.orgId, table.callerId).where(sql`${table.state} in ('waiting', 'connected') and ${table.conversationId} is null`),
+    uniqueIndex('third_party_live_chat_idempotency_uq').on(table.orgId, table.callerId, table.idempotencyKey),
+    index('third_party_live_chat_provider_conversation_idx').on(table.providerConversationId),
+    // The sweep's three reads (`services/thirdPartyLiveChat/sweep.ts`): idle connected
     // chats, overdue waiting chats, and closes still to make.
-    index('live_chat_connected_activity_idx').on(table.lastActivityAt).where(sql`${table.state} = 'connected'`),
-    index('live_chat_waiting_created_idx').on(table.createdAt).where(sql`${table.state} = 'waiting'`),
-    index('live_chat_unclosed_idx').on(table.updatedAt).where(sql`${table.state} in ('ended', 'failed') and ${table.providerClosedAt} is null and ${table.providerConversationId} is not null`),
+    index('third_party_live_chat_connected_activity_idx').on(table.lastActivityAt).where(sql`${table.state} = 'connected'`),
+    index('third_party_live_chat_waiting_created_idx').on(table.createdAt).where(sql`${table.state} = 'waiting'`),
+    index('third_party_live_chat_unclosed_idx').on(table.updatedAt).where(sql`${table.state} in ('ended', 'failed') and ${table.providerClosedAt} is null and ${table.providerConversationId} is not null`),
   ],
 );
 
 /**
- * One message in a live chat, in either direction, in the order the client reads
+ * One message in a third-party live chat, in either direction, in the order the client reads
  * it (`id` is the cursor). A user message is written `pending` before it is sent,
  * then `sent` with the provider's message id, or `failed` with the reason. A rep
  * message arrives by webhook as `received`. The unique key on `(chat_id,
  * provider_message_id)` is what makes a webhook the provider delivers twice, or
  * two at once, insert one row: the database decides, not a check in the app.
  */
-export const liveChatMessageSchema = pgTable(
-  'live_chat_message',
+export const thirdPartyLiveChatMessageSchema = pgTable(
+  'third_party_live_chat_message',
   {
     id: serial('id').primaryKey(),
     chatId: integer('chat_id')
       .notNull()
-      .references(() => liveChatSchema.id, { onDelete: 'cascade' }),
+      .references(() => thirdPartyLiveChatSchema.id, { onDelete: 'cascade' }),
     /** `user` or `rep`. */
     direction: text('direction').notNull(),
     body: text('body').notNull(),
@@ -6365,9 +6373,9 @@ export const liveChatMessageSchema = pgTable(
     createdAt: timestamp('created_at', { mode: 'date' }).defaultNow().notNull(),
   },
   table => [
-    uniqueIndex('live_chat_message_provider_uq').on(table.chatId, table.providerMessageId).where(sql`${table.providerMessageId} is not null`),
-    index('live_chat_message_chat_idx').on(table.chatId, table.id),
+    uniqueIndex('third_party_live_chat_message_provider_uq').on(table.chatId, table.providerMessageId).where(sql`${table.providerMessageId} is not null`),
+    index('third_party_live_chat_message_chat_idx').on(table.chatId, table.id),
     // The sweep's read for sends cut off mid-way; only pending rows, so it stays tiny.
-    index('live_chat_message_pending_idx').on(table.createdAt).where(sql`${table.status} = 'pending'`),
+    index('third_party_live_chat_message_pending_idx').on(table.createdAt).where(sql`${table.status} = 'pending'`),
   ],
 );

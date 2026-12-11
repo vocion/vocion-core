@@ -101,7 +101,7 @@ export { slugifyOption };
 
 /**
  * Refuse an option whose effect is an action only an end user's tap can run
- * (`cardRunnable.tapOnly`, such as `live_chat.start`). A person choosing it
+ * (`cardRunnable.tapOnly`, such as `third_party_live_chat.start`). A person choosing it
  * here has no tap behind the choice, so the run could only be refused
  * (`proposeAction`): the option would be an answer that can only fail.
  * @param optionId - The option.

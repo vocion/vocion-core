@@ -87,7 +87,7 @@ const CARD_ACTION_ID = 'test.card_ticket';
 const OWNS_KEY_ACTION_ID = 'test.card_owns_key';
 const TAP_ONLY_ACTION_ID = 'test.card_tap_only';
 
-// Runs only for the end user who tapped it, like `live_chat.start`.
+// Runs only for the end user who tapped it, like `third_party_live_chat.start`.
 registerAction({
   id: TAP_ONLY_ACTION_ID,
   name: 'Test tap-only chat',

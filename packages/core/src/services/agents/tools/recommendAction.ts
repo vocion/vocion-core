@@ -67,8 +67,8 @@ export async function cardHref(orgId: string | undefined, input: Record<string, 
  * (`cardRunnable.tapOnly`) and this turn hands nobody cards to tap
  * (`ctx.endUserCards` unset: the dashboard, Slack, email, a mission, or an
  * app's `ask_workspace` turn that did not ask for `end_user_cards`); or the
- * action's own `precheck` refuses with the workspace alone (`live_chat.start`
- * with live chat off, the same call `judgeCard` makes after the turn). Said to
+ * action's own `precheck` refuses with the workspace alone (`third_party_live_chat.start`
+ * with third-party live chat off, the same call `judgeCard` makes after the turn). Said to
  * the model at once, so its reply never promises a button that will not come.
  * @param ctx - The turn.
  * @param action - The card's action.
@@ -194,7 +194,7 @@ export function recommendActionTool(ctx: RuntimeContext, opts: { actionIds?: rea
           return JSON.stringify({ ok: false, error: `action_input for ${action_id} is invalid — ${issues}. Fill those fields from what you know, or recommend without an action id.` });
         }
         // A TAP CARD THAT COULD NOT RUN IS NOT PUT UP, and the model hears why
-        // while it can still say something true: live chat off, or a mission
+        // while it can still say something true: third-party live chat off, or a mission
         // with nobody to tap (`tapCardRefusal`).
         const tapRefusal = await tapCardRefusal(ctx, action, check.data as Record<string, unknown>);
         if (tapRefusal) {

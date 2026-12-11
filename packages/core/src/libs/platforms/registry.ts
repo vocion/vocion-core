@@ -2042,7 +2042,7 @@ const PLATFORMS: readonly CredentialPlatform[] = [
     toolProvider: null,
     keyPattern: null,
     keyShapeHint: 'a Zendesk subdomain plus an OAuth client\'s ID and secret',
-    helpText: 'A Confidential OAuth client, made by a Zendesk admin in Admin Center → Apps and integrations → APIs → OAuth clients. Copy the secret when it is shown: Zendesk shows it in full only once. The client\'s tokens act as the admin who made it. Test connection asks for users:read only. The four Conversations fields are for live chat and can be added later by editing this credential: Edit shows the stored values, so change what you need, empty an optional field to clear it, and the client secret is not asked for again.',
+    helpText: 'A Confidential OAuth client, made by a Zendesk admin in Admin Center → Apps and integrations → APIs → OAuth clients. Copy the secret when it is shown: Zendesk shows it in full only once. The client\'s tokens act as the admin who made it. Test connection asks for users:read only. The four Conversations fields are for third-party live chat and can be added later by editing this credential: Edit shows the stored values, so change what you need, empty an optional field to clear it, and the client secret is not asked for again.',
     fields: [
       {
         name: 'subdomain',
@@ -2067,9 +2067,9 @@ const PLATFORMS: readonly CredentialPlatform[] = [
         shapeHint: 'is the secret Zendesk showed once, after the client was saved',
         secret: true,
       },
-      // Live chat only (`libs/zendesk/conversations.ts`). The Conversations API
+      // Third-party live chat only (`libs/zendesk/conversations.ts`). The Conversations API
       // takes an app-scoped key over Basic auth, not the OAuth client above,
-      // so a workspace without live chat leaves these empty.
+      // so a workspace without third-party live chat leaves these empty.
       {
         name: 'conversationsAppId',
         label: 'Conversations API app ID',
@@ -2077,7 +2077,7 @@ const PLATFORMS: readonly CredentialPlatform[] = [
         shapeHint: 'is the App ID shown in Admin Center → Apps and integrations → APIs → Conversations API',
         secret: false,
         optional: true,
-        help: 'Live chat only. Find it on the Conversations API page, where the key and the webhook are made too.',
+        help: 'Third-party live chat only. Find it on the Conversations API page, where the key and the webhook are made too.',
       },
       {
         name: 'conversationsKeyId',
@@ -2086,7 +2086,7 @@ const PLATFORMS: readonly CredentialPlatform[] = [
         shapeHint: 'is the Key ID shown when the Conversations API key was made',
         secret: false,
         optional: true,
-        help: 'Live chat only. Zendesk shows it with the key secret when the key is made.',
+        help: 'Third-party live chat only. Zendesk shows it with the key secret when the key is made.',
       },
       {
         name: 'conversationsKeySecret',
@@ -2095,16 +2095,16 @@ const PLATFORMS: readonly CredentialPlatform[] = [
         shapeHint: 'is the secret Zendesk showed once, when the Conversations API key was made',
         secret: true,
         optional: true,
-        help: 'Live chat only. Zendesk shows it once; a lost secret means making a new key.',
+        help: 'Third-party live chat only. Zendesk shows it once; a lost secret means making a new key.',
       },
       {
         name: 'conversationsWebhookSecret',
         label: 'Conversations webhook secret',
         pattern: null,
-        shapeHint: 'is the secret Zendesk showed for the live chat webhook',
+        shapeHint: 'is the secret Zendesk showed for the third-party live chat webhook',
         secret: true,
         optional: true,
-        help: 'Live chat only. The secret Zendesk shows for the webhook you point at https://<your Vocion host>/api/webhooks/live-chat/<workspace id>/<source slug>. The Zendesk guide\'s "Live chat with a rep" section has the steps.',
+        help: 'Third-party live chat only. The secret Zendesk shows for the webhook you point at https://<your Vocion host>/api/webhooks/live-chat/<workspace id>/<source slug>. The Zendesk guide\'s "Third-party live chat with a rep" section has the steps.',
       },
     ],
   },
@@ -2419,7 +2419,7 @@ export function holdsManyCredentials(id: CredentialPlatformId): boolean {
  * to edit): a source names the credential it uses by row id
  * (`knowledge_source.api_token_id`), so an edit has to rewrite that row, or the
  * source keeps reading the old one. Zendesk is `one-live` and still needs
- * this, since adding its live chat fields is an edit of the row its source
+ * this, since adding its third-party live chat fields is an edit of the row its source
  * already names.
  *
  * False for the rest (model keys, AWS, tool providers that are not

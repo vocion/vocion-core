@@ -15,11 +15,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const runProposal = vi.hoisted(() => vi.fn(async () => 'ran as the person'));
 vi.mock('./proposeAction', () => ({ runProposal }));
-// Whether the workspace has live chat on, as `live_chat.start`'s precheck reads it.
-const liveChat = vi.hoisted(() => ({ on: true }));
-vi.mock('@/services/liveChat/sources', async importOriginal => ({
-  ...(await importOriginal<typeof import('@/services/liveChat/sources')>()),
-  enabledLiveChatSource: async () => (liveChat.on ? { slug: 'zendesk' } : null),
+// Whether the workspace has third-party live chat on, as `third_party_live_chat.start`'s precheck reads it.
+const thirdPartyLiveChat = vi.hoisted(() => ({ on: true }));
+vi.mock('@/services/thirdPartyLiveChat/sources', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/services/thirdPartyLiveChat/sources')>()),
+  enabledThirdPartyLiveChatSource: async () => (thirdPartyLiveChat.on ? { slug: 'zendesk' } : null),
 }));
 // The person's words read as "do exactly this", every time.
 vi.mock('../owedDecision', () => ({ personSaidToDecide: async () => ({ said: true }) }));
@@ -76,7 +76,7 @@ describe('recommend_action for a card an end user taps', () => {
     const tool = recommendActionTool(ctxWithSink(events)) as unknown as Invokable;
 
     await tool.invoke({
-      action_id: 'live_chat.start',
+      action_id: 'third_party_live_chat.start',
       action_input: {},
       label: 'Chat with a rep',
       rationale: 'The person asked to talk to someone about a double charge.',
@@ -85,15 +85,15 @@ describe('recommend_action for a card an end user taps', () => {
 
     expect(runProposal).not.toHaveBeenCalled();
     expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ type: 'recommended_action', recommendation: { actionId: 'live_chat.start', input: {} } });
+    expect(events[0]).toMatchObject({ type: 'recommended_action', recommendation: { actionId: 'third_party_live_chat.start', input: {} } });
   });
 
-  it('puts up no Chat with a rep card when live chat is off, and tells the model why so its reply promises no button', async () => {
-    liveChat.on = false;
+  it('puts up no Chat with a rep card when third-party live chat is off, and tells the model why so its reply promises no button', async () => {
+    thirdPartyLiveChat.on = false;
     const events: AgentEvent[] = [];
     const tool = recommendActionTool(ctxWithSink(events)) as unknown as Invokable;
-    const said = JSON.parse(await tool.invoke({ action_id: 'live_chat.start', action_input: {}, label: 'Chat with a rep', rationale: 'The person asked to talk to someone about a double charge.', confidence: 0.9 }));
-    liveChat.on = true;
+    const said = JSON.parse(await tool.invoke({ action_id: 'third_party_live_chat.start', action_input: {}, label: 'Chat with a rep', rationale: 'The person asked to talk to someone about a double charge.', confidence: 0.9 }));
+    thirdPartyLiveChat.on = true;
 
     expect(said).toMatchObject({ ok: false, error: expect.stringContaining('Live chat with a rep is not available right now.') });
     expect(events).toEqual([]);
@@ -103,7 +103,7 @@ describe('recommend_action for a card an end user taps', () => {
   it('puts up no Chat with a rep card in a run with no conversation, such as a mission, which nobody taps', async () => {
     const events: AgentEvent[] = [];
     const tool = recommendActionTool({ ...ctxWithSink(events), endUserCards: undefined, conversationId: undefined, missionRunId: 7 } as RuntimeContext) as unknown as Invokable;
-    const said = JSON.parse(await tool.invoke({ action_id: 'live_chat.start', action_input: {}, label: 'Chat with a rep', rationale: 'The person asked to talk to someone about a double charge.', confidence: 0.9 }));
+    const said = JSON.parse(await tool.invoke({ action_id: 'third_party_live_chat.start', action_input: {}, label: 'Chat with a rep', rationale: 'The person asked to talk to someone about a double charge.', confidence: 0.9 }));
 
     expect(said).toMatchObject({ ok: false, error: expect.stringContaining('nobody can tap a card in this conversation') });
     expect(events).toEqual([]);
@@ -112,7 +112,7 @@ describe('recommend_action for a card an end user taps', () => {
   it('puts up no Chat with a rep card in a member\'s dashboard chat, which no app hands to an end user', async () => {
     const events: AgentEvent[] = [];
     const tool = recommendActionTool({ ...ctxWithSink(events), endUserCards: undefined, userId: 'usr-dana' } as RuntimeContext) as unknown as Invokable;
-    const said = JSON.parse(await tool.invoke({ action_id: 'live_chat.start', action_input: {}, label: 'Chat with a rep', rationale: 'The person asked to talk to someone about a double charge.', confidence: 0.9 }));
+    const said = JSON.parse(await tool.invoke({ action_id: 'third_party_live_chat.start', action_input: {}, label: 'Chat with a rep', rationale: 'The person asked to talk to someone about a double charge.', confidence: 0.9 }));
 
     expect(said).toMatchObject({ ok: false, error: expect.stringContaining('nobody can tap a card in this conversation') });
     expect(events).toEqual([]);
@@ -121,7 +121,7 @@ describe('recommend_action for a card an end user taps', () => {
   it('puts up no Chat with a rep card in an app\'s turn that asked for no end-user cards, such as a member\'s own MCP client', async () => {
     const events: AgentEvent[] = [];
     const tool = recommendActionTool({ ...ctxWithSink(events), endUserCards: undefined } as RuntimeContext) as unknown as Invokable;
-    const said = JSON.parse(await tool.invoke({ action_id: 'live_chat.start', action_input: {}, label: 'Chat with a rep', rationale: 'The person asked to talk to someone about a double charge.', confidence: 0.9 }));
+    const said = JSON.parse(await tool.invoke({ action_id: 'third_party_live_chat.start', action_input: {}, label: 'Chat with a rep', rationale: 'The person asked to talk to someone about a double charge.', confidence: 0.9 }));
 
     expect(said).toMatchObject({ ok: false, error: expect.stringContaining('nobody can tap a card in this conversation') });
     expect(events).toEqual([]);

@@ -20,7 +20,7 @@ describe('the fields each action takes, for a model', () => {
   });
 
   it('tells the model an action with no fields takes {}, never a blank line it might fill in', () => {
-    expect(actionInputHints(['live_chat.start'])).toBe('live_chat.start: (no fields; send {})');
+    expect(actionInputHints(['third_party_live_chat.start'])).toBe('third_party_live_chat.start: (no fields; send {})');
     // An action with fields still lists them.
     expect(actionInputHints(['zendesk.create_ticket'])).toMatch(/^zendesk\.create_ticket: .*subject\*/);
   });

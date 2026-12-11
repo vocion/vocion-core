@@ -99,7 +99,7 @@ registerAction({
 /** What the prechecked action's `precheck` answers next: a sentence refuses, null lets it through. */
 let precheckRefusal: string | null = null;
 const PRECHECKED_ACTION_ID = 'test.card_prechecked';
-// A card whose tap the workspace's state can refuse, like Chat with a rep with live chat off.
+// A card whose tap the workspace's state can refuse, like Chat with a rep with third-party live chat off.
 registerAction({
   id: PRECHECKED_ACTION_ID,
   name: 'Test prechecked card',
@@ -134,7 +134,7 @@ registerAction({
     return { noteFor: ctx.caller?.email ?? null };
   },
 });
-// Runs only from an end user's tap, the way live_chat.start does: never left waiting for a person.
+// Runs only from an end user's tap, the way third_party_live_chat.start does: never left waiting for a person.
 registerAction({
   id: TAP_ONLY_ACTION_ID,
   name: 'Test tap only',

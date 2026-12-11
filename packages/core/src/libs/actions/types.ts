@@ -620,7 +620,7 @@ export type Action<S extends z.ZodType = z.ZodType> = {
     tapIsApproval?: true;
     /**
      * The action runs only for the end user who tapped it: it reads
-     * `ctx.caller` and has nothing to do without one (`live_chat.start` opens
+     * `ctx.caller` and has nothing to do without one (`third_party_live_chat.start` opens
      * a chat FOR that person). A proposal with no tap behind it (an agent's
      * card in the web app or Slack, `propose_action`, a mission) is refused
      * before anything is filed (`proposeAction`), because a member approving

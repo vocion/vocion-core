@@ -12,11 +12,11 @@ vi.mock('@/libs/Langfuse', () => ({
   flushTraces: vi.fn(async () => {}),
 }));
 
-// Whether the workspace has live chat on, as `live_chat.start`'s precheck reads it.
-const liveChat = vi.hoisted(() => ({ on: true }));
-vi.mock('@/services/liveChat/sources', async importOriginal => ({
-  ...(await importOriginal<typeof import('@/services/liveChat/sources')>()),
-  enabledLiveChatSource: async () => (liveChat.on ? { slug: 'zendesk' } : null),
+// Whether the workspace has third-party live chat on, as `third_party_live_chat.start`'s precheck reads it.
+const thirdPartyLiveChat = vi.hoisted(() => ({ on: true }));
+vi.mock('@/services/thirdPartyLiveChat/sources', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/services/thirdPartyLiveChat/sources')>()),
+  enabledThirdPartyLiveChatSource: async () => (thirdPartyLiveChat.on ? { slug: 'zendesk' } : null),
 }));
 
 const { db } = await import('@/libs/DB');
@@ -45,21 +45,21 @@ describe('the card pass offers Chat with a rep only where an end user can tap it
     const inMission = await deps({ missionRunId: 7 });
     const inCardTurn = await deps({ conversationId: 42, endUserCards: true });
 
-    expect(inDashboard.actionCatalog()).not.toContain('live_chat.start');
-    expect(inDashboard.hasAction('live_chat.start')).toBe(false);
+    expect(inDashboard.actionCatalog()).not.toContain('third_party_live_chat.start');
+    expect(inDashboard.hasAction('third_party_live_chat.start')).toBe(false);
     expect(inDashboard.hasAction('zendesk.create_ticket')).toBe(true);
-    expect(inMission.hasAction('live_chat.start')).toBe(false);
-    expect(inCardTurn.actionCatalog()).toContain('live_chat.start');
-    expect(inCardTurn.hasAction('live_chat.start')).toBe(true);
+    expect(inMission.hasAction('third_party_live_chat.start')).toBe(false);
+    expect(inCardTurn.actionCatalog()).toContain('third_party_live_chat.start');
+    expect(inCardTurn.hasAction('third_party_live_chat.start')).toBe(true);
   });
 
-  it('leaves it out of a card turn while live chat is off, so no model call is spent on a card that would be refused', async () => {
-    liveChat.on = false;
+  it('leaves it out of a card turn while third-party live chat is off, so no model call is spent on a card that would be refused', async () => {
+    thirdPartyLiveChat.on = false;
     const deps = await realCardBackstopDeps({ ctx: { orgId: ORG, agentSlug: 'support-lead', conversationId: 42, endUserCards: true } as never, orgId: ORG, agentSlug: 'support-lead', emit: () => {} });
-    liveChat.on = true;
+    thirdPartyLiveChat.on = true;
 
-    expect(deps.actionCatalog()).not.toContain('live_chat.start');
-    expect(deps.hasAction('live_chat.start')).toBe(false);
+    expect(deps.actionCatalog()).not.toContain('third_party_live_chat.start');
+    expect(deps.hasAction('third_party_live_chat.start')).toBe(false);
     expect(deps.hasAction('zendesk.create_ticket')).toBe(true);
   });
 });

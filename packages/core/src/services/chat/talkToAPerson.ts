@@ -323,7 +323,7 @@ async function earlierRequestInput(orgId: string, dedupKey: string): Promise<Rec
  * @param deps - The writer, in tests.
  */
 async function freshRequestInput(tap: CheckedTap, deps: TalkToAPersonDeps): Promise<Record<string, unknown>> {
-  // An action with no fields (live_chat.start) has nothing to write: its input is {} and no model is paid to say so.
+  // An action with no fields (third_party_live_chat.start) has nothing to write: its input is {} and no model is paid to say so.
   if (actionTakesNoInput(tap.action)) {
     return {};
   }

@@ -69,7 +69,7 @@ function runsOnlyOnTapMessage(action: Pick<Action, 'name'>): string {
  * Refuse a tap on a tap-only action (`cardRunnable.tapOnly`) that would not run
  * at once: the tap is not the approval, a gate holds the run, or the workspace
  * is paused. Such an action acts for the end user who is there now
- * (`live_chat.start` opens a chat for them), so a run left waiting and approved
+ * (`third_party_live_chat.start` opens a chat for them), so a run left waiting and approved
  * later would act for someone who has gone.
  * @param action - The tap-only action.
  * @param orgId - The workspace.

@@ -570,8 +570,8 @@ export async function realCardBackstopDeps(opts: { ctx: RuntimeContext; orgId: s
   const { handler } = createLangfuseCallback({ feature: FEATURES.CHAT_CARDS, slug: opts.agentSlug, orgId: opts.orgId, userId: opts.userId ?? 'system', metadata: { parentTraceId: opts.ctx.traceId ?? null, conversationId: opts.ctx.conversationId ?? null } });
   const ctx = { ...opts.ctx, orgId: opts.ctx.orgId ?? opts.orgId, agentSlug: opts.ctx.agentSlug ?? opts.agentSlug, emit: opts.emit } as RuntimeContext;
   // Only what this turn may offer (`offerableActions`): recommend_action would
-  // refuse the rest (`live_chat.start` in a turn that hands nobody cards, or with
-  // live chat off), so the pass would spend its model calls on a card that
+  // refuse the rest (`third_party_live_chat.start` in a turn that hands nobody cards, or with
+  // third-party live chat off), so the pass would spend its model calls on a card that
   // never shows.
   const { offerableActions } = await import('./offerableActions');
   const offerable = await offerableActions({ orgId: ctx.orgId, endUserCards: ctx.endUserCards === true, scope: ctx });

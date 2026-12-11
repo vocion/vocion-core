@@ -524,14 +524,34 @@ the new chat to "Ask first", and fails if no card shows. Each run opens one real
 so close it in Zendesk afterwards. The script holds no secret: the Zendesk
 credential stays in the workspace, and the password stays in your file.
 
-## Live chat with a rep
+## Third-party live chat with a rep
 
-An app can hand one of its end users to a human rep for a live chat. The rep
+An app can hand one of its end users to a human rep for a third-party live chat. The rep
 answers in Zendesk Agent Workspace; the end user never sees Zendesk, and the
-rep never signs in to Vocion. Zendesk is the first live chat provider; the
-design, which is not tied to Zendesk, is in `docs/design/live-chat.md`, and
-the code is `services/liveChat/` with Zendesk's part in
-`libs/liveChat/zendesk.ts`.
+rep never signs in to Vocion. Zendesk is the first third-party live chat provider; the
+design, which is not tied to Zendesk, is in `docs/design/third-party-live-chat.md`, and
+the code is `services/thirdPartyLiveChat/` with Zendesk's part in
+`libs/thirdPartyLiveChat/zendesk.ts`.
+
+**Two nouns that sound alike.** A *Vocion conversation* is the thread an end
+user has with the AI assistant. A *third-party live chat* is a chat with a
+person, carried by an outside support tool (Zendesk first) and opened from a
+conversation. A chat belongs to the one conversation it opened from and never
+spans two: a person has at most one open chat per conversation, and a tap in a
+second conversation opens a second chat with its own messages. A chat started
+over `POST /api/v1/third-party-live-chats` has no conversation; those share one
+open chat per person.
+
+**How the desk is chosen.** There is one action,
+`third_party_live_chat.start`, with one grant, `start_third_party_live_chat`,
+and neither names a desk. The grant is held by the caller's token (a token
+whose role is admin or member holds every grant, `ROLE_GRANTS` in
+`services/authz.ts`). On every tap the action's precheck reads the workspace's
+source with third-party live chat on (`enabledThirdPartyLiveChatSource`,
+`services/thirdPartyLiveChat/sources.ts`), and `startThirdPartyLiveChat` takes
+that source's provider from `libs/thirdPartyLiveChat/registry.ts` by its
+connector kind (`zendesk`) and connects with the source's own credential. A
+second desk is a new provider and a source of its kind, not a second action.
 
 ### Turning it on
 
@@ -542,9 +562,9 @@ the code is `services/liveChat/` with Zendesk's part in
    This key is separate from the OAuth client above: the Conversations API
    takes it as HTTP Basic auth, not an OAuth token.
 2. **Save it on the Zendesk credential.** On API credentials, the Zendesk
-   credential has four optional live chat fields: Conversations API app ID,
+   credential has four optional third-party live chat fields: Conversations API app ID,
    key ID, key secret, and webhook secret. A Zendesk credential without them
-   still saves; live chat then answers `LIVE_CHAT_NOT_CONFIGURED`. To add them
+   still saves; third-party live chat then answers `THIRD_PARTY_LIVE_CHAT_NOT_CONFIGURED`. To add them
    to a credential you already have, choose Edit on its row under API
    credentials, or Edit this credential in the source's credential dialog.
    Edit shows the stored values (opening it is logged as a reveal, like
@@ -609,7 +629,7 @@ the code is `services/liveChat/` with Zendesk's part in
       ```
 
       When more than one Vocion install (dev and production, say) uses the
-      same Zendesk account, give each its own `liveChat.environmentTag`
+      same Zendesk account, give each its own `thirdPartyLiveChat.environmentTag`
       (below) and add a third condition to each install's trigger: "Tags
       contain at least one of" that install's tag, such as `vocion_env_dev`.
       Each install numbers its chats on its own, so both have a chat 6 and
@@ -624,7 +644,7 @@ the code is `services/liveChat/` with Zendesk's part in
 
    Each chat a delivery's `vocion_chat_<id>` tags name, in this workspace and
    source only, ends as `rep`. The webhook answers without calling Zendesk;
-   the live chat sweep releases the conversation on its next run, within about
+   the third-party live chat sweep releases the conversation on its next run, within about
    two minutes.
    This trigger and webhook were checked end to end on a dev install
    (10 Dec 2026): a solve ended the chat as `rep` within 2 seconds. The
@@ -637,7 +657,7 @@ the code is `services/liveChat/` with Zendesk's part in
    slug: zendesk
    kind: zendesk
    config:
-     liveChat:
+     thirdPartyLiveChat:
        enabled: true
        idleMinutes: 15 # optional; 5 to 1440. A connected chat with no message either way this long ends.
        waitingMinutes: 60 # optional; 5 to 1440. A chat no rep has answered this long after it started ends.
@@ -662,11 +682,11 @@ can only be read by the caller who started it.
 
 | Call | What it does |
 |---|---|
-| `POST /api/v1/live-chats` `{ caller, idempotencyKey, message }` | Opens a chat, or returns the one this person already has open, or the one this key made. 201 for new, 200 for existing. `message` is required (400 `VALIDATION_FAILED` without it): it is the chat's first message, posted before the chat goes to Agent Workspace, because Agent Workspace lets go of a conversation with no messages at once. It comes back as the chat's first message with its status; on a 200 it is not posted, so send it with `/messages`. If the start fails with an error, the message is marked failed with "The chat did not open, so this message did not reach a rep." (A start cut off mid-way, by a crash or a deploy, is failed later by the sweep, and a first message it left unconfirmed reads as one that may have arrived.) 409 `LIVE_CHAT_OFF` or `LIVE_CHAT_NOT_CONFIGURED` when the workspace cannot open one, or `START_IN_PROGRESS` when another start for the same person was being made at that moment (try again); 502 `PROVIDER_REFUSED` or 503 `PROVIDER_UNAVAILABLE` when the support desk did not, with the failed chat's id in `details.chatId`. A key keeps its chat even when the start failed, so try again with a new `idempotencyKey`. |
-| `GET /api/v1/live-chats?callerId=&conversationId=` | The person's chats opened by a tap in that conversation (the Chat with a rep card or `talk_to_a_person`), oldest first, the newest 50 at most, without messages: `chatId`, `state`, `endedReason`, `error`, `createdAt`, `endedAt`. The open chat, if there is one, is last. Read one with the call below for its messages. Another person's chats, another conversation's, and a chat started with `POST` (it has no conversation) are left out, and none at all is `{ chats: [] }`, not a 404. 400 `VALIDATION_FAILED` without `callerId`, or for a `conversationId` that is not a whole number from 1 to 2147483647. |
-| `GET /api/v1/live-chats/:id?callerId=&after=` | State and messages after the cursor, in the order they were stored (sort by `id`, not by `createdAt`). Poll this: it is the only way the app learns a chat ended. 404 `CHAT_NOT_FOUND` for a chat this caller did not start. The cursor waits on a message still sending, so a read can repeat a message with its final status: replace messages by `id`. While one is sending, every read starts from it; the sweep marks a message failed once it has been sending longer than a start or a send can take (about 16 minutes for Zendesk, never under five). |
-| `POST /api/v1/live-chats/:id/messages` `{ callerId, text }` | Sends the person's message. Before posting it, Vocion reads the conversation and posts only while Agent Workspace still holds it. If the rep already ended the session and Vocion hasn't heard yet, the message is kept as failed, the chat ends as `rep`, and the answer is 409 `CHAT_CLOSED` with "This chat has ended, so this message was not sent. Start a new chat to talk to a rep." (posting it would open a new ticket whose replies the person never sees). 409 `CHAT_NOT_READY` until the chat has reached Agent Workspace, 409 `CHAT_CLOSED` once it ended, 409 `LIVE_CHAT_NOT_CONFIGURED` when the source's credential no longer has what live chat needs; 404 `CHAT_NOT_FOUND` for a chat this caller did not start; 502 `MESSAGE_NOT_SENT` with the stored message when the support desk did not take it, or could not be read before it. |
-| `POST /api/v1/live-chats/:id/end` `{ callerId }` | Ends it, posts "The customer left the chat. Replies here will not reach them." into the conversation for the rep, then asks Zendesk to let go of the conversation (`releaseControl`, which leaves the rep's ticket open; see "Ending a chat from Agent Workspace" below). 404 `CHAT_NOT_FOUND` for a chat this caller did not start. |
+| `POST /api/v1/third-party-live-chats` `{ caller, idempotencyKey, message }` | Opens a chat, or returns the one this person already has open from a REST start (a chat with no conversation), or the one this key made. A chat opened from a conversation never blocks a REST start. 201 for new, 200 for existing. `message` is required (400 `VALIDATION_FAILED` without it): it is the chat's first message, posted before the chat goes to Agent Workspace, because Agent Workspace lets go of a conversation with no messages at once. It comes back as the chat's first message with its status; on a 200 it is not posted, so send it with `/messages`. If the start fails with an error, the message is marked failed with "The chat did not open, so this message did not reach a rep." (A start cut off mid-way, by a crash or a deploy, is failed later by the sweep, and a first message it left unconfirmed reads as one that may have arrived.) 409 `THIRD_PARTY_LIVE_CHAT_OFF` or `THIRD_PARTY_LIVE_CHAT_NOT_CONFIGURED` when the workspace cannot open one, or `START_IN_PROGRESS` when another start for the same person was being made at that moment (try again); 502 `PROVIDER_REFUSED` or 503 `PROVIDER_UNAVAILABLE` when the support desk did not, with the failed chat's id in `details.chatId`. A key keeps its chat even when the start failed, so try again with a new `idempotencyKey`. |
+| `GET /api/v1/third-party-live-chats?callerId=&conversationId=` | The person's chats opened by a tap in that conversation (the Chat with a rep card or `talk_to_a_person`), oldest first, the newest 50 at most, without messages: `chatId`, `state`, `endedReason`, `error`, `createdAt`, `endedAt`. The open chat, if there is one, is last. Read one with the call below for its messages. Another person's chats, another conversation's, and a chat started with `POST` (it has no conversation) are left out, and none at all is `{ chats: [] }`, not a 404. 400 `VALIDATION_FAILED` without `callerId`, or for a `conversationId` that is not a whole number from 1 to 2147483647. |
+| `GET /api/v1/third-party-live-chats/:id?callerId=&after=` | State and messages after the cursor, in the order they were stored (sort by `id`, not by `createdAt`). Poll this: it is the only way the app learns a chat ended. 404 `CHAT_NOT_FOUND` for a chat this caller did not start. The cursor waits on a message still sending, so a read can repeat a message with its final status: replace messages by `id`. While one is sending, every read starts from it; the sweep marks a message failed once it has been sending longer than a start or a send can take (about 16 minutes for Zendesk, never under five). |
+| `POST /api/v1/third-party-live-chats/:id/messages` `{ callerId, text }` | Sends the person's message. Before posting it, Vocion reads the conversation and posts only while Agent Workspace still holds it. If the rep already ended the session and Vocion hasn't heard yet, the message is kept as failed, the chat ends as `rep`, and the answer is 409 `CHAT_CLOSED` with "This chat has ended, so this message was not sent. Start a new chat to talk to a rep." (posting it would open a new ticket whose replies the person never sees). 409 `CHAT_NOT_READY` until the chat has reached Agent Workspace, 409 `CHAT_CLOSED` once it ended, 409 `THIRD_PARTY_LIVE_CHAT_NOT_CONFIGURED` when the source's credential no longer has what third-party live chat needs; 404 `CHAT_NOT_FOUND` for a chat this caller did not start; 502 `MESSAGE_NOT_SENT` with the stored message when the support desk did not take it, or could not be read before it. |
+| `POST /api/v1/third-party-live-chats/:id/end` `{ callerId }` | Ends it, posts "The customer left the chat. Replies here will not reach them." into the conversation for the rep, then asks Zendesk to let go of the conversation (`releaseControl`, which leaves the rep's ticket open; see "Ending a chat from Agent Workspace" below). 404 `CHAT_NOT_FOUND` for a chat this caller did not start. |
 
 A chat is `waiting` until a rep's first reply, then `connected`, then `ended`,
 or `failed` if it could not be opened. `endedReason` says why it ended: `user`
@@ -693,7 +713,7 @@ answered. That field is not yet confirmed on a live webhook delivery: in the
 AG-3688 spike (10 Dec 2026) a real rep reply showed the agent's name as its
 author and the webhook capture received that message, but which payload field
 held the name was not recorded, so the server logs
-`live chat rep reply has no author name` for any rep reply that arrives
+`third-party live chat rep reply has no author name` for any rep reply that arrives
 without one. It is null on the person's own
 messages and on a rep reply with no name (the reply is still stored and
 shown). It is plain text the desk supplied, with control characters removed
@@ -701,27 +721,28 @@ and at most 200 characters: show it as text, never as HTML.
 
 ### Offering it as a card: Chat with a rep
 
-An agent offers live chat the same way it offers a ticket: it puts up a card
-with `recommend_action`, action `live_chat.start`, with an empty
+An agent offers third-party live chat the same way it offers a ticket: it puts up a card
+with `recommend_action`, action `third_party_live_chat.start`, with an empty
 `action_input` (`{}`). The calling app taps it with `run_workspace_card`, and
 the chat opens at once for the person who tapped, the tap being their request
 (`cardRunnable.tapIsApproval`, like `zendesk.create_ticket`). Nothing on the
 card is the model's: the first message is that person's latest message in the
-conversation, and the desk is the workspace's live chat source.
+conversation, and the desk is the workspace's third-party live chat source.
 
 - **The answer.** A tap that ran answers `status: done` with `result`
   `{ chatId, state, created, receipt }`. Use `chatId` with the calls above. A
-  person who already has a chat open gets that chat back (`created: false`),
-  and nothing from this tap is posted to it: to send the person's latest
-  message, send it with `POST /api/v1/live-chats/:id/messages`.
+  person who already has a chat open in this conversation gets that chat back
+  (`created: false`), and nothing from this tap is posted to it; a chat open in
+  another conversation does not count, so the tap opens a new one. To send
+  the person's latest message to the chat handed back, send it with `POST /api/v1/third-party-live-chats/:id/messages`.
 - **Find it again by the conversation.** One card is one run, so a second
   tap on the same card answers `already_decided` with `result: null`. The
   chat records the conversation the tap came from, so an app that keeps no
-  chat id finds it with `GET /api/v1/live-chats?callerId=&conversationId=`.
+  chat id finds it with `GET /api/v1/third-party-live-chats?callerId=&conversationId=`.
   A person who taps in a second conversation while their first chat is still
   open gets that chat back, and it stays listed under the first conversation
   only.
-- **Live chat off.** With no source that has `liveChat.enabled`, the card is
+- **Third-party live chat off.** With no source that has `thirdPartyLiveChat.enabled`, the card is
   not put up: `recommend_action` refuses it with the sentence below, so the
   agent hears why and says something else, and `ask_workspace` returns no
   such card. A tap on one put up earlier is
@@ -729,16 +750,16 @@ conversation, and the desk is the workspace's live chat source.
   nothing.
 - **Try again.** When the desk could not be reached, the run fails with
   `retryable: true`, and the next tap opens a new chat rather than returning
-  the failed one. After a failure without `retryable` (live chat not set up,
+  the failed one. After a failure without `retryable` (third-party live chat not set up,
   nothing the person said), the failure text says a later tap will not run
   it, and that tap is refused with `RUNS_ONLY_ON_TAP`.
 - **Turning it off** for a workspace's end users is the same as for any card:
-  put `live_chat.start` below `execute-with-approval` in `trust.yaml`.
-- **Grant.** The action's grant is `start_live_chat`. A workspace token,
+  put `third_party_live_chat.start` below `execute-with-approval` in `trust.yaml`.
+- **Grant.** The action's grant is `start_third_party_live_chat`. A workspace token,
   admin or member, holds every grant (`ROLE_GRANTS` in
   `services/authz.ts`), so a tap needs no setup; a principal with only an
-  explicit grant list needs `start_live_chat` on it.
-- **Only from a tap.** `live_chat.start` sets `cardRunnable.tapOnly`: it
+  explicit grant list needs `start_third_party_live_chat` on it.
+- **Only from a tap.** `third_party_live_chat.start` sets `cardRunnable.tapOnly`: it
   opens a chat for the person who tapped, so a proposal with no tap behind it
   (`propose_action`, a card in the web app or Slack) is refused with
   `VALIDATION_FAILED` and never filed to Review. Outside an `ask_workspace`
@@ -746,7 +767,7 @@ conversation, and the desk is the workspace's live chat source.
   email, a mission, a schedule, or an app's turn without `end_user_cards`,
   such as a member's own MCP client) `recommend_action` refuses it, so the
   agent never says a button is there, and the agent's can-do retry and card
-  pass leave it out of what they offer there and while live chat is off.
+  pass leave it out of what they offer there and while third-party live chat is off.
 - **On the tap or not at all.** A Chat with a rep run never waits in Review,
   because a person approving it later would open a chat for an end user who
   has gone. When the tap cannot run it at once (a declared gate holds it, the
@@ -754,7 +775,7 @@ conversation, and the desk is the workspace's live chat source.
   is refused with `RUNS_ONLY_ON_TAP` and nothing is run or kept. A decision
   made later (Review, an ask, a decision clock) never runs one either, and
   an ask cannot offer it as an answer's effect: filing one is refused.
-- **From the app's own button.** `talk_to_a_person` runs `live_chat.start`
+- **From the app's own button.** `talk_to_a_person` runs `third_party_live_chat.start`
   too, with `{}` and no model write. It keeps one run per conversation and
   person, so a second press in the same conversation answers
   `already_decided` with the first run's id and opens no second chat, even
@@ -773,7 +794,7 @@ one whose `metadata["__zendesk.reason"]` is `empty_history_on_passcontrol`
 did). Vocion's own `releaseControl` comes back on the same webhook with
 `source.type` `api`, and is ignored. The desk-rules webhook (step 5 above)
 ends a chat whose ticket was solved. Every event in a delivery is applied; a
-delivery of more than 100 events is logged with its size (`live chat webhook:
+delivery of more than 100 events is logged with its size (`third-party live chat webhook:
 large delivery`). Vocion doesn't poll Zendesk for replies, so a delivery that
 never arrives is not recovered: a reply it carried is not shown. A lost End
 session is caught at the person's next message (the check before each send),
@@ -791,7 +812,7 @@ The `live-chat.sweep` job runs every two minutes on every deployment. It:
   for a chat that ended as `idle` or `no_rep` (or as `user`, when the
   person's own end didn't get to it), it posts a note for the rep saying why
   the chat ended; a retried close posts nothing again, and a note that fails
-  is logged (`live chat note to the rep not posted; the conversation is closed
+  is logged (`third-party live chat note to the rep not posted; the conversation is closed
   anyway`) and the close still goes out;
 - marks failed a message a crash left sending, once it is older than a start or a send can take (about 16 minutes for Zendesk).
 
@@ -869,7 +890,7 @@ Checked on a live account in the AG-3688 spike (10 Dec 2026):
   from the note Vocion posts just before the release, shown in the
   conversation as from "Vocion". The rep closes the ticket as usual.
 
-Reps should use End session or Solve, then. Tell them before turning live chat
+Reps should use End session or Solve, then. Tell them before turning third-party live chat
 on.
 
 ### Checking it, turning it off, rolling it back
@@ -880,7 +901,7 @@ on.
   should print the `*/2 * * * *` schedule. The script prints which of the two
   it used. A schedule that fails to apply is only logged, as
   `could not apply the "live-chat-sweep" schedule`.
-- Each run that did anything logs one line, `live chat sweep`, with what it
+- Each run that did anything logs one line, `third-party live chat sweep`, with what it
   ended, how many closes it owed and made, how long they took
   (`closeMedianMs`, `closeLongestMs`), how many Zendesk rate limited
   (`rateLimited`, every 429 answer, the ones retried inside a call and the
@@ -888,29 +909,29 @@ on.
   (`closesDeferred`).
   A `closesDeferred` that stays high run after run means closes are falling
   behind.
-- Worth an alert: `live chat sweep finished with close failures` again and
-  again over half an hour. The per-chat lines say why: `live chat closes
+- Worth an alert: `third-party live chat sweep finished with close failures` again and
+  again over half an hour. The per-chat lines say why: `third-party live chat closes
   skipped: the source has no usable credential` means the Conversations API
-  key is missing or wrong on the credential (fix it there), and `live chat
+  key is missing or wrong on the credential (fix it there), and `third-party live chat
   close on the provider failed; the sweep will retry` quotes Zendesk's answer
-  (a 401 or 403 means the key; a 5xx or no answer means Zendesk). `live chat
-  close refused by the provider` and `live chat closes on the provider given
+  (a 401 or 403 means the key; a 5xx or no answer means Zendesk). `third-party live chat
+  close refused by the provider` and `third-party live chat closes on the provider given
   up after seven days` mean a rep may still hold that conversation: close its
   ticket in Zendesk.
-- Also worth an alert: `live chat webhook refused` again and again means the
+- Also worth an alert: `third-party live chat webhook refused` again and again means the
   delivery was answered 401: the webhook secret saved on the credential does
   not match the one Zendesk sends, or the source's credential is missing or
   cannot be read. Edit the Zendesk credential and correct the webhook secret
   (Edit keeps the credential the source names; adding a new Zendesk
   credential would replace it), or fix the source's credential. Until then no
   rep reply reaches the app, and a waiting chat ends as `no_rep`.
-  `live chat webhook could not be checked` means something else failed while
+  `third-party live chat webhook could not be checked` means something else failed while
   checking it (the database, for one), and Zendesk is answered 503.
 - If solved tickets stop ending chats while rep replies still arrive, the
   Support webhook's API key (step 5) no longer matches the credential's
   webhook secret. Its deliveries are answered 401; Zendesk lists them as the
   webhook's invocations. Paste the current secret into that webhook's API key.
-- `liveChat.enabled: false` stops new chats. Open ones still end, by the
+- `thirdPartyLiveChat.enabled: false` stops new chats. Open ones still end, by the
   person, the rep or the sweep, and are still closed on Zendesk.
 - Before reverting this feature's code, run
   `npm run durable:schedule -- remove live-chat-sweep`. The schedule is kept

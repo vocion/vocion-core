@@ -34,7 +34,6 @@ import { GOOGLE_ADS_ACTIONS } from './google-ads';
 import { hubspotCreateAction } from './hubspot-create';
 import { hubspotUpdateAction } from './hubspot-update';
 import { learningAdoptRuleAction } from './learning-adopt-rule';
-import { liveChatStartAction } from './live-chat-start';
 import { mcpCallAction } from './mcp';
 import { mcpActAction } from './mcp-act';
 import { meSetPhoneAction } from './me-set-phone';
@@ -62,6 +61,7 @@ import { sitePublishLiveAction, sitePublishPageAction } from './site-publish-pag
 import { slackPostMessageAction } from './slack-post-message';
 import { sourceConnectAction } from './source-connect';
 import { teamHireAgentAction } from './team-hire-agent';
+import { thirdPartyLiveChatStartAction } from './third-party-live-chat-start';
 import { trackerAttachFileAction } from './tracker-attach-file';
 import { trackerCommentAction } from './tracker-comment';
 import { trackerCreateIssueAction } from './tracker-create-issue';
@@ -261,9 +261,9 @@ registerAction(adsSetStatusAction);
 // Hand a conversation to a person: one Zendesk ticket per conversation, opened
 // for the end user who tapped the card (`./zendesk-create-ticket.ts`).
 registerAction(zendeskCreateTicketAction);
-// Hand a conversation to a person in a live chat with a rep: the "Chat with a
-// rep" card, opened for the end user who tapped it (`./live-chat-start.ts`).
-registerAction(liveChatStartAction);
+// Hand a conversation to a person in a third-party live chat with a rep: the "Chat with a
+// rep" card, opened for the end user who tapped it (`./third-party-live-chat-start.ts`).
+registerAction(thirdPartyLiveChatStartAction);
 // The app store family's writes (`services/appStores/provider.ts`).
 registerAction(appStoreReplyReviewAction);
 registerAction(appStoreSetRolloutAction);
@@ -310,7 +310,7 @@ export function actionInputHints(ids?: readonly string[]): string {
 
 /**
  * Does this action take no input at all (an object schema with no fields, like
- * `live_chat.start`)? Then there is nothing for a model to write: its input is
+ * `third_party_live_chat.start`)? Then there is nothing for a model to write: its input is
  * `{}`, and a caller can use that without asking one.
  * @param action - The action.
  */

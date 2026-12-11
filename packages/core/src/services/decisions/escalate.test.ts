@@ -28,7 +28,7 @@ beforeEach(async () => {
 
 describe('an action only an end user\'s tap can run', () => {
   it('raises no approval for it, since Allow once could only fail, and says why on the turn', async () => {
-    const chat = { type: 'recommended_action' as const, recommendation: { actionId: 'live_chat.start', input: {}, label: 'Chat with a rep', agentSlug: 'revenue-lead', suggestedDecision: 'approve' as const } };
+    const chat = { type: 'recommended_action' as const, recommendation: { actionId: 'third_party_live_chat.start', input: {}, label: 'Chat with a rep', agentSlug: 'revenue-lead', suggestedDecision: 'approve' as const } };
     const out = await escalate(chat, turn);
 
     expect(out).toEqual([{ type: 'tool_error', tool: 'decision', message: expect.stringContaining('runs only when an end user taps it') }]);

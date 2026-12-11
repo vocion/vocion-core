@@ -12,7 +12,7 @@
  * 2. A tap-only action (`cardRunnable.tapOnly`) in a turn that hands nobody
  *    cards to tap (`offeredInTurn`).
  * 3. A card-runnable action that takes no input and whose own `precheck`
- *    refuses with the workspace alone (`live_chat.start` with live chat off).
+ *    refuses with the workspace alone (`third_party_live_chat.start` with third-party live chat off).
  *    Only no-input actions are asked here, because their input is always `{}`
  *    and the answer is exact; one with fields is judged on its written input,
  *    later, as before. A precheck that throws leaves the action out, the way

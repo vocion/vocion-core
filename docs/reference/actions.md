@@ -52,7 +52,6 @@ Use it to write grants deny entries: see [Permissions](../guides/permissions.md)
 | `hubspot.create` | `hubspot` | `update_crm` | yes | Create a HubSpot deal, contact, or company, associated to the records it belongs with (a new deal to its company and contacts). |
 | `hubspot.update` | `hubspot` | `update_crm` | yes | Update properties on a HubSpot deal, contact, or company. |
 | `learning.adopt_rule` | `learning` | `write_learning` | no | Turn a correction a person made to an agent's work into a standing rule in the agent's learning step. |
-| `live_chat.start` | `live_chat` | `start_live_chat` | yes | Hand the conversation to a person in a live chat: open a chat with a rep on the workspace's support desk for the end user who taps the card, starting with their latest message here. |
 | `mcp.act` | `mcp` | `mcp_call` | yes | Make a request of a connected MCP system through one of its declared act tools (file a ticket, answer a question it asked). |
 | `mcp.call` | `mcp` | `mcp_call` | yes | Propose a declared MCP write. |
 | `me.set_phone` | `me` | `update_profile` | no | Keep the mobile number of the person you are talking with on their own Vocion profile, so a text from it is theirs: Vocion answers it, tells them about their requests by text, and a text reply can decide a card as them. |
@@ -86,6 +85,7 @@ Use it to write grants deny entries: see [Permissions](../guides/permissions.md)
 | `site.publish_page` | `site` | `publish_page` | yes | Publish a signed-off page to its project's site: on GitHub a pull request with the page file (frontmatter in the site's own shape), on Squarespace a draft post saved in the editor, on Webflow a draft item in the blog collection (going live is site.publish_live for both). |
 | `source.connect` | `source` | `manage_workspace` | no | Save a source (GitHub repositories, a Jira site and its projects) from what the person picked, on the login they already made. |
 | `team.hire_agent` | `team` | `manage_workspace` | no | Add a catalog role to this workspace as a working agent, with the daily spend allowance it is hired under. |
+| `third_party_live_chat.start` | `third_party_live_chat` | `start_third_party_live_chat` | yes | Hand the conversation to a person in a third-party live chat: open a chat with a rep on the workspace's support desk for the end user who taps the card, starting with their latest message here. |
 | `tracker.attach_file` | `tracker` | `engineering_write` | yes | Attach an image or PDF — a mockup, an after-shot, a report — to an issue of the connected issue tracker, from an artifact of this workspace (artifactId or its url) or from a URL. |
 | `tracker.comment` | `tracker` | `engineering_write` | yes | Write a comment on an issue of the connected issue tracker — the plan's link, the honest answer, the release it shipped in. |
 | `tracker.create_issue` | `tracker` | `engineering_write` | yes | File an issue on the connected issue tracker (Jira today) in the asker's words, with the Vocion record it mirrors linked in its description. |

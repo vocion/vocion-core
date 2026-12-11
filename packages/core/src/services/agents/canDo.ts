@@ -113,7 +113,7 @@ export function canDoNudge(actionId: string, failures: readonly FailedStep[], ho
  * The actions the can-do read may match a reply against, one short line each:
  * the ones this turn may offer (`services/agents/offerableActions.ts`), so a
  * retry is never a whole second run spent on a card recommend_action would
- * refuse (`live_chat.start` in a turn that hands nobody cards, or with live chat
+ * refuse (`third_party_live_chat.start` in a turn that hands nobody cards, or with third-party live chat
  * off).
  * @param turn - The turn.
  * @param turn.orgId - The workspace.
