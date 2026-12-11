@@ -58,9 +58,9 @@ A mission or workflow acts through an agent, so that agent's list applies. A wor
 | Agent chat: cards, tools, proposals, skills | workspace + that agent |
 | Missions | workspace + the mission's agent |
 | Workflows naming an agent | workspace + that agent |
-| Workflows with no agent | workspace |
+| Workflows with no agent | workspace (plus the agent a step's `by: agent:<slug>` names, if any) |
 | A teammate a lead consults | workspace + the lead (the teammate acts as the lead, with the lead's grants and credit) |
-| Durable flows (`agent:` on the flow) | workspace + that agent; none named: workspace |
+| Durable flows (`agent:` on the flow) | workspace + that agent; none named: workspace, plus the agent a step's `by: agent:<slug>` names |
 | MCP calls (`mcp.act`, `mcp.call`) | workspace + agent, via `mcp:<slug>`, `mcp_call` or `mcp` |
 | End user taps a card | workspace + the card's agent |
 | Approve in Review | workspace + the agent that proposed it |

@@ -114,12 +114,13 @@ describe('productionFlowEffects.runAction credits the run', () => {
     expect(proposeAction.mock.calls[0]![0].invokedBy).toBe('agent:support-lead');
   });
 
-  it('keeps a step\'s by: agent:<other> when the flow names no agent', async () => {
+  it('with no agent on the flow, a step\'s by: agent:<other> is the acting agent at propose, as at approve', async () => {
     proposeAction.mockResolvedValue({ status: 'pending', result: null });
 
     await productionFlowEffects.runAction('org_flow_agent', 'gmail.send', {}, 'agent:scout', null);
 
     expect(proposeAction.mock.calls[0]![0].invokedBy).toBe('agent:scout');
+    expect(proposeAction.mock.calls[0]![0].actingAgent).toBe('scout');
   });
 
   it('refuses a slug the workspace has no agent for, without proposing anything', async () => {

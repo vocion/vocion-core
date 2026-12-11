@@ -456,8 +456,10 @@ export const productionFlowEffects: FlowEffects = {
         // first), so a flow that names its agent is invoked as that agent.
         invokedBy: agentSlug && invokedBy.startsWith('agent:') ? `agent:${agentSlug}` : invokedBy,
         internal: true,
-        // The deny check's acting agent, said outright: none for a flow with no agent.
-        actingAgent: agentSlug,
+        // The deny check's acting agent, said outright: the flow's own, else an
+        // agent the step's `by` names (approve and undo read the invoker the
+        // same way, `actingAgentForRun`), else none.
+        actingAgent: agentSlug ?? (invokedBy.startsWith('agent:') ? invokedBy.slice('agent:'.length) : null),
         // Named on the run, so approving or undoing it later reads the same
         // agent's deny list (`ActionService` reads `proposal.agentSlug`).
         ...(agentSlug ? { proposal: { agentSlug, suggestedDecision: null, suggestedDecisionReason: null } } : {}),
