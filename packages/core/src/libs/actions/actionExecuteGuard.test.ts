@@ -8,8 +8,7 @@
  * `Action.innerActionIds`, so ActionService's deny check covers them before
  * `org.change` runs or is undone.
  */
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -38,13 +37,28 @@ export function callsActionExecute(line: string): boolean {
   return ACTION_CALL.test(code);
 }
 
+/** The folders searched, relative to the core package. */
+const SEARCHED_FOLDERS = ['src', '../plugins'];
+
 /**
- * The `file:line` of every offending call in tracked non-test TS source
- * outside the allowed callers.
+ * Every TS file under one folder, as a path relative to the core package.
+ * Read from disk, not `git ls-files`: CI runs the suite in a container
+ * where git refuses the checkout as owned by another user.
+ * @param folder - A folder relative to the core package.
+ */
+function sourceFilesUnder(folder: string): string[] {
+  return readdirSync(join(CORE_ROOT, folder), { recursive: true, encoding: 'utf8' })
+    .filter(file => /\.tsx?$/.test(file) && !file.split('/').includes('node_modules'))
+    .map(file => `${folder}/${file}`);
+}
+
+/**
+ * The `file:line` of every offending call in non-test TS source outside
+ * the allowed callers.
  */
 function findOffendingCalls(): string[] {
-  const tracked = execFileSync('git', ['ls-files', '--', 'src', '../plugins'], { cwd: CORE_ROOT, encoding: 'utf8' }).split('\n');
-  const sources = tracked.filter(file => /\.tsx?$/.test(file) && !/\.(?:test|spec)\.tsx?$/.test(file) && !(file in ALLOWED_CALLERS));
+  const files = SEARCHED_FOLDERS.flatMap(sourceFilesUnder);
+  const sources = files.filter(file => !/\.(?:test|spec)\.tsx?$/.test(file) && !(file in ALLOWED_CALLERS));
   const offenders: string[] = [];
   for (const file of sources) {
     readFileSync(join(CORE_ROOT, file), 'utf8').split('\n').forEach((line, index) => {
@@ -74,6 +88,13 @@ describe('callsActionExecute', () => {
 });
 
 describe('who may run an action', () => {
+  it('reads the real source tree, so an empty search cannot pass the guard', () => {
+    const files = SEARCHED_FOLDERS.flatMap(sourceFilesUnder);
+
+    expect(files).toContain('src/services/ActionService.ts');
+    expect(files).toContain('src/libs/actions/org-change.ts');
+  });
+
   it('only ActionService, and org-change.ts for its declared inner actions', () => {
     expect(findOffendingCalls(), 'call executeAction (services/ActionService.ts) so the deny check runs, or declare the inner action in Action.innerActionIds').toEqual([]);
   });
