@@ -4,9 +4,9 @@
  *
  * The bug this pins (AG-3688): an edit used to validate and encrypt only the
  * values the form sent, so a save dropped every field it did not send, and
- * saving only Zendesk's four live chat fields was refused for a missing
+ * saving only Zendesk's four third-party live chat fields was refused for a missing
  * subdomain, client ID and client secret. Zendesk shows the OAuth client
- * secret once, so adding live chat meant making a new OAuth client.
+ * secret once, so adding third-party live chat meant making a new OAuth client.
  *
  * The edit forms open with the stored values filled in and send only the
  * fields that changed, so an empty value is the admin emptying that field.
@@ -55,15 +55,15 @@ const { editedFieldNames } = await import('@/libs/platforms/credentialEdit');
 
 const ORG = 'org_credential_edit';
 
-/** A Zendesk credential as first saved: the OAuth client only, no live chat yet. */
+/** A Zendesk credential as first saved: the OAuth client only, no third-party live chat yet. */
 const ZENDESK_OAUTH = {
   subdomain: 'northwind',
   clientId: 'northwind_vocion',
   clientSecret: 'zd-oauth-secret-1111',
 };
 
-/** The four live chat fields an admin adds later. */
-const LIVE_CHAT_FIELDS = {
+/** The four third-party live chat fields an admin adds later. */
+const THIRD_PARTY_LIVE_CHAT_FIELDS = {
   conversationsAppId: 'app_5f2c1e',
   conversationsKeyId: 'app_key_77aa',
   conversationsKeySecret: 'conv-key-secret-2222',
@@ -105,35 +105,35 @@ beforeEach(async () => {
 afterAll(clearCredentials);
 
 describe('rotatePlatformCredential keeps the fields an edit leaves out', () => {
-  it('adds the live chat fields to a Zendesk credential without asking for the client secret again', async () => {
+  it('adds the third-party live chat fields to a Zendesk credential without asking for the client secret again', async () => {
     const tokenId = await storedZendesk();
 
-    const edited = await rotatePlatformCredential({ orgId: ORG, tokenId, values: LIVE_CHAT_FIELDS });
+    const edited = await rotatePlatformCredential({ orgId: ORG, tokenId, values: THIRD_PARTY_LIVE_CHAT_FIELDS });
 
     // The hint is drawn from the client secret, which this edit did not touch.
     expect(edited).toEqual({ status: 'ok', keyHint: '…1111' });
     await expect(resolveCredentialById(ORG, tokenId)).resolves.toEqual({
       status: 'ok',
-      values: { ...ZENDESK_OAUTH, ...LIVE_CHAT_FIELDS },
+      values: { ...ZENDESK_OAUTH, ...THIRD_PARTY_LIVE_CHAT_FIELDS },
     });
   });
 
   it('replaces only the field typed in', async () => {
     const tokenId = await storedZendesk();
-    await rotatePlatformCredential({ orgId: ORG, tokenId, values: LIVE_CHAT_FIELDS });
+    await rotatePlatformCredential({ orgId: ORG, tokenId, values: THIRD_PARTY_LIVE_CHAT_FIELDS });
 
     const edited = await rotatePlatformCredential({ orgId: ORG, tokenId, values: { clientSecret: 'zd-oauth-secret-9999' } });
 
     expect(edited).toEqual({ status: 'ok', keyHint: '…9999' });
     await expect(resolveCredentialById(ORG, tokenId)).resolves.toEqual({
       status: 'ok',
-      values: { ...ZENDESK_OAUTH, ...LIVE_CHAT_FIELDS, clientSecret: 'zd-oauth-secret-9999' },
+      values: { ...ZENDESK_OAUTH, ...THIRD_PARTY_LIVE_CHAT_FIELDS, clientSecret: 'zd-oauth-secret-9999' },
     });
   });
 
   it('clears an optional field sent empty, and keeps every field left out', async () => {
     const tokenId = await storedZendesk();
-    await rotatePlatformCredential({ orgId: ORG, tokenId, values: LIVE_CHAT_FIELDS });
+    await rotatePlatformCredential({ orgId: ORG, tokenId, values: THIRD_PARTY_LIVE_CHAT_FIELDS });
 
     // Whitespace counts as empty: the server trims what it stores.
     const edited = await rotatePlatformCredential({
@@ -144,11 +144,11 @@ describe('rotatePlatformCredential keeps the fields an edit leaves out', () => {
 
     expect(edited).toEqual({ status: 'ok', keyHint: '…1111' });
 
-    const { conversationsWebhookSecret: _cleared, conversationsKeyId: _alsoCleared, ...keptLiveChat } = LIVE_CHAT_FIELDS;
+    const { conversationsWebhookSecret: _cleared, conversationsKeyId: _alsoCleared, ...keptThirdPartyLiveChat } = THIRD_PARTY_LIVE_CHAT_FIELDS;
 
     await expect(resolveCredentialById(ORG, tokenId)).resolves.toEqual({
       status: 'ok',
-      values: { ...ZENDESK_OAUTH, ...keptLiveChat },
+      values: { ...ZENDESK_OAUTH, ...keptThirdPartyLiveChat },
     });
   });
 
@@ -186,7 +186,7 @@ describe('rotatePlatformCredential keeps the fields an edit leaves out', () => {
   it('edits a credential of the platform the caller expected', async () => {
     const tokenId = await storedZendesk();
 
-    await expect(rotatePlatformCredential({ orgId: ORG, tokenId, values: LIVE_CHAT_FIELDS, expectedPlatform: 'zendesk' }))
+    await expect(rotatePlatformCredential({ orgId: ORG, tokenId, values: THIRD_PARTY_LIVE_CHAT_FIELDS, expectedPlatform: 'zendesk' }))
       .resolves
       .toEqual({ status: 'ok', keyHint: '…1111' });
   });
@@ -259,7 +259,7 @@ describe('rotatePlatformCredential keeps the fields an edit leaves out', () => {
         .where(and(eq(apiTokenSchema.orgId, ORG), eq(apiTokenSchema.id, tokenId)));
     };
 
-    await expect(rotatePlatformCredential({ orgId: ORG, tokenId, values: LIVE_CHAT_FIELDS }))
+    await expect(rotatePlatformCredential({ orgId: ORG, tokenId, values: THIRD_PARTY_LIVE_CHAT_FIELDS }))
       .rejects
       .toThrow(/changed under 3 edits in a row/);
 
@@ -277,7 +277,7 @@ describe('rotatePlatformCredential keeps the fields an edit leaves out', () => {
         .where(and(eq(apiTokenSchema.orgId, ORG), eq(apiTokenSchema.id, tokenId)));
     };
 
-    await expect(rotatePlatformCredential({ orgId: ORG, tokenId, values: LIVE_CHAT_FIELDS }))
+    await expect(rotatePlatformCredential({ orgId: ORG, tokenId, values: THIRD_PARTY_LIVE_CHAT_FIELDS }))
       .resolves
       .toEqual({ status: 'revoked' });
   });

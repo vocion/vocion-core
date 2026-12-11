@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CAN_DO_RULE, canDoNudge, failedStepsLine, toolThatPutsUp, triedNoAct, worthCheckingCanDo } from './canDo';
+import { CAN_DO_RULE, canDoActions, canDoNudge, failedStepsLine, toolThatPutsUp, triedNoAct, worthCheckingCanDo } from './canDo';
 
 vi.mock('@/services/budget/chargeModelCall', () => ({ chargeModelCall: vi.fn(async () => undefined) }));
+// Whether the workspace has third-party live chat on, as `third_party_live_chat.start`'s precheck reads it.
+const thirdPartyLiveChat = vi.hoisted(() => ({ on: true }));
+vi.mock('@/services/thirdPartyLiveChat/sources', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/services/thirdPartyLiveChat/sources')>()),
+  enabledThirdPartyLiveChatSource: async () => (thirdPartyLiveChat.on ? { slug: 'zendesk' } : null),
+}));
 
 const { readUnableClaim } = await import('./turnJudge');
 
@@ -99,5 +105,31 @@ describe('can before can\'t (a HubSpot deal update, 2026-10-28)', () => {
     expect(again).not.toContain('propose_action');
     expect(again).toContain('the person is asking again, so try it again now');
     expect(canDoNudge('hubspot.update', [{ tool: 'mcp_call', message: 'tool not found' }])).not.toContain('asking again');
+  });
+});
+
+describe('the actions the can-do read checks a reply against', () => {
+  const scope = { connectorSources: ['zendesk'], sourceKinds: { zendesk: 'zendesk' } };
+
+  it('leaves out Chat with a rep in a turn that hands nobody cards to tap, so no second run is spent on a card that would be refused', async () => {
+    const ids = (await canDoActions({ orgId: 'org_cando', endUserCards: false, scope })).map(action => action.id);
+
+    expect(ids).not.toContain('third_party_live_chat.start');
+    expect(ids).toContain('zendesk.create_ticket');
+  });
+
+  it('keeps Chat with a rep in a turn that hands its end user cards to tap', async () => {
+    const ids = (await canDoActions({ orgId: 'org_cando', endUserCards: true, scope })).map(action => action.id);
+
+    expect(ids).toContain('third_party_live_chat.start');
+  });
+
+  it('leaves out Chat with a rep in a card turn while third-party live chat is off, since its card would be refused', async () => {
+    thirdPartyLiveChat.on = false;
+    const ids = (await canDoActions({ orgId: 'org_cando', endUserCards: true, scope })).map(action => action.id);
+    thirdPartyLiveChat.on = true;
+
+    expect(ids).not.toContain('third_party_live_chat.start');
+    expect(ids).toContain('zendesk.create_ticket');
   });
 });

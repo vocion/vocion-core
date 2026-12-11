@@ -344,6 +344,12 @@ export type AgentRequest = {
   timeZone?: string;
   /** A turn a person started in chat: their own MCP servers join it (`followingSources.ts`). */
   personTurn?: boolean;
+  /**
+   * The turn hands its caller cards to tap (`ask_workspace` with `end_user_cards`,
+   * `services/chat/workspaceTurn.ts`). Only such a turn offers or accepts a card for
+   * an action only an end user's tap can run (`cardRunnable.tapOnly`).
+   */
+  endUserCards?: boolean;
   /** Only these domain tools, by name, this turn (a workflow's `agent` step). Absent: the agent's own. */
   toolAllowlist?: string[];
   /** The Project this work is for, or null for none; the call context's when omitted (`connectionScope.ts`). */

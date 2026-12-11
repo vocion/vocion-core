@@ -41,10 +41,6 @@ import * as route_learnings__$step__rules__check from '../_routes/learnings/[ste
 import * as route_learnings__$step__rules from '../_routes/learnings/[step]/rules/route';
 import * as route_learnings from '../_routes/learnings/route';
 import * as route_lists from '../_routes/lists/route';
-import * as route_live_chats__$id__end from '../_routes/live-chats/[id]/end/route';
-import * as route_live_chats__$id__messages from '../_routes/live-chats/[id]/messages/route';
-import * as route_live_chats__$id from '../_routes/live-chats/[id]/route';
-import * as route_live_chats from '../_routes/live-chats/route';
 import * as route_live from '../_routes/live/route';
 import * as route_login_apps__$provider from '../_routes/login-apps/[provider]/route';
 import * as route_login_apps from '../_routes/login-apps/route';
@@ -99,6 +95,10 @@ import * as route_sources__$slug__sync from '../_routes/sources/[slug]/sync/rout
 import * as route_sources from '../_routes/sources/route';
 import * as route_spend from '../_routes/spend/route';
 import * as route_squarespace__session from '../_routes/squarespace/session/route';
+import * as route_third_party_live_chats__$id__end from '../_routes/third-party-live-chats/[id]/end/route';
+import * as route_third_party_live_chats__$id__messages from '../_routes/third-party-live-chats/[id]/messages/route';
+import * as route_third_party_live_chats__$id from '../_routes/third-party-live-chats/[id]/route';
+import * as route_third_party_live_chats from '../_routes/third-party-live-chats/route';
 import * as route_transform__export from '../_routes/transform/export/route';
 import * as route_vision__model from '../_routes/vision/model/route';
 import * as route_worker_runs__$id__cancel from '../_routes/worker-runs/[id]/cancel/route';
@@ -155,10 +155,6 @@ export const V1_ROUTES: readonly V1Route[] = [
   { segments: ['learnings', '[step]', 'rules'], handlers: route_learnings__$step__rules },
   { segments: ['learnings'], handlers: route_learnings },
   { segments: ['lists'], handlers: route_lists },
-  { segments: ['live-chats', '[id]', 'end'], handlers: route_live_chats__$id__end },
-  { segments: ['live-chats', '[id]', 'messages'], handlers: route_live_chats__$id__messages },
-  { segments: ['live-chats', '[id]'], handlers: route_live_chats__$id },
-  { segments: ['live-chats'], handlers: route_live_chats },
   { segments: ['live'], handlers: route_live },
   { segments: ['login-apps', '[provider]'], handlers: route_login_apps__$provider },
   { segments: ['login-apps'], handlers: route_login_apps },
@@ -213,6 +209,10 @@ export const V1_ROUTES: readonly V1Route[] = [
   { segments: ['sources'], handlers: route_sources },
   { segments: ['spend'], handlers: route_spend },
   { segments: ['squarespace', 'session'], handlers: route_squarespace__session },
+  { segments: ['third-party-live-chats', '[id]', 'end'], handlers: route_third_party_live_chats__$id__end },
+  { segments: ['third-party-live-chats', '[id]', 'messages'], handlers: route_third_party_live_chats__$id__messages },
+  { segments: ['third-party-live-chats', '[id]'], handlers: route_third_party_live_chats__$id },
+  { segments: ['third-party-live-chats'], handlers: route_third_party_live_chats },
   { segments: ['transform', 'export'], handlers: route_transform__export },
   { segments: ['vision', 'model'], handlers: route_vision__model },
   { segments: ['worker-runs', '[id]', 'cancel'], handlers: route_worker_runs__$id__cancel },

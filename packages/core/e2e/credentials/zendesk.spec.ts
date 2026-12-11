@@ -3,7 +3,7 @@
  * asks for the three values a client credentials grant needs and masks only
  * the secret, a value that could point the server at another host is refused
  * before anything is stored, a saved client never shows its secret again, the
- * four live chat fields (a Conversations API key and the webhook secret) are
+ * four third-party live chat fields (a Conversations API key and the webhook secret) are
  * optional with both secrets masked and never shown once saved, a
  * Zendesk source is added with no settings, Test connection answers an
  * unusable subdomain with a sentence rather than a call, and editing a saved
@@ -33,7 +33,7 @@ const ADMIN = {
 };
 
 const CREDENTIAL_NAME = 'Zendesk Credential Co support';
-const LIVE_CHAT_CREDENTIAL_NAME = 'Zendesk Credential Co live chat';
+const THIRD_PARTY_LIVE_CHAT_CREDENTIAL_NAME = 'Zendesk Credential Co third-party live chat';
 const EDITED_CREDENTIAL_NAME = 'Zendesk Credential Co edited';
 
 /** Fixture values only: no Zendesk account has this client. */
@@ -44,7 +44,7 @@ const CLIENT = {
 };
 
 /** Fixture values only: no Zendesk account has this Conversations API key or webhook. */
-const LIVE_CHAT = {
+const THIRD_PARTY_LIVE_CHAT = {
   appId: 'app_e2e0001',
   keyId: 'key_e2e0001',
   keySecret: 'zd-conversations-fixture-not-real-91c2',
@@ -150,7 +150,7 @@ test.describe.configure({ mode: 'serial' });
 test.beforeAll(() => {
   createBootstrapAdmin();
   revokeEarlierRunsClient(CREDENTIAL_NAME);
-  revokeEarlierRunsClient(LIVE_CHAT_CREDENTIAL_NAME);
+  revokeEarlierRunsClient(THIRD_PARTY_LIVE_CHAT_CREDENTIAL_NAME);
   revokeEarlierRunsClient(EDITED_CREDENTIAL_NAME);
 });
 
@@ -208,7 +208,7 @@ test.describe('a Zendesk OAuth client', () => {
   });
 });
 
-test.describe('a Zendesk credential for live chat', () => {
+test.describe('a Zendesk credential for third-party live chat', () => {
   test('asks for a Conversations API key and the webhook secret as optional fields, with only the two secrets masked', async ({ page }) => {
     await openZendeskForm(page);
 
@@ -218,29 +218,29 @@ test.describe('a Zendesk credential for live chat', () => {
     await expect(page.getByLabel('Conversations webhook secret')).toHaveAttribute('type', 'password');
   });
 
-  test('is saved with the live chat key and webhook secret, and neither secret is shown again', async ({ page }) => {
+  test('is saved with the third-party live chat key and webhook secret, and neither secret is shown again', async ({ page }) => {
     await openZendeskForm(page);
-    await page.getByLabel('Name').fill(LIVE_CHAT_CREDENTIAL_NAME);
+    await page.getByLabel('Name').fill(THIRD_PARTY_LIVE_CHAT_CREDENTIAL_NAME);
     await page.getByLabel('Subdomain').fill(CLIENT.subdomain);
     await page.getByLabel('Client ID').fill(CLIENT.clientId);
     await page.getByLabel('Client secret').fill(CLIENT.clientSecret);
-    await page.getByLabel('Conversations API app ID').fill(LIVE_CHAT.appId);
-    await page.getByLabel('Conversations API key ID').fill(LIVE_CHAT.keyId);
-    await page.getByLabel('Conversations API key secret').fill(LIVE_CHAT.keySecret);
-    await page.getByLabel('Conversations webhook secret').fill(LIVE_CHAT.webhookSecret);
+    await page.getByLabel('Conversations API app ID').fill(THIRD_PARTY_LIVE_CHAT.appId);
+    await page.getByLabel('Conversations API key ID').fill(THIRD_PARTY_LIVE_CHAT.keyId);
+    await page.getByLabel('Conversations API key secret').fill(THIRD_PARTY_LIVE_CHAT.keySecret);
+    await page.getByLabel('Conversations webhook secret').fill(THIRD_PARTY_LIVE_CHAT.webhookSecret);
     // A workspace holds one Zendesk key, so after the OAuth client above this saves as a replacement, which asks first.
     page.once('dialog', dialog => dialog.accept());
     await page.getByRole('button', { name: /^(Save|Replace) key$/ }).click();
 
-    const row = page.getByRole('row', { name: new RegExp(LIVE_CHAT_CREDENTIAL_NAME) });
+    const row = page.getByRole('row', { name: new RegExp(THIRD_PARTY_LIVE_CHAT_CREDENTIAL_NAME) });
 
     await expect(row).toContainText('Active');
 
     await page.reload();
 
-    await expect(page.getByRole('row', { name: new RegExp(LIVE_CHAT_CREDENTIAL_NAME) })).toContainText('Active');
-    await expect(page.locator('body')).not.toContainText(LIVE_CHAT.keySecret);
-    await expect(page.locator('body')).not.toContainText(LIVE_CHAT.webhookSecret);
+    await expect(page.getByRole('row', { name: new RegExp(THIRD_PARTY_LIVE_CHAT_CREDENTIAL_NAME) })).toContainText('Active');
+    await expect(page.locator('body')).not.toContainText(THIRD_PARTY_LIVE_CHAT.keySecret);
+    await expect(page.locator('body')).not.toContainText(THIRD_PARTY_LIVE_CHAT.webhookSecret);
   });
 
   test('is refused when the app ID could not be a Conversations app, before anything is stored', async ({ page }) => {
@@ -287,7 +287,7 @@ type SourceCredentialRead = {
 };
 
 test.describe('editing a saved Zendesk credential', () => {
-  test('on API credentials opens with the stored values, adds a live chat field and keeps the client secret, which Zendesk shows only once', async ({ page }) => {
+  test('on API credentials opens with the stored values, adds a third-party live chat field and keeps the client secret, which Zendesk shows only once', async ({ page }) => {
     await openZendeskForm(page);
     await page.getByLabel('Name').fill(EDITED_CREDENTIAL_NAME);
     await page.getByLabel('Subdomain').fill(CLIENT.subdomain);
@@ -307,7 +307,7 @@ test.describe('editing a saved Zendesk credential', () => {
     await expect(page.getByLabel('Client secret', { exact: true })).toHaveValue(CLIENT.clientSecret);
     await expect(page.getByLabel('Client secret', { exact: true })).toHaveAttribute('type', 'password');
 
-    await page.getByLabel('Conversations API app ID').fill(LIVE_CHAT.appId);
+    await page.getByLabel('Conversations API app ID').fill(THIRD_PARTY_LIVE_CHAT.appId);
     await page.getByRole('button', { name: 'Save changes' }).click();
 
     await expect(page.getByText('Credential updated', { exact: true })).toBeVisible();
@@ -316,7 +316,7 @@ test.describe('editing a saved Zendesk credential', () => {
     await row.getByRole('button', { name: 'Show key' }).click();
 
     await expect(row).toContainText(`Client secret: ${CLIENT.clientSecret}`);
-    await expect(row).toContainText(`Conversations API app ID: ${LIVE_CHAT.appId}`);
+    await expect(row).toContainText(`Conversations API app ID: ${THIRD_PARTY_LIVE_CHAT.appId}`);
     await expect(row).toContainText(`Subdomain: ${CLIENT.subdomain}`);
   });
 
@@ -349,10 +349,10 @@ test.describe('editing a saved Zendesk credential', () => {
 
     // Filled in with what the previous test stored.
     await expect(page.getByLabel('Subdomain')).toHaveValue(CLIENT.subdomain);
-    await expect(page.getByLabel('Conversations API app ID')).toHaveValue(LIVE_CHAT.appId);
+    await expect(page.getByLabel('Conversations API app ID')).toHaveValue(THIRD_PARTY_LIVE_CHAT.appId);
 
     // One field changed, one optional field emptied, which clears it.
-    await page.getByLabel('Conversations API key ID').fill(LIVE_CHAT.keyId);
+    await page.getByLabel('Conversations API key ID').fill(THIRD_PARTY_LIVE_CHAT.keyId);
     await page.getByLabel('Conversations API app ID').fill('');
     await page.getByRole('button', { name: 'Save changes and connect' }).click();
 
@@ -369,7 +369,7 @@ test.describe('editing a saved Zendesk credential', () => {
       subdomain: CLIENT.subdomain,
       clientId: CLIENT.clientId,
       clientSecret: CLIENT.clientSecret,
-      conversationsKeyId: LIVE_CHAT.keyId,
+      conversationsKeyId: THIRD_PARTY_LIVE_CHAT.keyId,
     });
 
     // And on screen: the credential's row under API credentials shows the
@@ -378,8 +378,8 @@ test.describe('editing a saved Zendesk credential', () => {
     const row = page.getByRole('row', { name: new RegExp(EDITED_CREDENTIAL_NAME) });
     await row.getByRole('button', { name: 'Show key' }).click();
 
-    await expect(row).toContainText(`Conversations API key ID: ${LIVE_CHAT.keyId}`);
+    await expect(row).toContainText(`Conversations API key ID: ${THIRD_PARTY_LIVE_CHAT.keyId}`);
     await expect(row).toContainText(`Client secret: ${CLIENT.clientSecret}`);
-    await expect(row).not.toContainText(LIVE_CHAT.appId);
+    await expect(row).not.toContainText(THIRD_PARTY_LIVE_CHAT.appId);
   });
 });

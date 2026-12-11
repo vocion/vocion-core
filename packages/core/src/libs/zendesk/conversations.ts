@@ -1,8 +1,8 @@
 /**
  * Zendesk Conversations API client (Sunshine Conversations v2) — the calls a
- * live chat makes: find or make the end user, open their conversation, hand it
- * to Agent Workspace, post their messages, and let it go. The live chat
- * provider in `libs/liveChat/zendesk.ts` is the only caller; it puts these
+ * third-party live chat makes: find or make the end user, open their conversation, hand it
+ * to Agent Workspace, post their messages, and let it go. The third-party live chat
+ * provider in `libs/thirdPartyLiveChat/zendesk.ts` is the only caller; it puts these
  * calls behind the provider interface the rest of Vocion uses.
  *
  * Why a second client beside `client.ts`: the Conversations API does not take
@@ -16,7 +16,7 @@
  * Conversations API, which shows the App ID, Key ID and secret once
  * (support.zendesk.com/hc/en-us/articles/8357757925402).
  *
- * Retries, decided for AG-3688 (`docs/design/live-chat.md`):
+ * Retries, decided for AG-3688 (`docs/design/third-party-live-chat.md`):
  *   - Only a 429 and a connection error are retried, with exponential backoff
  *     and full jitter. A 429's Retry-After wins when Zendesk sends one, unless
  *     it asks for longer than `maxDelayMs`: then the 429 is reported rather
@@ -30,8 +30,8 @@
  *     message is not replay-safe: the rep would see it twice. A connection
  *     that was refused, or a name that did not resolve, never left this
  *     machine, so those are retried for every request.
- *   - The policy has defaults here; a source's `liveChat.retry` settings can
- *     override them (`libs/liveChat/settings.ts`).
+ *   - The policy has defaults here; a source's `thirdPartyLiveChat.retry` settings can
+ *     override them (`libs/thirdPartyLiveChat/settings.ts`).
  *
  * Every call goes to `https://{subdomain}.zendesk.com/sc/v2/apps/{appId}/` and
  * nowhere else: the subdomain is one DNS label (`normalizeZendeskSubdomain`),
@@ -81,7 +81,7 @@ export type ConversationsDeps = {
 /**
  * A running count of 429 answers. A 429 that a retry gets past never reaches
  * the caller as an error, so this is the only place it can be counted; the
- * live chat sweep reads it to tune its concurrency caps.
+ * third-party live chat sweep reads it to tune its concurrency caps.
  */
 export type RateLimitTally = { answered: number };
 
@@ -162,7 +162,7 @@ export class ConversationsError extends Error {
  * The Conversations API key on the workspace's Zendesk credential, or why it
  * cannot be used. The field names are the storage contract with the `zendesk`
  * platform descriptor (`libs/platforms/registry.ts`), where they are optional,
- * because only live chat needs them.
+ * because only third-party live chat needs them.
  * @param values - The decrypted credential bag.
  */
 export function conversationsCredentialsFrom(values?: Record<string, unknown> | null): { ok: true; credentials: ConversationsCredentials } | { ok: false; message: string } {
@@ -177,7 +177,7 @@ export function conversationsCredentialsFrom(values?: Record<string, unknown> | 
     keySecret ? null : 'Conversations API key secret',
   ].filter(name => name !== null);
   if (missing.length > 0) {
-    return { ok: false, message: `Live chat needs the Zendesk credential's ${missing.join(', ')}. A Zendesk admin makes the key in Admin Center → Apps and integrations → APIs → Conversations API.` };
+    return { ok: false, message: `Third-party live chat needs the Zendesk credential's ${missing.join(', ')}. A Zendesk admin makes the key in Admin Center → Apps and integrations → APIs → Conversations API.` };
   }
   const subdomain = normalizeZendeskSubdomain(rawSubdomain);
   if (!subdomain) {
@@ -418,7 +418,7 @@ function vendorCode(body: Record<string, unknown> | null): string | null {
 /**
  * Zendesk's own words about a failure, short, with the key blanked out. The v2
  * error body is `{ errors: [{ code, title }] }`. These words reach the server
- * log only: the live chat service shows callers a fixed sentence instead.
+ * log only: the third-party live chat service shows callers a fixed sentence instead.
  * @param body - The parsed body, if JSON.
  * @param text - The raw body.
  * @param secrets - Values never to appear in a message.
@@ -474,7 +474,7 @@ export const AGENT_WORKSPACE_INTEGRATION_NAME = 'zd-agentWorkspace';
  */
 export const TICKET_TAGS_METADATA_KEY = 'dataCapture.systemField.tags';
 
-/** A Conversations API user, as much as live chat reads. */
+/** A Conversations API user, as much as third-party live chat reads. */
 export type ConversationsUser = { id: string; externalId: string | null };
 
 /**
@@ -711,11 +711,22 @@ export async function postBusinessMessage(
   }, deps, retry);
 }
 
-/** A conversation message, as much as live chat reads. */
+/** A conversation message, as much as third-party live chat reads. */
 export type ConversationsMessage = {
   id: string;
   /** `user` (the end user) or `business` (anyone answering for the business). */
   authorType: string;
+  /**
+   * The name Zendesk shows for the author (`author.displayName`), as plain
+   * text: control characters removed, trimmed, cut to
+   * {@link MAX_AUTHOR_NAME_CHARS}. Null when it sends none or an empty one. On
+   * a rep's reply from Agent Workspace it should be the agent's name: in the
+   * AG-3688 spike (10 Dec 2026) a real rep reply showed the agent's name as its
+   * author, and the webhook capture received that message, but which payload
+   * field held the name was not recorded. So `services/thirdPartyLiveChat/webhook.ts`
+   * logs a rep reply that arrives with none.
+   */
+  authorName: string | null;
   /** Where a business message came from, like `zd:agentWorkspace`; null when Zendesk did not say. */
   sourceType: string | null;
   /** The text, or null for a message that is not plain text. */
@@ -724,8 +735,32 @@ export type ConversationsMessage = {
   received: string | null;
 };
 
+/** The longest author name kept. A name is a label beside a message, not a field for a paste. */
+export const MAX_AUTHOR_NAME_CHARS = 200;
+
+/** Control characters (C0 and DEL), which have no place in a name shown beside a message. */
+// eslint-disable-next-line no-control-regex -- matching control characters is the point: they are stripped from the name.
+const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F]/g;
+
 /**
- * Read a message object from the API or a webhook into the shape live chat uses.
+ * The author's name as plain text, or null when there is none to show.
+ * @param raw - `author.displayName` as Zendesk sent it.
+ */
+function authorNameFrom(raw: unknown): string | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  let name = raw.replace(CONTROL_CHARACTERS, '').trim().slice(0, MAX_AUTHOR_NAME_CHARS);
+  // Never end on half of a surrogate pair the cut split.
+  if (/[\uD800-\uDBFF]$/.test(name)) {
+    name = name.slice(0, -1);
+  }
+  name = name.trim();
+  return name.length > 0 ? name : null;
+}
+
+/**
+ * Read a message object from the API or a webhook into the shape third-party live chat uses.
  * Returns null for anything without an id.
  * @param raw - The message object.
  */
@@ -743,6 +778,7 @@ export function messageFrom(raw: unknown): ConversationsMessage | null {
   return {
     id: message.id,
     authorType: typeof author.type === 'string' ? author.type : '',
+    authorName: authorNameFrom(author.displayName),
     sourceType: typeof source.type === 'string' ? source.type : null,
     text: content.type === 'text' && typeof content.text === 'string' ? content.text : null,
     received: typeof message.received === 'string' ? message.received : null,

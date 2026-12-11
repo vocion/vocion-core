@@ -29,7 +29,7 @@ export const JOB = {
   sitePublishSettle: 'site.publish-settle',
   sitePublishMerge: 'site.publish-merge',
   askHandBack: 'ask.hand-back',
-  liveChatSweep: 'live-chat.sweep',
+  thirdPartyLiveChatSweep: 'live-chat.sweep',
 } as const;
 
 const twice = { attempts: 2, intervalSeconds: 10, backoff: 2 };
@@ -247,12 +247,12 @@ defineJob<import('@/services/inbox/handBack').HandBackInput>(JOB.askHandBack, as
   return runHandBack(input);
 }, { retry: { attempts: 2, intervalSeconds: 30, backoff: 2 } });
 
-// Live chat with a human rep (`services/liveChat/sweep.ts`): ends idle and unanswered chats in bulk,
+// Third-party live chat with a human rep (`services/thirdPartyLiveChat/sweep.ts`): ends idle and unanswered chats in bulk,
 // fails starts that never finished, and closes ended chats on their provider. Never polls a provider.
 // Not retried: every change is a conditional update, and the next tick is two minutes away.
-defineJob(JOB.liveChatSweep, async () => {
-  const { runLiveChatSweep } = await import('@/services/liveChat/sweep');
-  return runLiveChatSweep();
+defineJob(JOB.thirdPartyLiveChatSweep, async () => {
+  const { runThirdPartyLiveChatSweep } = await import('@/services/thirdPartyLiveChat/sweep');
+  return runThirdPartyLiveChatSweep();
 });
 
 // Every page and its cursor commit together. Replays resume the saved page,

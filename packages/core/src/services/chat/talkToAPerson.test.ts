@@ -24,6 +24,7 @@ vi.mock('@/libs/llm', async (importOriginal) => {
 const { db } = await import('@/libs/DB');
 const { CardCallerSchema } = await import('@/libs/actions/cardRunnable');
 const { registerAction } = await import('@/libs/actions/registry');
+const { TAP_ONLY_FAILURE_WORDING } = await import('./workspaceCards');
 const { actionRunSchema, agentSchema, autonomyPolicySchema, conversationMessageSchema, conversationSchema, projectSchema, tenantAccountSchema, trustRuleSchema } = await import('@/models/Schema');
 const { appendMessage, createConversation } = await import('@/services/ConversationService');
 const { FEATURES } = await import('@/libs/Langfuse/features');
@@ -36,6 +37,7 @@ const OTHER_ORG = 'org_person_other';
 const ACTION_ID = 'test.person_ticket';
 const INTERNAL_ACTION_ID = 'test.person_internal_only';
 const TAP_APPROVAL_ACTION_ID = 'test.person_ticket_on_tap';
+const NO_INPUT_ACTION_ID = 'test.person_chat_no_input';
 const BUSY_ERROR = 'the help desk was busy, so no ticket was opened';
 
 /** What the test action saw when it ran: the input, and who `ctx.caller` said tapped. */
@@ -105,6 +107,18 @@ registerAction({
   grant: 'test_person',
   external: false,
   cardRunnable: { callerSchema: CardCallerSchema, tapIsApproval: true },
+  execute: openTestTicket,
+});
+
+// Takes no input at all and runs only from a tap, like `third_party_live_chat.start`: nothing for a model to write.
+registerAction({
+  id: NO_INPUT_ACTION_ID,
+  name: 'Test person chat',
+  description: 'A test-only action with no fields that runs on the end user\'s tap.',
+  inputSchema: z.object({}).strict(),
+  grant: 'test_person',
+  external: false,
+  cardRunnable: { callerSchema: CardCallerSchema, tapIsApproval: true, tapOnly: true },
   execute: openTestTicket,
 });
 
@@ -378,6 +392,28 @@ describe('talkToAPerson', () => {
     expect(onTap).toMatchObject({ status: 'done', outcome: 'created', result: { ticketFor: null } });
     expect(waits).toMatchObject({ status: 'pending' });
     expect(executed).toEqual([{ input: written, caller: nameOnly }]);
+  });
+
+  it('runs an action that takes no input with {} and pays for no write, where a written field would only be refused', async () => {
+    const conversationId = await seedConversation();
+    const { writeRequest } = scriptedWriter({ ok: true, input: { note: 'a field the action does not take' } });
+    const out = await talkToAPerson({ ...tapOf(conversationId), actionId: NO_INPUT_ACTION_ID }, { writeRequest });
+
+    expect(out).toMatchObject({ status: 'done', outcome: 'created', actionId: NO_INPUT_ACTION_ID });
+    expect(executed).toEqual([{ input: {}, caller }]);
+    expect(writeRequest).not.toHaveBeenCalled();
+  });
+
+  it('tells the app a later press will not run a failed tap-only action, and refuses that press instead of putting it in Review', async () => {
+    const conversationId = await seedConversation();
+    refuseNextRun = true;
+    const failed = await talkToAPerson({ ...tapOf(conversationId), actionId: NO_INPUT_ACTION_ID }, scriptedWriter({ ok: true, input: {} }));
+    const again = await talkToAPerson({ ...tapOf(conversationId), actionId: NO_INPUT_ACTION_ID }, scriptedWriter({ ok: true, input: {} })).catch((error: unknown) => error);
+
+    expect(failed).toMatchObject({ status: 'failed', error: TAP_ONLY_FAILURE_WORDING.failed });
+    expect(failed.error).not.toContain('Review');
+    expect(again).toMatchObject({ code: 'RUNS_ONLY_ON_TAP' });
+    expect(executed).toEqual([]);
   });
 
   it('refuses a conversation the same token has outside an app\'s chat, before writing anything', async () => {

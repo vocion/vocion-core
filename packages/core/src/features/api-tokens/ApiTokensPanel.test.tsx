@@ -249,7 +249,7 @@ describe('saving a second credential for a platform', () => {
       label: 'Zendesk',
       fields: [
         { name: 'subdomain', label: 'Subdomain', shapeHint: 'is acme', secret: false },
-        { name: 'conversationsKeySecret', label: 'Conversations API key secret', shapeHint: 'is a secret', secret: true, optional: true, help: 'Live chat only.' },
+        { name: 'conversationsKeySecret', label: 'Conversations API key secret', shapeHint: 'is a secret', secret: true, optional: true, help: 'Third-party live chat only.' },
       ],
     };
     list.mockResolvedValue([]);
@@ -260,7 +260,7 @@ describe('saving a second credential for a platform', () => {
 
     await expect.element(page.getByLabelText('Subdomain')).toBeRequired();
     await expect.element(page.getByLabelText('Conversations API key secret (optional)')).not.toBeRequired();
-    await expect.element(page.getByText('Live chat only.')).toBeVisible();
+    await expect.element(page.getByText('Third-party live chat only.')).toBeVisible();
   });
 
   it('leaves out an optional field typed in and then cleared, or holding only spaces, rather than sending a blank the server refuses', async () => {
@@ -270,7 +270,7 @@ describe('saving a second credential for a platform', () => {
       label: 'Zendesk',
       fields: [
         { name: 'subdomain', label: 'Subdomain', shapeHint: 'is acme', secret: false },
-        { name: 'conversationsKeyId', label: 'Conversations API key ID', shapeHint: 'is a key id', secret: false, optional: true, help: 'Live chat only.' },
+        { name: 'conversationsKeyId', label: 'Conversations API key ID', shapeHint: 'is a key id', secret: false, optional: true, help: 'Third-party live chat only.' },
         { name: 'conversationsAppId', label: 'Conversations API app ID', shapeHint: 'is an app id', secret: false, optional: true },
       ],
     };
@@ -479,7 +479,7 @@ const ZENDESK_PLATFORM = {
   fields: [
     { name: 'subdomain', label: 'Subdomain', shapeHint: 'is the part before .zendesk.com', secret: false },
     { name: 'clientSecret', label: 'Client secret', shapeHint: 'is the secret Zendesk showed once', secret: true },
-    { name: 'conversationsAppId', label: 'Conversations API app ID', shapeHint: 'is the App ID', secret: false, optional: true, help: 'Live chat only. On the Conversations API page.' },
+    { name: 'conversationsAppId', label: 'Conversations API app ID', shapeHint: 'is the App ID', secret: false, optional: true, help: 'Third-party live chat only. On the Conversations API page.' },
   ],
 };
 
@@ -566,7 +566,7 @@ describe('editing a connector credential in place', () => {
     await expect.element(page.getByLabelText('Client secret', { exact: true })).toHaveAttribute('autocomplete', 'new-password');
     await expect.element(page.getByLabelText('Subdomain')).toHaveAttribute('autocomplete', 'off');
     // The field's own help, the same sentence the add form shows under it.
-    await expect.element(page.getByLabelText('Conversations API app ID')).toHaveAccessibleDescription('Live chat only. On the Conversations API page.');
+    await expect.element(page.getByLabelText('Conversations API app ID')).toHaveAccessibleDescription('Third-party live chat only. On the Conversations API page.');
     // The form opens below a table that can be long: the first field takes focus.
     await expect.element(page.getByLabelText('Subdomain')).toHaveFocus();
     // Zendesk has optional fields, so the form says how to clear one.

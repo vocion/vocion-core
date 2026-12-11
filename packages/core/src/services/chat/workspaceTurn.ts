@@ -232,6 +232,9 @@ const FILING_TOOLS = new Set(['propose_action', 'file_ask', 'withdraw_ask']);
 type ToolProgress = { type: 'tool_progress'; tool: string; meta?: { runId?: unknown; status?: unknown; outcome?: unknown } };
 type FiledRun = { runId: number; tool: string; outcome: string | null };
 
+/** Why a tap-only card (`cardRunnable.tapOnly`) on a reply with no cards to tap was not filed. Stored on the card. */
+const TAP_ONLY_UNFILED_REASON = 'it runs only when an end user taps it, and this reply has no card to tap';
+
 /**
  * A note under the message telling the model how it is being reached. The
  * mail surface does the same: an agent that knows there is no screen beside
@@ -406,6 +409,14 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
         // cards used to live nowhere — the person opening the conversation in
         // the app after asking from Claude saw none of them.
         collector.onCard({ label: event.recommendation.label, actionId: event.recommendation.actionId, input: event.recommendation.input, runId: event.recommendation.runId });
+        // A card only an end user's tap can run (`cardRunnable.tapOnly`) is not
+        // filed here: `proposeAction` refuses it with no tap behind it, and the
+        // filing below swallows a refusal. It stays on the ledger as unfiled,
+        // with the reason, so whoever opens the conversation sees why.
+        if (event.recommendation.actionId && cardRunnableOf(getAction(event.recommendation.actionId))?.tapOnly) {
+          collector.onCardUnfiled(event.recommendation.label, event.recommendation.actionId, TAP_ONLY_UNFILED_REASON);
+          break;
+        }
         // Under `act-within-bounds` the web route files each card as it
         // arrives; a caller with no card to tap needs the same.
         // Always, not only under `act-within-bounds` (red team, 2026-09-26):
@@ -451,6 +462,7 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
       userId: actorId,
       allowedSourceSlugs,
       conversationId,
+      ...(endUserCardsOn ? { endUserCards: true } : {}),
       conversationHistory: history,
       timeZone,
       modelPrefs,

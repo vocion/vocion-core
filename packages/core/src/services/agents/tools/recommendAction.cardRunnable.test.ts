@@ -15,6 +15,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const runProposal = vi.hoisted(() => vi.fn(async () => 'ran as the person'));
 vi.mock('./proposeAction', () => ({ runProposal }));
+// Whether the workspace has third-party live chat on, as `third_party_live_chat.start`'s precheck reads it.
+const thirdPartyLiveChat = vi.hoisted(() => ({ on: true }));
+vi.mock('@/services/thirdPartyLiveChat/sources', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/services/thirdPartyLiveChat/sources')>()),
+  enabledThirdPartyLiveChatSource: async () => (thirdPartyLiveChat.on ? { slug: 'zendesk' } : null),
+}));
 // The person's words read as "do exactly this", every time.
 vi.mock('../owedDecision', () => ({ personSaidToDecide: async () => ({ said: true }) }));
 
@@ -26,8 +32,11 @@ type Invokable = { invoke: (input: Record<string, unknown>) => Promise<string> }
 function ctxWithSink(sink: AgentEvent[]): RuntimeContext {
   return {
     orgId: 'org_rec',
-    userId: 'token-principal',
+    userId: 'token:7',
     agentSlug: 'support-lead',
+    conversationId: 31,
+    // An app's ask_workspace turn that asked for end-user cards.
+    endUserCards: true,
     connectorSources: ['zendesk'],
     sourceKinds: { zendesk: 'zendesk' },
     objectTypeSlugs: [],
@@ -58,6 +67,71 @@ describe('recommend_action for a card an end user taps', () => {
     });
 
     expect(runProposal).not.toHaveBeenCalled();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ type: 'recommended_action', recommendation: { actionId: 'zendesk.create_ticket' } });
+  });
+
+  it('puts up the Chat with a rep card with its empty input, instead of opening a chat with no one to open it for', async () => {
+    const events: AgentEvent[] = [];
+    const tool = recommendActionTool(ctxWithSink(events)) as unknown as Invokable;
+
+    await tool.invoke({
+      action_id: 'third_party_live_chat.start',
+      action_input: {},
+      label: 'Chat with a rep',
+      rationale: 'The person asked to talk to someone about a double charge.',
+      confidence: 0.9,
+    });
+
+    expect(runProposal).not.toHaveBeenCalled();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ type: 'recommended_action', recommendation: { actionId: 'third_party_live_chat.start', input: {} } });
+  });
+
+  it('puts up no Chat with a rep card when third-party live chat is off, and tells the model why so its reply promises no button', async () => {
+    thirdPartyLiveChat.on = false;
+    const events: AgentEvent[] = [];
+    const tool = recommendActionTool(ctxWithSink(events)) as unknown as Invokable;
+    const said = JSON.parse(await tool.invoke({ action_id: 'third_party_live_chat.start', action_input: {}, label: 'Chat with a rep', rationale: 'The person asked to talk to someone about a double charge.', confidence: 0.9 }));
+    thirdPartyLiveChat.on = true;
+
+    expect(said).toMatchObject({ ok: false, error: expect.stringContaining('Live chat with a rep is not available right now.') });
+    expect(events).toEqual([]);
+    expect(runProposal).not.toHaveBeenCalled();
+  });
+
+  it('puts up no Chat with a rep card in a run with no conversation, such as a mission, which nobody taps', async () => {
+    const events: AgentEvent[] = [];
+    const tool = recommendActionTool({ ...ctxWithSink(events), endUserCards: undefined, conversationId: undefined, missionRunId: 7 } as RuntimeContext) as unknown as Invokable;
+    const said = JSON.parse(await tool.invoke({ action_id: 'third_party_live_chat.start', action_input: {}, label: 'Chat with a rep', rationale: 'The person asked to talk to someone about a double charge.', confidence: 0.9 }));
+
+    expect(said).toMatchObject({ ok: false, error: expect.stringContaining('nobody can tap a card in this conversation') });
+    expect(events).toEqual([]);
+  });
+
+  it('puts up no Chat with a rep card in a member\'s dashboard chat, which no app hands to an end user', async () => {
+    const events: AgentEvent[] = [];
+    const tool = recommendActionTool({ ...ctxWithSink(events), endUserCards: undefined, userId: 'usr-dana' } as RuntimeContext) as unknown as Invokable;
+    const said = JSON.parse(await tool.invoke({ action_id: 'third_party_live_chat.start', action_input: {}, label: 'Chat with a rep', rationale: 'The person asked to talk to someone about a double charge.', confidence: 0.9 }));
+
+    expect(said).toMatchObject({ ok: false, error: expect.stringContaining('nobody can tap a card in this conversation') });
+    expect(events).toEqual([]);
+  });
+
+  it('puts up no Chat with a rep card in an app\'s turn that asked for no end-user cards, such as a member\'s own MCP client', async () => {
+    const events: AgentEvent[] = [];
+    const tool = recommendActionTool({ ...ctxWithSink(events), endUserCards: undefined } as RuntimeContext) as unknown as Invokable;
+    const said = JSON.parse(await tool.invoke({ action_id: 'third_party_live_chat.start', action_input: {}, label: 'Chat with a rep', rationale: 'The person asked to talk to someone about a double charge.', confidence: 0.9 }));
+
+    expect(said).toMatchObject({ ok: false, error: expect.stringContaining('nobody can tap a card in this conversation') });
+    expect(events).toEqual([]);
+  });
+
+  it('still puts up the ticket card in a dashboard chat, since only Chat with a rep runs from a tap alone', async () => {
+    const events: AgentEvent[] = [];
+    const tool = recommendActionTool({ ...ctxWithSink(events), endUserCards: undefined, userId: 'usr-dana' } as RuntimeContext) as unknown as Invokable;
+    await tool.invoke({ action_id: 'zendesk.create_ticket', action_input: { subject: 'Charged twice this month', summary: 'Asks for a refund of a second charge.', topic: 'billing' }, label: 'Create a ticket', rationale: 'A refund needs a person who can see the account.', confidence: 0.9 });
+
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ type: 'recommended_action', recommendation: { actionId: 'zendesk.create_ticket' } });
   });
