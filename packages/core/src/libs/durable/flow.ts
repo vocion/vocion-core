@@ -451,7 +451,10 @@ export const productionFlowEffects: FlowEffects = {
         actionId,
         input,
         principal: { kind: 'agent', id: agentSlug ? `agent:${agentSlug}` : 'agent:workflow', scope: { orgId }, grants: ['*'], autonomy: 5 },
-        invokedBy,
+        // A step's own `by: agent:<other>` would make approve and undo read
+        // that agent's deny list (`actingAgentForRun` reads the invoker
+        // first), so a flow that names its agent is invoked as that agent.
+        invokedBy: agentSlug && invokedBy.startsWith('agent:') ? `agent:${agentSlug}` : invokedBy,
         internal: true,
         // The deny check's acting agent, said outright: none for a flow with no agent.
         actingAgent: agentSlug,
