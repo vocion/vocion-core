@@ -18,6 +18,33 @@ import { MIGRATIONS_FOLDER } from '@/libs/testing/migratedDatabaseSnapshot';
  */
 
 const TARGET = '0241_third_party_live_chat';
+
+/** Every relation and constraint 0241 leaves, with its kind: r table, v view, S sequence, i index. */
+const RENAMED_RELATIONS = [
+  { relname: 'live_chat', kind: 'v' },
+  { relname: 'live_chat_message', kind: 'v' },
+  { relname: 'third_party_live_chat', kind: 'r' },
+  { relname: 'third_party_live_chat_connected_activity_idx', kind: 'i' },
+  { relname: 'third_party_live_chat_id_seq', kind: 'S' },
+  { relname: 'third_party_live_chat_idempotency_uq', kind: 'i' },
+  { relname: 'third_party_live_chat_message', kind: 'r' },
+  { relname: 'third_party_live_chat_message_chat_idx', kind: 'i' },
+  { relname: 'third_party_live_chat_message_id_seq', kind: 'S' },
+  { relname: 'third_party_live_chat_message_pending_idx', kind: 'i' },
+  { relname: 'third_party_live_chat_message_pkey', kind: 'i' },
+  { relname: 'third_party_live_chat_message_provider_uq', kind: 'i' },
+  { relname: 'third_party_live_chat_open_conversation_uq', kind: 'i' },
+  { relname: 'third_party_live_chat_open_rest_uq', kind: 'i' },
+  { relname: 'third_party_live_chat_pkey', kind: 'i' },
+  { relname: 'third_party_live_chat_provider_conversation_idx', kind: 'i' },
+  { relname: 'third_party_live_chat_unclosed_idx', kind: 'i' },
+  { relname: 'third_party_live_chat_waiting_created_idx', kind: 'i' },
+];
+const RENAMED_CONSTRAINTS = [
+  { conname: 'third_party_live_chat_message_chat_id_fk' },
+  { conname: 'third_party_live_chat_message_pkey' },
+  { conname: 'third_party_live_chat_pkey' },
+];
 let dir: string;
 let pg: PGlite;
 
@@ -35,12 +62,13 @@ async function rowsOf<T = Record<string, unknown>>(text: string, params: unknown
  * id given, ON CONFLICT DO NOTHING, RETURNING the row.
  * @param key - The idempotency key.
  * @param conversationId - The Vocion conversation, or null for a REST start.
+ * @param callerId - The person asking.
  */
-async function oldReleaseStart(key: string, conversationId: number | null): Promise<Array<{ id: number }>> {
+async function oldReleaseStart(key: string, conversationId: number | null, callerId = 'golfer-1'): Promise<Array<{ id: number }>> {
   return rowsOf<{ id: number }>(
     `insert into live_chat (org_id, caller_id, idempotency_key, provider, source_slug, idle_minutes, waiting_minutes, conversation_id)
-     values ('proj-kestrel', 'golfer-1', $1, 'zendesk', 'desk', 10, 10, $2) on conflict do nothing returning id`,
-    [key, conversationId],
+     values ('proj-kestrel', $3, $1, 'zendesk', 'desk', 10, 10, $2) on conflict do nothing returning id`,
+    [key, conversationId, callerId],
   );
 }
 
@@ -70,6 +98,14 @@ beforeAll(async () => {
   await runTarget();
 });
 
+/** Every relation and constraint whose name mentions live_chat, so a rename 0241 missed or left behind shows. */
+async function liveChatNames(): Promise<{ relations: unknown[]; constraints: unknown[] }> {
+  return {
+    relations: await rowsOf(`select relname, relkind::text as kind from pg_class where relname like '%live_chat%' and relnamespace = 'public'::regnamespace order by relname`),
+    constraints: await rowsOf(`select conname from pg_constraint where conname like '%live_chat%' order by conname`),
+  };
+}
+
 /** Run 0241's statements, in order, as the migrator does. */
 async function runTarget(): Promise<void> {
   const statements = (await readFile(path.join(MIGRATIONS_FOLDER, `${TARGET}.sql`), 'utf8')).split('--> statement-breakpoint').map(statement => statement.trim()).filter(Boolean);
@@ -96,6 +132,10 @@ describe('migration 0241', () => {
       { table_name: 'third_party_live_chat', table_type: 'BASE TABLE' },
       { table_name: 'third_party_live_chat_message', table_type: 'BASE TABLE' },
     ]);
+  });
+
+  it('renames every sequence, index and constraint, so the old release\'s and the new release\'s names never mix', async () => {
+    expect(await liveChatNames()).toEqual({ relations: RENAMED_RELATIONS, constraints: RENAMED_CONSTRAINTS });
   });
 
   it('copies a source\'s liveChat settings to thirdPartyLiveChat and keeps the old key for the previous release, touching no other source', async () => {
@@ -129,6 +169,14 @@ describe('migration 0241', () => {
     expect(secondRest).toEqual([]);
   });
 
+  it('counts a connected chat as open: a second start in its conversation opens nothing, a REST start for the same person still opens', async () => {
+    await rowsOf(`insert into third_party_live_chat (org_id, caller_id, idempotency_key, provider, source_slug, state, idle_minutes, waiting_minutes, conversation_id)
+      values ('proj-kestrel', 'golfer-3', 'k-connected', 'zendesk', 'desk', 'connected', 10, 10, 303)`);
+
+    expect(await oldReleaseStart('k-connected-again', 303, 'golfer-3')).toEqual([]);
+    expect(await oldReleaseStart('k-connected-rest', null, 'golfer-3')).toHaveLength(1);
+  });
+
   it('runs again on a database it already changed without an error, and changes nothing (CONVENTIONS.md, section 3)', async () => {
     const before = await rowsOf(`select id, state, conversation_id from third_party_live_chat order by id`);
     // An admin changed the new key after the first run; a rerun must not copy the stale liveChat over it.
@@ -138,9 +186,6 @@ describe('migration 0241', () => {
 
     expect(await rowsOf(`select id, state, conversation_id from third_party_live_chat order by id`)).toEqual(before);
     expect(await rowsOf(`select config_json -> 'thirdPartyLiveChat' as settings from knowledge_source where slug = 'desk'`)).toEqual([{ settings: { enabled: true, idleMinutes: 30 } }]);
-    expect(await rowsOf(`select indexname from pg_indexes where tablename = 'third_party_live_chat' and indexname like '%open%' order by indexname`)).toEqual([
-      { indexname: 'third_party_live_chat_open_conversation_uq' },
-      { indexname: 'third_party_live_chat_open_rest_uq' },
-    ]);
+    expect(await liveChatNames()).toEqual({ relations: RENAMED_RELATIONS, constraints: RENAMED_CONSTRAINTS });
   });
 });
