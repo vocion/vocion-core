@@ -13,9 +13,11 @@ import type { RuntimeContext } from '../types';
 import type { SuggestedDecision } from '@/libs/actions/suggestedDecision';
 import { tool } from '@langchain/core/tools';
 import { z } from 'zod';
-import { actionInSourceScope } from '@/libs/actions/availability';
+import { actionOffered } from '@/libs/actions/availability';
 import { labelWithResolvedRefs } from '@/libs/actions/cardLabel';
 import { cardRunnableOf } from '@/libs/actions/cardRunnable';
+import { deniedActionMatch } from '@/libs/actions/denyList';
+import { denialMessage, deniedOutright, NO_DENY_LISTS } from '@/libs/actions/denyMatch';
 import { actionInputHints, getAction, listActions } from '@/libs/actions/registry';
 import { repairActionInput } from '@/libs/actions/repairInput';
 import { restatesLabel } from '@/libs/actions/restatesLabel';
@@ -95,7 +97,7 @@ async function filingCardRefusal(ctx: RuntimeContext, input: Record<string, unkn
  */
 export function recommendActionTool(ctx: RuntimeContext, opts: { actionIds?: readonly string[] } = {}) {
   const described = opts.actionIds?.length ? opts.actionIds.map(id => getAction(id)).filter((a): a is NonNullable<typeof a> => !!a) : [];
-  const shown = (described.length > 0 ? described : listActions()).filter(action => actionInSourceScope(action, ctx));
+  const shown = (described.length > 0 ? described : listActions()).filter(action => actionOffered(action, ctx));
   const available = shown.map(a => `${a.id} — ${a.description}`).join('\n');
   // The field names, with * on the required ones — read off the schemas, so
   // a card is not refused for `object_type` where the action says `objectType`
@@ -142,7 +144,15 @@ export function recommendActionTool(ctx: RuntimeContext, opts: { actionIds?: rea
           // Said out loud: a refused card is a card nobody saw, and for a day
           // (2026-09-24/25) every one of them counted as emitted (finding 20).
           console.warn('recommend_action refused: no such action', { agentSlug: ctx.agentSlug, actionId: action_id, label });
-          return JSON.stringify({ ok: false, error: `No registered action "${action_id}". Registered: ${listActions().map(a => a.id).join(', ')}. Pick one of these, or recommend without an action id when the next step is a person's, not a system's.` });
+          return JSON.stringify({ ok: false, error: `No registered action "${action_id}". Registered: ${listActions().filter(a => !deniedOutright(a, ctx.denyLists)).map(a => a.id).join(', ')}. Pick one of these, or recommend without an action id when the next step is a person's, not a system's.` });
+        }
+        // A DENIED ACTION IS NEVER A CARD (`libs/actions/denyList.ts`). The
+        // agent hears the same refusal every other route gives, so it can tell
+        // the person the action is not allowed here instead of offering it.
+        const denied = deniedActionMatch(action, action_input ?? {}, ctx.denyLists ?? NO_DENY_LISTS);
+        if (denied) {
+          console.warn('recommend_action refused: denied by a grants deny list', { agentSlug: ctx.agentSlug, actionId: action_id, entry: denied.entry, list: denied.list });
+          return JSON.stringify({ ok: false, error: `${denialMessage(action.id, denied)} Tell the person this is not allowed here, and do not offer it another way.` });
         }
         // One right answer is applied, not asked for (a title from the
         // label, a workspace path made absolute): `libs/actions/repairInput.ts`.

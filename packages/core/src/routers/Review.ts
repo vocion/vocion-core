@@ -573,6 +573,12 @@ export const decideActionRoute = os
       if (err instanceof ActionError && err.code === 'INVALID_STATE') {
         throw ApiError.badRequest(err.message);
       }
+      // Not allowed, such as a run a grants deny list names: a 403 carrying
+      // the reason, which the approving screen shows as it is
+      // (`libs/actions/denyList.ts`), never an "Internal server error".
+      if (err instanceof ActionError && err.code === 'FORBIDDEN') {
+        throw new ORPCError('FORBIDDEN', { status: 403, message: err.message });
+      }
       throw err;
     }
     // Nothing ran because what it was proposed on changed: an answer the

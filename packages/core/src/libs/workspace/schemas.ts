@@ -42,6 +42,17 @@ export const AgentSkillSlugSchema = SlugSchema.superRefine((slug, ctx) => {
  * Each reader takes its own kind and ignores the other. Only read when a Jev
  * (TypeSafe) API key is configured.
  */
+/**
+ * A grants deny list: entries naming actions that may not run
+ * (`libs/actions/denyList.ts`, docs/guides/permissions.md). Strict, so a
+ * misspelled key inside `grants` is an error rather than a list silently
+ * ignored. Apply checks each entry against the registry and the workspace's
+ * MCP sources (`denyEntryProblems`).
+ */
+export const GrantsSchema = z.object({
+  deny: z.array(z.string().trim().min(1)).min(1),
+}).strict();
+
 export const RouteModelSchema = z.object({
   engine: z.enum(['claude-cli', 'openhands']).optional(),
   model: z.string().min(1).max(200).optional(),
@@ -125,6 +136,168 @@ const NotificationListSchema = z.array(NotificationRuleManifestSchema).default([
   }
 });
 
+/**
+ * The `defaults:` block of workspace.yaml, before it is made partial. Named
+ * so workspace load can warn on a key it does not know (a misspelled `grant:`
+ * is otherwise dropped without a word): `unknownSettingWarnings` in
+ * `libs/workspace/loader.ts`.
+ */
+export const WorkspaceDefaultsSchema = z.object({
+  /** Hold outbound delivery while drafts and CRM reads continue. */
+  outboundDryRun: z.boolean().optional(),
+  model: z.string().optional(),
+  temperature: z.string().optional(),
+  /**
+   * IANA time zone the workspace lives in (`America/Los_Angeles`). The day
+   * boundary for missions, briefings and every run no browser is behind; a
+   * person's own turns carry their browser's zone and win over it.
+   */
+  timezone: z.string().refine(v => isValidTimeZone(v), { message: 'timezone must be an IANA zone such as America/Los_Angeles' }).optional(),
+  /**
+   * Which vendor produces this workspace's embeddings, and which model.
+   * Omitted keys fall back to `VOCION_EMBEDDING_PROVIDER` /
+   * `VOCION_EMBEDDING_MODEL`, then to OpenAI.
+   *
+   * Set here — at the workspace — and deliberately not on an agent. A query
+   * vector is only comparable to vectors produced by the same model, so an
+   * agent embedding its queries on a different provider from the one that
+   * ingested the documents would quietly return worse search results with no
+   * error to point at. `harness.modelProvider` covers the per-agent case for
+   * chat models, where no such coupling exists.
+   *
+   * Changing this on a workspace that already holds chunks means re-embedding
+   * them; a model of a different vector width means a schema migration too.
+   */
+  embeddingProvider: z.enum(['openai', 'bedrock']).optional(),
+  embeddingModel: z.string().optional(),
+  /**
+   * Which workspace skill regenerates each review-item type's card, keyed
+   * by action id (`personalization.enroll: regenerate-sequence-copy`).
+   * Read by core's scoped skill-turn executor; an action type with no
+   * entry keeps its full-pass regenerate only.
+   */
+  regenerateSkills: z.record(z.string(), SlugSchema).optional(),
+  /**
+   * Which document playbooks are client-facing, and so cannot be exported
+   * as a PDF without having been read as the sceptical buyer on their
+   * current version (`services/documents/exportGate.ts`).
+   *
+   * Matched against `playbook` on a document artifact's spec — the tag the
+   * writing skill passes to `render_document`. Omit the key and core's
+   * defaults apply (`proposal`, `scope`, `partnership-update`); author an
+   * EMPTY list to gate nothing, which is the only way to turn the gate off
+   * and is deliberately explicit.
+   */
+  clientFacingPlaybooks: z.array(z.string().max(60)).max(40).optional(),
+  /**
+   * How eager this workspace is to improve itself, 0–10. Default 7.
+   *
+   * Moves the confidence bar for the class of actions that change what the
+   * system knows about how to work — adopting a rule from a correction a
+   * person made to an agent's work is the first of them
+   * (`libs/actions/eagerness.ts`). 0 always asks. 7 puts the bar at 72%,
+   * 10 at 60%; both clear a plain directive in the person's own words and
+   * neither clears a rule the model had to infer, because the dial moves
+   * the bar and never the confidence.
+   *
+   * A trust rule that names `autoApproveAbove` for a kind wins over the
+   * dial for that kind — pin one action without changing the appetite.
+   */
+  learningEagerness: z.number().int().min(0).max(10).optional(),
+  /**
+   * Which decisions Jev, TypeSafe's decision model, may make here (ADR 0007).
+   * Each runs only when a Jev key is configured too; any error, timeout or
+   * unsure answer falls back to what runs without it.
+   *
+   * `duplicateCheck`: Jev answers "is this new record the same as that one?"
+   * first, and the model is asked only when Jev is unsure. It sends the
+   * record's title and compared fields, shortened, to TypeSafe.
+   */
+  jev: z.object({ duplicateCheck: z.boolean().optional() }).strict().optional(),
+  /**
+   * The weekly org review (`services/orgReview`): when it runs and what it
+   * calls idle or stale. It reads the evidence core already stores and files
+   * proposals on Needs you to retire, re-scope or hire agents, or adopt a
+   * standing rule — each citing its evidence, each waiting for a person —
+   * and tidies the rulebook (merges and retirements on the learnings page).
+   *
+   * `schedule` (5-field cron, UTC; default Mondays 14:00), `enabled`
+   * (default on; off for a personal workspace), `idleDays` (14),
+   * `staleRuleDays` (60), `maxProposals` (5). Omit the block for the
+   * defaults; `enabled: false` turns the review off and removes its schedule.
+   */
+  orgReview: OrgReviewConfigSchema.optional(),
+  /**
+   * The spend cap every agent in this workspace is held to when its own
+   * YAML sets no `budget:` — the workspace's default agent cap (#272).
+   *
+   * `dailyCents` is a hard cap in cents per UTC day: `10000` is $100. `null`
+   * means this workspace chose no default, so an agent without a budget of
+   * its own runs unlimited — for a workspace that manages spend with its
+   * provider's limits instead (AWS Budgets, the Anthropic Console's spend
+   * limits); see `docs/guides/budgets.md` for what those do and do not catch.
+   *
+   * Omit the block and apply leaves whatever default is stored alone, and
+   * with none stored the built-in $100 a day applies
+   * (`BudgetService.DEFAULT_AGENT_DAILY_HARD_CENTS`).
+   */
+  agentBudget: z.object({
+    dailyCents: z.number().int().min(0).nullable(),
+  }).optional(),
+  /**
+   * The workspace's default turn effort and ceilings for agents whose own
+   * `harness` says nothing (`services/agents/effort.ts`). Applied onto each
+   * such agent at apply time.
+   */
+  turnEffort: z.enum(['auto', 'quick', 'standard', 'deep']).optional(),
+  /**
+   * How every agent's tools are loaded when its own `harness.toolLoading`
+   * says nothing (ADR 0009, `services/agents/toolLoading.ts`). Unset is
+   * `history`, the behaviour from before the setting existed.
+   */
+  toolLoading: z.enum(['core', 'history', 'all']).optional(),
+  turnCeilings: z.object({
+    quick: z.object({ seconds: z.number().int().positive().optional(), cents: z.number().int().positive().optional() }).optional(),
+    standard: z.object({ seconds: z.number().int().positive().optional(), cents: z.number().int().positive().optional() }).optional(),
+    deep: z.object({ seconds: z.number().int().positive().optional(), cents: z.number().int().positive().optional() }).optional(),
+  }).optional(),
+  /**
+   * The chat models dynamic routing (ADR 0006) may pick from for every agent
+   * whose own `harness.routeModels` says nothing. Applied onto each such
+   * agent at apply time, like `turnEffort`. Model entries only.
+   */
+  routeModels: RouteModelsSchema.optional(),
+  /**
+   * The proposal budget every agent in this workspace is held to when its
+   * own YAML sets no `proposals:` — how many undecided items it may hold in
+   * Review at once when acting on its own schedule, and how many new ideas
+   * it may file a week. See `AgentSchema.proposals`. Omit and the built-in
+   * default applies (`ProposalBudgetService.DEFAULT_PROPOSAL_BUDGET`).
+   */
+  agentProposals: z.object({
+    openMax: z.number().int().min(0).optional(),
+    weeklyMax: z.number().int().min(0).optional(),
+  }).optional(),
+  /**
+   * How strict the handoff judges are in THIS workspace: overrides every
+   * gate's `judge.sampleRate` / `judge.escalateBelow` at apply time. The
+   * plugin declares the gates; the workspace turns the dial.
+   */
+  gates: z.object({
+    sampleRate: z.number().min(0).max(1).optional(),
+    escalateBelow: z.number().min(0).max(1).optional(),
+  }).optional(),
+  /**
+   * The workspace's grants deny list: actions no agent, workflow, MCP call,
+   * API token or person in this workspace may run, on any route. Deny per
+   * agent (`harness.grants.deny`) by default; use this only for what no
+   * agent should ever have. A deny always wins, and the agent's list adds
+   * to this one. Stored as `project.grants_deny`, replaced on every apply.
+   * See docs/guides/permissions.md.
+   */
+  grants: GrantsSchema.optional(),
+});
+
 export const WorkspaceManifestSchema = z.object({
   /**
    * Manifest format. 2 (8.0): schedules are read in `defaults.timezone`, and a
@@ -163,152 +336,7 @@ export const WorkspaceManifestSchema = z.object({
     enabled: z.boolean().default(true),
     address: z.string().email().optional(),
   }).optional(),
-  defaults: z.object({
-    /** Hold outbound delivery while drafts and CRM reads continue. */
-    outboundDryRun: z.boolean().optional(),
-    model: z.string().optional(),
-    temperature: z.string().optional(),
-    /**
-     * IANA time zone the workspace lives in (`America/Los_Angeles`). The day
-     * boundary for missions, briefings and every run no browser is behind; a
-     * person's own turns carry their browser's zone and win over it.
-     */
-    timezone: z.string().refine(v => isValidTimeZone(v), { message: 'timezone must be an IANA zone such as America/Los_Angeles' }).optional(),
-    /**
-     * Which vendor produces this workspace's embeddings, and which model.
-     * Omitted keys fall back to `VOCION_EMBEDDING_PROVIDER` /
-     * `VOCION_EMBEDDING_MODEL`, then to OpenAI.
-     *
-     * Set here — at the workspace — and deliberately not on an agent. A query
-     * vector is only comparable to vectors produced by the same model, so an
-     * agent embedding its queries on a different provider from the one that
-     * ingested the documents would quietly return worse search results with no
-     * error to point at. `harness.modelProvider` covers the per-agent case for
-     * chat models, where no such coupling exists.
-     *
-     * Changing this on a workspace that already holds chunks means re-embedding
-     * them; a model of a different vector width means a schema migration too.
-     */
-    embeddingProvider: z.enum(['openai', 'bedrock']).optional(),
-    embeddingModel: z.string().optional(),
-    /**
-     * Which workspace skill regenerates each review-item type's card, keyed
-     * by action id (`personalization.enroll: regenerate-sequence-copy`).
-     * Read by core's scoped skill-turn executor; an action type with no
-     * entry keeps its full-pass regenerate only.
-     */
-    regenerateSkills: z.record(z.string(), SlugSchema).optional(),
-    /**
-     * Which document playbooks are client-facing, and so cannot be exported
-     * as a PDF without having been read as the sceptical buyer on their
-     * current version (`services/documents/exportGate.ts`).
-     *
-     * Matched against `playbook` on a document artifact's spec — the tag the
-     * writing skill passes to `render_document`. Omit the key and core's
-     * defaults apply (`proposal`, `scope`, `partnership-update`); author an
-     * EMPTY list to gate nothing, which is the only way to turn the gate off
-     * and is deliberately explicit.
-     */
-    clientFacingPlaybooks: z.array(z.string().max(60)).max(40).optional(),
-    /**
-     * How eager this workspace is to improve itself, 0–10. Default 7.
-     *
-     * Moves the confidence bar for the class of actions that change what the
-     * system knows about how to work — adopting a rule from a correction a
-     * person made to an agent's work is the first of them
-     * (`libs/actions/eagerness.ts`). 0 always asks. 7 puts the bar at 72%,
-     * 10 at 60%; both clear a plain directive in the person's own words and
-     * neither clears a rule the model had to infer, because the dial moves
-     * the bar and never the confidence.
-     *
-     * A trust rule that names `autoApproveAbove` for a kind wins over the
-     * dial for that kind — pin one action without changing the appetite.
-     */
-    learningEagerness: z.number().int().min(0).max(10).optional(),
-    /**
-     * Which decisions Jev, TypeSafe's decision model, may make here (ADR 0007).
-     * Each runs only when a Jev key is configured too; any error, timeout or
-     * unsure answer falls back to what runs without it.
-     *
-     * `duplicateCheck`: Jev answers "is this new record the same as that one?"
-     * first, and the model is asked only when Jev is unsure. It sends the
-     * record's title and compared fields, shortened, to TypeSafe.
-     */
-    jev: z.object({ duplicateCheck: z.boolean().optional() }).strict().optional(),
-    /**
-     * The weekly org review (`services/orgReview`): when it runs and what it
-     * calls idle or stale. It reads the evidence core already stores and files
-     * proposals on Needs you to retire, re-scope or hire agents, or adopt a
-     * standing rule — each citing its evidence, each waiting for a person —
-     * and tidies the rulebook (merges and retirements on the learnings page).
-     *
-     * `schedule` (5-field cron, UTC; default Mondays 14:00), `enabled`
-     * (default on; off for a personal workspace), `idleDays` (14),
-     * `staleRuleDays` (60), `maxProposals` (5). Omit the block for the
-     * defaults; `enabled: false` turns the review off and removes its schedule.
-     */
-    orgReview: OrgReviewConfigSchema.optional(),
-    /**
-     * The spend cap every agent in this workspace is held to when its own
-     * YAML sets no `budget:` — the workspace's default agent cap (#272).
-     *
-     * `dailyCents` is a hard cap in cents per UTC day: `10000` is $100. `null`
-     * means this workspace chose no default, so an agent without a budget of
-     * its own runs unlimited — for a workspace that manages spend with its
-     * provider's limits instead (AWS Budgets, the Anthropic Console's spend
-     * limits); see `docs/guides/budgets.md` for what those do and do not catch.
-     *
-     * Omit the block and apply leaves whatever default is stored alone, and
-     * with none stored the built-in $100 a day applies
-     * (`BudgetService.DEFAULT_AGENT_DAILY_HARD_CENTS`).
-     */
-    agentBudget: z.object({
-      dailyCents: z.number().int().min(0).nullable(),
-    }).optional(),
-    /**
-     * The workspace's default turn effort and ceilings for agents whose own
-     * `harness` says nothing (`services/agents/effort.ts`). Applied onto each
-     * such agent at apply time.
-     */
-    turnEffort: z.enum(['auto', 'quick', 'standard', 'deep']).optional(),
-    /**
-     * How every agent's tools are loaded when its own `harness.toolLoading`
-     * says nothing (ADR 0009, `services/agents/toolLoading.ts`). Unset is
-     * `history`, the behaviour from before the setting existed.
-     */
-    toolLoading: z.enum(['core', 'history', 'all']).optional(),
-    turnCeilings: z.object({
-      quick: z.object({ seconds: z.number().int().positive().optional(), cents: z.number().int().positive().optional() }).optional(),
-      standard: z.object({ seconds: z.number().int().positive().optional(), cents: z.number().int().positive().optional() }).optional(),
-      deep: z.object({ seconds: z.number().int().positive().optional(), cents: z.number().int().positive().optional() }).optional(),
-    }).optional(),
-    /**
-     * The chat models dynamic routing (ADR 0006) may pick from for every agent
-     * whose own `harness.routeModels` says nothing. Applied onto each such
-     * agent at apply time, like `turnEffort`. Model entries only.
-     */
-    routeModels: RouteModelsSchema.optional(),
-    /**
-     * The proposal budget every agent in this workspace is held to when its
-     * own YAML sets no `proposals:` — how many undecided items it may hold in
-     * Review at once when acting on its own schedule, and how many new ideas
-     * it may file a week. See `AgentSchema.proposals`. Omit and the built-in
-     * default applies (`ProposalBudgetService.DEFAULT_PROPOSAL_BUDGET`).
-     */
-    agentProposals: z.object({
-      openMax: z.number().int().min(0).optional(),
-      weeklyMax: z.number().int().min(0).optional(),
-    }).optional(),
-    /**
-     * How strict the handoff judges are in THIS workspace: overrides every
-     * gate's `judge.sampleRate` / `judge.escalateBelow` at apply time. The
-     * plugin declares the gates; the workspace turns the dial.
-     */
-    gates: z.object({
-      sampleRate: z.number().min(0).max(1).optional(),
-      escalateBelow: z.number().min(0).max(1).optional(),
-    }).optional(),
-  }).partial().optional(),
+  defaults: WorkspaceDefaultsSchema.partial().optional(),
   /**
    * Optional dashboard surfaces to switch on, by registry id (see
    * `features/navigation/surfaces.ts`). The route, page, label, icon and
@@ -1113,6 +1141,175 @@ function normalizeHarnessBlock<T extends { runsOn?: HarnessTarget; provider?: Ha
   return { ...rest, runsOn: target };
 }
 
+/**
+ * An agent's `harness:` block, before it is made partial and normalised.
+ * Named so workspace load can warn on a key it does not know
+ * (`unknownSettingWarnings` in `libs/workspace/loader.ts`).
+ */
+export const HarnessBlockSchema = z.object({
+  runsOn: harnessTargetSchema.optional(),
+  /** Pre-rename spelling of `runsOn`. Read, normalised, and not re-emitted. */
+  provider: harnessTargetSchema.optional(),
+  interrupts: z.array(z.string()).default([]),
+  maxTokens: z.number().int().positive().optional(),
+  /**
+   * Stop one turn after this many steps. A step is a LangGraph graph step:
+   * one model call plus the tools it asked for is about two. The
+   * AWS-managed harness counts tool rounds instead and gets half.
+   *
+   * Optional rather than defaulted: an agent that says nothing keeps each
+   * provider's own backstop (deepagents' 10,000 steps, AgentCore's 12
+   * rounds). Set it to stop a loop sooner — see
+   * `services/agents/stepLimit.ts`.
+   */
+  maxSteps: z.number().int().positive().optional(),
+  /**
+   * How long one turn of this agent may run, in minutes (default: the
+   * deployment's `VOCION_TURN_DEADLINE_MS`, eight minutes). Walk 18: a QA
+   * review that opens a build's screenshots ran past eight and was stopped.
+   */
+  turnDeadlineMinutes: z.number().int().min(1).max(30).optional(),
+  /**
+   * How hard a turn works when the person leaves the gauge on Auto: quick,
+   * standard, deep, or auto (read from the request by a small model). Unset
+   * takes the workspace's `defaults.turnEffort`, then auto. See
+   * `services/agents/effort.ts` for what each level sets.
+   */
+  turnEffort: z.enum(['auto', 'quick', 'standard', 'deep']).optional(),
+  /**
+   * Which tools a turn carries in full; the rest wait behind tool search
+   * (ADR 0009, `services/agents/toolLoading.ts`). `history` (the default):
+   * what the agent used lately, its grants and the tools its prompt names.
+   * `core`: the core tier, every declared connector, grants, tools named in
+   * the prompt, skills or playbooks, and recent use, within a budget.
+   * `all`: nothing deferred. Unset takes the workspace's
+   * `defaults.toolLoading`, then `history`. Direct Anthropic only; any
+   * other provider loads every tool.
+   */
+  toolLoading: z.enum(['core', 'history', 'all']).optional(),
+  /**
+   * Move a level's two hard ceilings — wall clock (seconds) and spend
+   * (cents) — past which the turn answers with what it has. Unset takes
+   * `defaults.turnCeilings`, then the built-in envelopes.
+   */
+  turnCeilings: z.object({
+    quick: z.object({ seconds: z.number().int().positive().optional(), cents: z.number().int().positive().optional() }).optional(),
+    standard: z.object({ seconds: z.number().int().positive().optional(), cents: z.number().int().positive().optional() }).optional(),
+    deep: z.object({ seconds: z.number().int().positive().optional(), cents: z.number().int().positive().optional() }).optional(),
+  }).optional(),
+  /**
+   * Where this agent's teammates do their legwork when it consults them:
+   * `fast` (the default) runs them on the classifier model, `main` on this
+   * agent's own. See `services/agents/effort.ts`.
+   */
+  legworkModel: z.enum(['fast', 'main']).optional(),
+  /**
+   * Whether the calls that read tool results think: `off` (the default) keeps
+   * extended thinking for the turn's opening call, `agent` thinks on every
+   * call as before. See `services/agents/effort.ts`.
+   */
+  legworkThinking: z.enum(['off', 'agent']).optional(),
+  excludeTools: z.array(z.string()).default([]),
+  /**
+   * Granted-only tools this agent receives. Some built-ins (the discovery
+   * lane: classify_call, match_meetings, …) exist only for agents that name
+   * them here — the inverse of excludeTools, for tools too powerful to be
+   * default-on.
+   */
+  grantTools: z.array(z.string()).default([]),
+  model: z.string().optional(),
+  /**
+   * The voice this agent speaks in when it narrates (a voice id from the
+   * workspace's voice connector). Absent, the connector's first voice.
+   */
+  voiceId: z.string().regex(/^[\w-]{1,64}$/, 'voiceId must be a voice id').optional(),
+  /** The seat's speaking pace for narrations, 1 = the voice's own; ElevenLabs takes 0.7–1.2. */
+  voiceSpeed: z.number().min(0.7).max(1.2).optional(),
+  /**
+   * How hard the model thinks: low, medium, high, max. An external worker
+   * passes it to its model (`seatModelPolicy` puts it on the contract's
+   * `model_policy`); without this key the applier dropped it silently.
+   */
+  effort: z.enum(['low', 'medium', 'high', 'max']).optional(),
+  /**
+   * Which engine an external worker runs this seat's engineering pass on:
+   * `claude-cli` (headless Claude Code, the runner's default) or `openhands`
+   * (the OpenHands Software Agent SDK). `seatEngine` puts it on the
+   * contract's `engine`; the runner's guard hooks, checks, budget and cost
+   * reporting hold for every engine. Absent: the runner's default, and the
+   * contract carries no `engine` at all.
+   */
+  engine: z.enum(['claude-cli', 'openhands']).optional(),
+  /**
+   * The engine's own model id, when it differs from `model` (openhands takes
+   * a LiteLLM id: `anthropic/<model>` or `bedrock/<inference profile id>`).
+   * Absent: the engine derives it from `model`.
+   */
+  engineModel: z.string().min(1).optional(),
+  /**
+   * What dynamic routing may pick from (ADR 0006), see `RouteModelSchema`.
+   * A factory seat lists engines and their models; any other agent lists
+   * chat models (and inherits `defaults.routeModels` when it lists none).
+   * Only read when a Jev (TypeSafe) API key is configured; Jev picks one
+   * entry and an effort, inside the installation's fences. Absent: the
+   * agent's own model is the one candidate, and Jev picks the effort only.
+   */
+  routeModels: RouteModelsSchema.optional(),
+  modelProvider: z.enum(['anthropic', 'openai', 'bedrock']).optional(),
+  /**
+   * Ask the vendor to cache this agent's prompt prefix, or forbid it.
+   *
+   * On by default for Anthropic and Bedrock, so an author writes this only
+   * to say `false` — an agent whose system prompt or mounted files must not
+   * sit in a vendor's cache for the five minutes the TTL lasts. Setting it
+   * here beats the caller, because the person who wrote the agent is the one
+   * who knows what its prompt carries.
+   *
+   * Optional rather than defaulted so the stored row keeps saying nothing
+   * when the author said nothing: `VOCION_PROMPT_CACHE=0` and the process
+   * default both have to stay reachable, and a written-in `true` would make
+   * the kill switch look like it had been overruled per agent. See
+   * `libs/llm/promptCache.ts` for what caching buys and what silently will
+   * not cache.
+   */
+  promptCache: z.boolean().optional(),
+  /**
+   * Structural guarantee for A2UI action cards: when true and a turn ends
+   * with ZERO recommend_action calls, the runtime runs a small follow-up
+   * pass over the finished answer that emits the cards the agent's rules
+   * require. Exists because prompt compliance alone proved unreliable —
+   * long tool outputs (e.g. the daily brief) anchor the model into prose
+   * mode and it stops calling the tool (observed 3→0 card regression).
+   */
+  recommendActionBackstop: z.boolean().optional(),
+  /**
+   * How many times one turn may go on while it is making progress — each
+   * pass making calls it has not made before — when it has not answered
+   * yet or ended on a promise (Chris, 2026-09-29: "if we are making real
+   * progress maybe we need higher retry limits"). A pass that repeats
+   * itself or makes no call ends it whatever this says. Default 6.
+   */
+  maxContinuations: z.number().int().min(0).max(20).optional(),
+  /**
+   * Action kinds this agent earns trust for on its OWN ledger. A proposal
+   * of a listed kind keys the autonomy ladder on `<kind>.<agent-slug>`
+   * (`wiki.write_page.wiki-researcher`) instead of the shared kind, so a
+   * trust rule, the rung and the alignment evidence can be this agent's
+   * alone while every other agent keeps the kind's rule. Honoured by the
+   * actions that carry a `by` field — `wiki.write_page` today; the tool
+   * fills it from the agent, never from the model. Optional rather than
+   * defaulted so agents applied before this exist stay unchanged.
+   */
+  ownLedger: z.array(z.string().min(1)).optional(),
+  /**
+   * This agent's grants deny list: actions it may not run on any route
+   * (chat, cards, missions, workflows that name it, MCP, browser runs).
+   * Adds to the workspace's `defaults.grants.deny`; it cannot allow back
+   * what that list denies. See docs/guides/permissions.md.
+   */
+  grants: GrantsSchema.optional(),
+});
+
 export const AgentManifestSchema = z.object({
   slug: SlugSchema,
   name: z.string(),
@@ -1335,162 +1532,7 @@ export const AgentManifestSchema = z.object({
    * nothing" — writing one for both would make the Bedrock default
    * unreachable for every agent that came through workspace YAML.
    */
-  harness: z.object({
-    runsOn: harnessTargetSchema.optional(),
-    /** Pre-rename spelling of `runsOn`. Read, normalised, and not re-emitted. */
-    provider: harnessTargetSchema.optional(),
-    interrupts: z.array(z.string()).default([]),
-    maxTokens: z.number().int().positive().optional(),
-    /**
-     * Stop one turn after this many steps. A step is a LangGraph graph step:
-     * one model call plus the tools it asked for is about two. The
-     * AWS-managed harness counts tool rounds instead and gets half.
-     *
-     * Optional rather than defaulted: an agent that says nothing keeps each
-     * provider's own backstop (deepagents' 10,000 steps, AgentCore's 12
-     * rounds). Set it to stop a loop sooner — see
-     * `services/agents/stepLimit.ts`.
-     */
-    maxSteps: z.number().int().positive().optional(),
-    /**
-     * How long one turn of this agent may run, in minutes (default: the
-     * deployment's `VOCION_TURN_DEADLINE_MS`, eight minutes). Walk 18: a QA
-     * review that opens a build's screenshots ran past eight and was stopped.
-     */
-    turnDeadlineMinutes: z.number().int().min(1).max(30).optional(),
-    /**
-     * How hard a turn works when the person leaves the gauge on Auto: quick,
-     * standard, deep, or auto (read from the request by a small model). Unset
-     * takes the workspace's `defaults.turnEffort`, then auto. See
-     * `services/agents/effort.ts` for what each level sets.
-     */
-    turnEffort: z.enum(['auto', 'quick', 'standard', 'deep']).optional(),
-    /**
-     * Which tools a turn carries in full; the rest wait behind tool search
-     * (ADR 0009, `services/agents/toolLoading.ts`). `history` (the default):
-     * what the agent used lately, its grants and the tools its prompt names.
-     * `core`: the core tier, every declared connector, grants, tools named in
-     * the prompt, skills or playbooks, and recent use, within a budget.
-     * `all`: nothing deferred. Unset takes the workspace's
-     * `defaults.toolLoading`, then `history`. Direct Anthropic only; any
-     * other provider loads every tool.
-     */
-    toolLoading: z.enum(['core', 'history', 'all']).optional(),
-    /**
-     * Move a level's two hard ceilings — wall clock (seconds) and spend
-     * (cents) — past which the turn answers with what it has. Unset takes
-     * `defaults.turnCeilings`, then the built-in envelopes.
-     */
-    turnCeilings: z.object({
-      quick: z.object({ seconds: z.number().int().positive().optional(), cents: z.number().int().positive().optional() }).optional(),
-      standard: z.object({ seconds: z.number().int().positive().optional(), cents: z.number().int().positive().optional() }).optional(),
-      deep: z.object({ seconds: z.number().int().positive().optional(), cents: z.number().int().positive().optional() }).optional(),
-    }).optional(),
-    /**
-     * Where this agent's teammates do their legwork when it consults them:
-     * `fast` (the default) runs them on the classifier model, `main` on this
-     * agent's own. See `services/agents/effort.ts`.
-     */
-    legworkModel: z.enum(['fast', 'main']).optional(),
-    /**
-     * Whether the calls that read tool results think: `off` (the default) keeps
-     * extended thinking for the turn's opening call, `agent` thinks on every
-     * call as before. See `services/agents/effort.ts`.
-     */
-    legworkThinking: z.enum(['off', 'agent']).optional(),
-    excludeTools: z.array(z.string()).default([]),
-    /**
-     * Granted-only tools this agent receives. Some built-ins (the discovery
-     * lane: classify_call, match_meetings, …) exist only for agents that name
-     * them here — the inverse of excludeTools, for tools too powerful to be
-     * default-on.
-     */
-    grantTools: z.array(z.string()).default([]),
-    model: z.string().optional(),
-    /**
-     * The voice this agent speaks in when it narrates (a voice id from the
-     * workspace's voice connector). Absent, the connector's first voice.
-     */
-    voiceId: z.string().regex(/^[\w-]{1,64}$/, 'voiceId must be a voice id').optional(),
-    /** The seat's speaking pace for narrations, 1 = the voice's own; ElevenLabs takes 0.7–1.2. */
-    voiceSpeed: z.number().min(0.7).max(1.2).optional(),
-    /**
-     * How hard the model thinks: low, medium, high, max. An external worker
-     * passes it to its model (`seatModelPolicy` puts it on the contract's
-     * `model_policy`); without this key the applier dropped it silently.
-     */
-    effort: z.enum(['low', 'medium', 'high', 'max']).optional(),
-    /**
-     * Which engine an external worker runs this seat's engineering pass on:
-     * `claude-cli` (headless Claude Code, the runner's default) or `openhands`
-     * (the OpenHands Software Agent SDK). `seatEngine` puts it on the
-     * contract's `engine`; the runner's guard hooks, checks, budget and cost
-     * reporting hold for every engine. Absent: the runner's default, and the
-     * contract carries no `engine` at all.
-     */
-    engine: z.enum(['claude-cli', 'openhands']).optional(),
-    /**
-     * The engine's own model id, when it differs from `model` (openhands takes
-     * a LiteLLM id: `anthropic/<model>` or `bedrock/<inference profile id>`).
-     * Absent: the engine derives it from `model`.
-     */
-    engineModel: z.string().min(1).optional(),
-    /**
-     * What dynamic routing may pick from (ADR 0006), see `RouteModelSchema`.
-     * A factory seat lists engines and their models; any other agent lists
-     * chat models (and inherits `defaults.routeModels` when it lists none).
-     * Only read when a Jev (TypeSafe) API key is configured; Jev picks one
-     * entry and an effort, inside the installation's fences. Absent: the
-     * agent's own model is the one candidate, and Jev picks the effort only.
-     */
-    routeModels: RouteModelsSchema.optional(),
-    modelProvider: z.enum(['anthropic', 'openai', 'bedrock']).optional(),
-    /**
-     * Ask the vendor to cache this agent's prompt prefix, or forbid it.
-     *
-     * On by default for Anthropic and Bedrock, so an author writes this only
-     * to say `false` — an agent whose system prompt or mounted files must not
-     * sit in a vendor's cache for the five minutes the TTL lasts. Setting it
-     * here beats the caller, because the person who wrote the agent is the one
-     * who knows what its prompt carries.
-     *
-     * Optional rather than defaulted so the stored row keeps saying nothing
-     * when the author said nothing: `VOCION_PROMPT_CACHE=0` and the process
-     * default both have to stay reachable, and a written-in `true` would make
-     * the kill switch look like it had been overruled per agent. See
-     * `libs/llm/promptCache.ts` for what caching buys and what silently will
-     * not cache.
-     */
-    promptCache: z.boolean().optional(),
-    /**
-     * Structural guarantee for A2UI action cards: when true and a turn ends
-     * with ZERO recommend_action calls, the runtime runs a small follow-up
-     * pass over the finished answer that emits the cards the agent's rules
-     * require. Exists because prompt compliance alone proved unreliable —
-     * long tool outputs (e.g. the daily brief) anchor the model into prose
-     * mode and it stops calling the tool (observed 3→0 card regression).
-     */
-    recommendActionBackstop: z.boolean().optional(),
-    /**
-     * How many times one turn may go on while it is making progress — each
-     * pass making calls it has not made before — when it has not answered
-     * yet or ended on a promise (Chris, 2026-09-29: "if we are making real
-     * progress maybe we need higher retry limits"). A pass that repeats
-     * itself or makes no call ends it whatever this says. Default 6.
-     */
-    maxContinuations: z.number().int().min(0).max(20).optional(),
-    /**
-     * Action kinds this agent earns trust for on its OWN ledger. A proposal
-     * of a listed kind keys the autonomy ladder on `<kind>.<agent-slug>`
-     * (`wiki.write_page.wiki-researcher`) instead of the shared kind, so a
-     * trust rule, the rung and the alignment evidence can be this agent's
-     * alone while every other agent keeps the kind's rule. Honoured by the
-     * actions that carry a `by` field — `wiki.write_page` today; the tool
-     * fills it from the agent, never from the model. Optional rather than
-     * defaulted so agents applied before this exist stay unchanged.
-     */
-    ownLedger: z.array(z.string().min(1)).optional(),
-  }).partial().transform(normalizeHarnessBlock).default({}),
+  harness: HarnessBlockSchema.partial().transform(normalizeHarnessBlock).default({}),
 }).refine(
   v => !!(v.systemPromptFile || v.systemPrompt),
   { message: 'agent must have either systemPromptFile or inline systemPrompt' },

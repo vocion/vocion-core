@@ -143,6 +143,20 @@ export type LoopResult
     | { status: 'stopped'; summary: string };
 
 /**
+ * The ending of a run whose browser refused a site of a denied service (`refuseDeniedSite` in
+ * `browserEngine.ts`), or null while nothing was refused. Checked before every model call, so a
+ * denial stops the run before more is spent, and the run ends failed with the reason on it rather
+ * than letting the model try another way in.
+ * @param s - The run's browser.
+ */
+export function deniedEnding(s: Pick<Session, 'denial'>): LoopResult | null {
+  if (!s.denial) {
+    return null;
+  }
+  return { status: 'failed', summary: s.denial, result: null, error: s.denial };
+}
+
+/**
  * The loop's tools, as plain JSON Schema definitions for `bindTools`: the model is only ever asked
  * to call one, and the loop reads the call itself, so there is nothing for LangChain's `tool()` to
  * run. Plain data also keeps the type-checker out of a dozen zod inferences (CI's type check sits
@@ -342,6 +356,10 @@ export async function runBrowserLoop(model: BaseChatModel, s: Session, input: Lo
   for (let n = 0; n < budget; n += 1) {
     if (hooks.stopped()) {
       return { status: 'stopped', summary: 'Stopped by the person.' };
+    }
+    const denied = deniedEnding(s);
+    if (denied) {
+      return denied;
     }
     if (s.page.isClosed()) {
       throw new BrowserLostError();

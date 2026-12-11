@@ -22,11 +22,13 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { ZodError } from 'zod';
 import { decideExecution } from '@/libs/actions/autoAccept';
 import { decidedByMachine } from '@/libs/actions/decider';
+import { denialMessage } from '@/libs/actions/denyMatch';
 import { failedAttemptsOf, failureRecovery, mayTryAgainAutomatically, withFailedAttempt } from '@/libs/actions/failureRecovery';
 import { isManualAction } from '@/libs/actions/manual';
 import { isNeverAuto, personDecidesEveryRun } from '@/libs/actions/neverAuto';
 import { policyKeyForRun } from '@/libs/actions/policyKey';
 import { getAction } from '@/libs/actions/registry';
+import { sourceSlugOf } from '@/libs/actions/sourceSlug';
 import { isStaleError } from '@/libs/actions/stale';
 import { db } from '@/libs/DB';
 import { actionRunSchema, projectSchema } from '@/models/Schema';
@@ -34,6 +36,7 @@ import { agentSlugFromPrincipal } from '@/services/adoption/attribution';
 import { AuthzDeniedError, enforce } from '@/services/authz';
 import { withWorkProject, workProjectId } from '@/services/connect/connectionScope';
 import { assertOutboundAllowed } from '@/services/crm/outboundPolicy';
+import { denialFor } from '@/services/grants/denyLists';
 import { getCredentialsForSource } from '@/services/SourceCredentialService';
 import { assertWorkspaceRunning } from '@/services/workspacePause';
 
@@ -245,25 +248,6 @@ export type ActionOrigin = {
  * @param proposal - The envelope as `proposalForStorage` shaped it.
  * @param origin - Where it was made.
  */
-/**
- * The source whose vault credentials a run of `action` with `input` needs:
- * the action's per-input answer (`sourceSlugFor`) when it gives one, else its
- * fixed `sourceSlug`, else null. The one reader, so the run row, execute and
- * undo agree on which credential a run spends.
- * @param action - The registered action.
- * @param input - The run's input, as parsed or as stored.
- */
-export function sourceSlugOf(action: Action, input: Record<string, unknown> | null | undefined): string | null {
-  try {
-    const perInput = action.sourceSlugFor?.(input ?? {});
-    if (typeof perInput === 'string' && perInput.trim()) {
-      return perInput;
-    }
-  } catch {
-    // A hook that throws on an input it did not expect falls back to the fixed slug.
-  }
-  return action.sourceSlug ?? null;
-}
 
 /**
  * The stored proposal marked as approved by the end user's tap (`ActionOrigin.approvedByTap`),
@@ -557,16 +541,21 @@ async function proposeActionInTurn(input: {
   // pending row and calls the action's `onProposed`, which can touch a domain
   // record — deciding permission after that would let an ungranted caller
   // rewrite what a reviewer is about to decide on.
+  //
+  // The grants deny list is read with the parsed input, so an entry naming
+  // one kind of change (`org.change.hire_agent`) or one MCP server refuses
+  // that filing before it becomes a card (`libs/actions/denyList.ts`).
+  const denied = await denialFor(input.orgId, action, parsed as Record<string, unknown>, actingAgentForProposal(input.principal, input.proposal?.agentSlug));
   let decision;
   try {
     decision = enforce(
       input.principal,
-      { kind: 'action', action: action.grant, external: action.external, approvalRequired: action.approvalRequired, scope: { orgId: input.orgId } },
+      { kind: 'action', action: action.grant, external: action.external, approvalRequired: action.approvalRequired, scope: { orgId: input.orgId }, denied },
       'mutate',
     );
   } catch (e) {
     if (e instanceof AuthzDeniedError) {
-      throw new ActionError('FORBIDDEN', `Not allowed to run ${action.id}: ${e.decision.reason}`);
+      throw new ActionError('FORBIDDEN', e.decision.denied ? denialMessage(action.id, e.decision.denied) : `Not allowed to run ${action.id}: ${e.decision.reason}`);
     }
     throw e;
   }
@@ -1016,9 +1005,11 @@ export async function willExecuteOnItsOwn(opts: { orgId: string; actionId: strin
   if (!action || !parsed?.success) {
     return false;
   }
+  // A denied action never runs on its own: proposing it is refused too.
+  const denied = await denialFor(opts.orgId, action, parsed.data as Record<string, unknown>, actingAgentForProposal(opts.principal, undefined));
   let decision;
   try {
-    decision = enforce(opts.principal, { kind: 'action', action: action.grant, external: action.external, approvalRequired: action.approvalRequired, scope: { orgId: opts.orgId } }, 'mutate');
+    decision = enforce(opts.principal, { kind: 'action', action: action.grant, external: action.external, approvalRequired: action.approvalRequired, scope: { orgId: opts.orgId }, denied }, 'mutate');
   } catch {
     return false;
   }
@@ -1148,6 +1139,10 @@ async function executeActionInScope(
   if (run.status !== 'pending' && run.status !== 'approved' && run.status !== 'failed') {
     throw new ActionError('INVALID_STATE', `action_run ${runId} is ${run.status} — already decided, cannot execute`);
   }
+  // THE GRANTS DENY LIST, read again at the decision: a run filed before an
+  // entry was added is refused when it is approved, and the run stays where
+  // it was, with the reason (`libs/actions/denyList.ts`).
+  await refuseWhenDenied(orgId, action, run.input, actingAgentForRun(run));
 
   // Stamped at the decision, not at completion: even a failed execution
   // was still approved by this person at this moment.
@@ -1560,6 +1555,9 @@ async function undoActionInScope(runId: number, orgId: string, opts: { by: strin
   if (action.canUndo && !action.canUndo(run.result ?? {})) {
     throw new ActionError('NOT_REVERSIBLE', `This ${action.name.toLowerCase()} run cannot be undone — what it did cannot be taken back.`);
   }
+  // Undo runs the action again, backwards, so a deny added since it ran
+  // refuses the undo too (`libs/actions/denyList.ts`).
+  await refuseWhenDenied(orgId, action, run.input, actingAgentForRun(run));
   const undoSource = sourceSlugOf(action, run.input);
   const credentials = undoSource ? await getCredentialsForSource(orgId, undoSource) : undefined;
   const wasAuto = run.approvedByAgent === true;
@@ -1684,6 +1682,46 @@ async function trackSelfUpdateUndone(opts: {
  */
 function agentSlugFromInvoker(invokedBy: string | null | undefined): string | undefined {
   return invokedBy?.startsWith('agent:') ? invokedBy.slice(6) : undefined;
+}
+
+/**
+ * The agent whose grants deny list applies to a proposal: the agent principal
+ * itself (`agent:<slug>`), else the agent a person's ask went through
+ * (`proposal.agentSlug`), else none, and then only the workspace's list
+ * applies (an API token, a person, a workflow with no agent).
+ * @param principal - Who proposes.
+ * @param proposalAgentSlug - The proposal envelope's agent, when it names one.
+ */
+function actingAgentForProposal(principal: Principal, proposalAgentSlug: string | undefined): string | null {
+  const fromPrincipal = principal.kind === 'agent' ? agentSlugFromPrincipal(principal.id) : null;
+  return fromPrincipal ?? proposalAgentSlug ?? null;
+}
+
+/**
+ * The agent whose grants deny list applies to a stored run when it is
+ * approved or undone: the agent that invoked it, else the agent its proposal
+ * names (a person's ask through an agent, a workflow step run for one).
+ * @param run - The stored run.
+ * @param run.invokedBy - Who invoked it.
+ * @param run.proposal - Its stored proposal envelope.
+ */
+function actingAgentForRun(run: { invokedBy: string | null; proposal: unknown }): string | null {
+  const fromProposal = (run.proposal as { agentSlug?: unknown } | null | undefined)?.agentSlug;
+  return agentSlugFromInvoker(run.invokedBy) ?? (typeof fromProposal === 'string' && fromProposal ? fromProposal : null);
+}
+
+/**
+ * Refuse a run a grants deny list names, with the entry and the list it is on.
+ * @param orgId - The workspace.
+ * @param action - The registered action.
+ * @param input - The run's input.
+ * @param agentSlug - The acting agent, or null when none acts.
+ */
+async function refuseWhenDenied(orgId: string, action: Action, input: Record<string, unknown> | null, agentSlug: string | null): Promise<void> {
+  const match = await denialFor(orgId, action, input, agentSlug);
+  if (match) {
+    throw new ActionError('FORBIDDEN', denialMessage(action.id, match));
+  }
 }
 
 /**

@@ -678,3 +678,59 @@ describe('writeRequestFromConversation on the workspace\'s own model', () => {
     expect(spend.chargeModelCall).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * Put entries on the conversation's agent's list and the workspace's.
+ * @param lists - The two lists.
+ * @param lists.agent - The agent's `harness.grants.deny`.
+ * @param lists.workspace - The workspace's `defaults.grants.deny`.
+ */
+async function setDeny(lists: { agent?: string[]; workspace?: string[] }): Promise<void> {
+  await db.update(agentSchema).set({ harnessConfig: { grants: { deny: lists.agent ?? [] } } }).where(eq(agentSchema.orgId, ORG));
+  await db.update(projectSchema).set({ grantsDeny: lists.workspace ?? null }).where(eq(projectSchema.id, ORG));
+}
+
+describe('talkToAPerson with a grants deny list', () => {
+  afterEach(async () => {
+    await db.update(agentSchema).set({ harnessConfig: {} }).where(eq(agentSchema.orgId, ORG));
+    await db.update(projectSchema).set({ grantsDeny: null }).where(eq(projectSchema.id, ORG));
+  });
+
+  it('refuses a tap when the card\'s agent denies the action, with the sentence, before writing or running anything', async () => {
+    await setDeny({ agent: [ACTION_ID] });
+    const conversationId = await seedConversation();
+    const writer = scriptedWriter({ ok: true, input: written });
+    const refused = await talkToAPerson(tapOf(conversationId), writer).catch((error: unknown) => error);
+
+    expect(refused).toBeInstanceOf(WorkspaceCardError);
+    expect(refused).toMatchObject({ code: 'FORBIDDEN' });
+    expect((refused as Error).message).toContain(`Not allowed to run ${ACTION_ID}`);
+    expect((refused as Error).message).toContain(`"${ACTION_ID}" is on the deny list of the agent support-lead`);
+    expect(writer.writeRequest).not.toHaveBeenCalled();
+    expect(executed).toHaveLength(0);
+    expect(await db.select().from(actionRunSchema)).toHaveLength(0);
+  });
+
+  it('refuses a tap when the workspace denies the action\'s grant word, naming the workspace list', async () => {
+    await setDeny({ workspace: ['test_person'] });
+    const conversationId = await seedConversation();
+    const writer = scriptedWriter({ ok: true, input: written });
+    const refused = await talkToAPerson(tapOf(conversationId), writer).catch((error: unknown) => error);
+
+    expect(refused).toMatchObject({ code: 'FORBIDDEN' });
+    expect((refused as Error).message).toContain('"test_person" is on the workspace\'s deny list');
+    expect(writer.writeRequest).not.toHaveBeenCalled();
+  });
+
+  it('still runs the tap when the list names some other action', async () => {
+    await setDeny({ agent: ['gmail.send'], workspace: ['hubspot'] });
+    const conversationId = await seedConversation();
+    const writer = scriptedWriter({ ok: true, input: written });
+
+    const done = await talkToAPerson(tapOf(conversationId), writer);
+
+    expect(done).toMatchObject({ outcome: 'created', actionId: ACTION_ID });
+    expect(writer.writeRequest).toHaveBeenCalledTimes(1);
+    expect(await db.select().from(actionRunSchema)).toHaveLength(1);
+  });
+});

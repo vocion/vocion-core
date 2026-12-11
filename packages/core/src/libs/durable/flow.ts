@@ -89,13 +89,22 @@ export const FlowSchema = z.object({
    * transition the step's `mark` (else its stage) names.
    */
   status_record: z.string().optional(),
+  /**
+   * The agent this flow works for (a slug, or a template such as
+   * `{{input.agent}}`). Its `do` steps then run as that agent, so the agent's
+   * grants deny list applies to them and their proposals are credited to it
+   * (`agent:<slug>`). Without one they run as `agent:workflow` and only the
+   * workspace's deny list applies (`libs/actions/denyList.ts`).
+   */
+  agent: z.string().min(1).optional(),
   steps: z.array(Step),
 });
 export type Flow = z.infer<typeof FlowSchema>;
 
 /** What a flow does in the world, injected in tests. */
 export type FlowEffects = {
-  runAction: (orgId: string, actionId: string, input: Record<string, Value>, invokedBy: string) => Promise<{ status: string; result: Record<string, Value> | null; error: string | null }>;
+  /** `agentSlug` is the agent the flow works for (`Flow.agent`), null when it names none. */
+  runAction: (orgId: string, actionId: string, input: Record<string, Value>, invokedBy: string, agentSlug: string | null) => Promise<{ status: string; result: Record<string, Value> | null; error: string | null }>;
   /** Write a record's own status for a transition (`services/objects/statusField.markStatus`). */
   markRecord?: (orgId: string, recordId: number, transition: string, line: string) => Promise<void>;
 };
@@ -280,7 +289,8 @@ class Runner {
     if ('do' in st) {
       const input = compact(fill(st.input ?? {}, this.scope)) as Record<string, Value>;
       const by = st.by ? String(fill(st.by, this.scope)) : `workflow:${this.flow.name}`;
-      const out = await this.ctx.step(this.name('do'), () => this.effects.runAction(this.orgId, st.do, input, by));
+      const agentSlug = flowAgentSlug(this.flow, this.scope);
+      const out = await this.ctx.step(this.name('do'), () => this.effects.runAction(this.orgId, st.do, input, by, agentSlug));
       if (st.as) {
         this.scope.vars[st.as] = out;
       }
@@ -391,18 +401,41 @@ export async function runFlow(ctx: DurableContext, run: FlowRunInput, effects: F
   return { stage: signal && typeof signal === 'object' ? signal.end : 'done' };
 }
 
-/** Actions run through ActionService and its trust ladder, as the flow's own principal. */
+/**
+ * The agent a flow works for, its template filled from the run's scope; null
+ * when the flow names none or its template fills to nothing a slug can be.
+ * @param flow - The flow.
+ * @param scope - The run's input and variables.
+ */
+function flowAgentSlug(flow: Flow, scope: Scope): string | null {
+  if (!flow.agent) {
+    return null;
+  }
+  const filled = String(fill(flow.agent, scope) ?? '').trim();
+  return /^[\w-]+$/.test(filled) ? filled : null;
+}
+
+/**
+ * Actions run through ActionService and its trust ladder. A flow that names
+ * its agent runs as that agent (`agent:<slug>`), so the agent's deny list
+ * applies and its proposals are credited to it; one that names none runs as
+ * `agent:workflow`. Both keep the flow's own autonomy and grants: only who
+ * acts changes, never what a flow may do on its own.
+ */
 export const productionFlowEffects: FlowEffects = {
-  async runAction(orgId, actionId, input, invokedBy) {
+  async runAction(orgId, actionId, input, invokedBy, agentSlug) {
     const { proposeAction } = await import('@/services/ActionService');
     try {
       const res = await proposeAction({
         orgId,
         actionId,
         input,
-        principal: { kind: 'agent', id: 'agent:workflow', scope: { orgId }, grants: ['*'], autonomy: 5 },
+        principal: { kind: 'agent', id: agentSlug ? `agent:${agentSlug}` : 'agent:workflow', scope: { orgId }, grants: ['*'], autonomy: 5 },
         invokedBy,
         internal: true,
+        // Named on the run, so approving or undoing it later reads the same
+        // agent's deny list (`ActionService` reads `proposal.agentSlug`).
+        ...(agentSlug ? { proposal: { agentSlug, suggestedDecision: null, suggestedDecisionReason: null } } : {}),
       }) as { status: string; result?: Record<string, Value> | null; error?: string | null };
       return { status: res.status, result: (res.result ?? null) as Record<string, Value> | null, error: res.error ?? null };
     } catch (err) {

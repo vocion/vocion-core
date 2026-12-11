@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util';
 import { eq, or } from 'drizzle-orm';
 import { db } from '@/libs/DB';
 import { applyWorkspace, getWorkspacePath, loadWorkspace, WorkspaceTemplateError, WorkspaceValidationError } from '@/libs/workspace';
+import { deniedReportLines } from '@/libs/workspace/grantsCheck';
 import { projectSchema } from '@/models/Schema';
 import 'dotenv/config';
 
@@ -108,6 +109,12 @@ async function main(): Promise<void> {
     // Wiki pages a person edited in the app since the last seed — left alone; the warnings name them.
     const kept = counts.kept === undefined ? '' : `  kept(human-edited)=${counts.kept}`;
     console.log(`  ${kind.padEnd(12)} created=${counts.created}  updated=${counts.updated}  unchanged=${counts.unchanged}${unknown}${kept}`);
+  }
+
+  // What each agent ends up blocked from, and which entry blocks it.
+  const denied = deniedReportLines(loaded.manifest, loaded.agents);
+  if (denied.length > 0) {
+    console.log(`\n${denied.join('\n')}`);
   }
 
   if (result.warnings.length > 0) {

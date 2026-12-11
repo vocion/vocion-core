@@ -1,7 +1,7 @@
 import { getAction } from '@/libs/actions/registry';
+import { sourceSlugOf } from '@/libs/actions/sourceSlug';
 import { explainPermissionError } from '@/libs/connect/permissionError';
 import { providerFor } from '@/libs/connect/registry';
-import { sourceSlugOf } from '@/services/ActionService';
 import { getCredentialsForSource } from '@/services/SourceCredentialService';
 
 /**

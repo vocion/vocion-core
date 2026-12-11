@@ -458,6 +458,14 @@ export const projectSchema = pgTable(
      */
     learningEagerness: integer('learning_eagerness'),
     /**
+     * The workspace's grants deny list (migration 0239), authored as
+     * `defaults.grants.deny` in workspace.yaml and replaced on every apply:
+     * entries naming actions no agent, workflow, MCP call, API token or person
+     * in this workspace may run (`libs/actions/denyList.ts`). NULL denies
+     * nothing, which is every workspace that writes no `grants`.
+     */
+    grantsDeny: jsonb('grants_deny').$type<string[]>(),
+    /**
      * Which decisions this workspace lets Jev make (ADR 0007), authored as
      * `defaults.jev` in workspace.yaml: `{ duplicateCheck: true }`. A use runs
      * only when it is on here and a Jev key resolves; NULL is none.
@@ -1152,6 +1160,12 @@ export const agentSchema = pgTable(
       legworkModel?: 'fast' | 'main';
       /** Whether calls that read tool results think: off (default) or as the agent always does (`services/agents/effort.ts`). */
       legworkThinking?: 'off' | 'agent';
+      /**
+       * This agent's grants deny list, authored as `harness.grants.deny`:
+       * actions it may not run on any route, on top of the workspace's own
+       * list (`libs/actions/denyList.ts`). Absent denies nothing.
+       */
+      grants?: { deny?: string[] };
     }>().default({}).notNull(),
     /**
      * agentcore provider only: ARN of the provisioned AgentCore harness.

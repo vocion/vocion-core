@@ -700,7 +700,7 @@ export type Action<S extends z.ZodType = z.ZodType> = {
    * the input, and there may be several REST sources in a workspace. Read
    * wherever `sourceSlug` is (the run row, execute, undo) and wins over it
    * when it returns a slug; `undefined` falls back to `sourceSlug`.
-   * `ActionService.sourceSlugOf` is the one reader.
+   * `sourceSlugOf` (`libs/actions/sourceSlug.ts`) is the one reader.
    */
   sourceSlugFor?: (input: z.infer<S>) => string | undefined;
   /**
@@ -740,6 +740,23 @@ export type Action<S extends z.ZodType = z.ZodType> = {
    * stable string for the same input; `libs/actions/policyKey.ts` applies it.
    */
   policyKeyFor?: (input: z.infer<S>) => string;
+  /**
+   * Every key `policyKeyFor` can return, for an action whose keys are a fixed
+   * list (`org.change` → `org.change.hire_agent`, `org.change.retire_agent` …).
+   * A grants deny entry may name one, and workspace apply accepts only the
+   * keys listed here (`libs/actions/denyList.ts`). Leave it out when the key
+   * depends on workspace data, such as a source slug or a type slug.
+   */
+  policyKeys?: readonly string[];
+  /**
+   * The ids of other registered actions this one runs inside itself for this
+   * input: `org.change` runs `team.hire_agent` for a hire. The grants deny
+   * check covers them before this action runs or is undone, so denying the
+   * inner action blocks the outer one too (`libs/actions/denyList.ts`). An
+   * action that calls another action's `execute` or `undo` must list it here;
+   * the guard test `actionExecuteGuard.test.ts` keeps that list short.
+   */
+  innerActionIds?: (input: z.infer<S>) => readonly string[];
   /**
    * Whether a rule on THIS action's bare id governs a derived key that has
    * no rule of its own. Opt-in, because the two families want opposite

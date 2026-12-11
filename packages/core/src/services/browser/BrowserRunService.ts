@@ -41,10 +41,12 @@ import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import process from 'node:process';
 import { and, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { deniedBrowserStart, deniedBrowserStartSentence } from '@/libs/actions/browserSites';
 import { asRootRun } from '@/libs/agents/rootRun';
 import { BROWSER_RUN_LIMITS, browserRunLabel, isLive, SECRET_MASK } from '@/libs/browser/run';
 import { db } from '@/libs/DB';
 import { browserRunSchema } from '@/models/Schema';
+import { loadDenyLists } from '@/services/grants/denyLists';
 import { wroteAfterApproval } from './approvalEvidence';
 import { claim, closeBrowserSession, existingSession, openBrowserSession, openWithSignIn, releaseBrowserSession, saveBrowser, screenshot, sessionKeyOf } from './browserEngine';
 import { isStale, STALE_MS, toView } from './runReads';
@@ -218,10 +220,27 @@ export type CreateBrowserRun = {
 };
 
 /**
+ * Refuse a browser run when `browser` is on the workspace's deny list or the acting agent's. Checked
+ * where a run is filed and where a suggested one is started, before a row is written, a run is
+ * claimed or a browser opens, so nothing is spent. A run with no agent answers to the workspace's
+ * list only. The lists are read from the database, and a read that fails throws: a check that cannot
+ * read its lists must not let the run start.
+ * @param orgId - The workspace.
+ * @param agentSlug - The agent the run is for, or null when none.
+ */
+async function refuseIfBrowserDenied(orgId: string, agentSlug: string | null): Promise<void> {
+  const match = deniedBrowserStart(await loadDenyLists(orgId, agentSlug));
+  if (match) {
+    throw new BrowserRunError(deniedBrowserStartSentence(match));
+  }
+}
+
+/**
  * File a run, and start it when the person asked for it.
  * @param input - The run.
  */
 export async function createBrowserRun(input: CreateBrowserRun): Promise<BrowserRunView> {
+  await refuseIfBrowserDenied(input.orgId, input.agentSlug ?? null);
   if (input.start && !input.routineRunId) {
     const busy = await liveRunFor(input.orgId, input.userId);
     if (busy) {
@@ -279,6 +298,7 @@ export async function startBrowserRun(orgId: string, userId: string, id: number)
   if (row.status !== 'proposed') {
     throw new BrowserRunError(`${browserRunLabel(id)} is ${row.status}, not waiting to start.`);
   }
+  await refuseIfBrowserDenied(orgId, row.agentSlug ?? null);
   const busy = await liveRunFor(orgId, userId);
   if (busy) {
     throw new BrowserRunBusyError(busy.id, busy.task);
@@ -535,10 +555,15 @@ async function drive(row: Row, l: Live, continuing: boolean, resume: Resume | nu
   // A kept sign-in goes into the browser before the first step. A run picked up after a restart
   // already has its own browser back from its checkpoint, which is newer.
   const kept = l.keptSignIn && !resume ? await openKeptSignInFor(row.orgId, l.keptSignIn) : null;
-  const session = kept ? await openWithSignIn(l.key, kept.state) : await openBrowserSession(l.key, {}, resume?.browser ?? null);
+  // Read for this run, also for one picked up after a restart: an entry added meanwhile applies.
+  const deny = await loadDenyLists(row.orgId, row.agentSlug ?? null);
+  const session = kept ? await openWithSignIn(l.key, kept.state, {}, deny) : await openBrowserSession(l.key, {}, resume?.browser ?? null, deny);
   if (!claim(session)) {
     throw new Error('the browser is busy with another run');
   }
+  // A browser kept from an earlier run takes this run's lists, and forgets that run's refusal.
+  session.deny = deny;
+  session.denial = null;
   const { browserIsolation } = await import('./browserHost');
   const isolation = await browserIsolation();
   const step = async (s: Omit<BrowserStep, 'n' | 'at'>) => {

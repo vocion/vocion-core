@@ -211,6 +211,22 @@ function adoptInput(ctx: ActionContext, input: OrgChangeInput, change: Extract<O
   };
 }
 
+/**
+ * The actions a kind of change runs inside itself: a hire runs
+ * `team.hire_agent`, a rule runs `learning.adopt_rule`, and the other kinds
+ * write their change directly. Matches the switch in `execute` and `undo`.
+ * @param kind - The change's kind.
+ */
+function innerActionIdsFor(kind: OrgChange['kind']): readonly string[] {
+  if (kind === 'hire_agent') {
+    return [teamHireAgentAction.id];
+  }
+  if (kind === 'adopt_rule') {
+    return [learningAdoptRuleAction.id];
+  }
+  return [];
+}
+
 export const orgChangeAction: Action<typeof orgChangeInput> = {
   id: 'org.change',
   name: 'Change the team',
@@ -221,6 +237,13 @@ export const orgChangeAction: Action<typeof orgChangeInput> = {
   // Only core's review cites evidence: a model's card cannot invent it.
   internalInput: ['evidence'],
   policyKeyFor: input => `org.change.${input.change.kind}`,
+  // Each kind's key, so a grants deny entry can name one kind of change.
+  policyKeys: orgChangeSchema.options.map(option => `org.change.${option.shape.kind.value}`),
+  // A hire runs the hire action and a rule runs the adopt action, inside this
+  // one. Listed so the grants deny check covers them before the change runs
+  // or is undone (`libs/actions/denyList.ts`): denying `team.hire_agent`
+  // blocks a hire filed through the org review too.
+  innerActionIds: input => innerActionIdsFor(input.change.kind),
   // One rule on `org.change` covers every kind until a kind earns its own.
   parentRuleGoverns: true,
   dedupKeyFor: input => `org.change:${input.change.kind}:${orgChangeTarget(input.change)}`,

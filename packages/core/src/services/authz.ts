@@ -15,6 +15,7 @@
  * review service build on top of this — see firsthq/docs/platform-plan.md §4.
  */
 
+import type { DenyMatch } from '@/libs/actions/denyMatch';
 import type { AutonomyLevel } from '@/services/missions/autonomy';
 
 export type PrincipalKind = 'user' | 'agent';
@@ -39,9 +40,22 @@ export type Principal = {
 
 export type Resource
   = | { kind: 'document' | 'object' | 'context'; scope: Scope }
-    | { kind: 'action'; action: string; external?: boolean; approvalRequired?: boolean; scope?: Scope };
+    | {
+      kind: 'action';
+      action: string;
+      external?: boolean;
+      approvalRequired?: boolean;
+      scope?: Scope;
+      /**
+       * The grants deny entry that names this run, found by the caller
+       * (`services/grants/denyLists.ts`), or null when none does. A denied
+       * action is refused before any grant is read, so `*` cannot allow it.
+       */
+      denied?: DenyMatch | null;
+    };
 
-export type Decision = { allowed: boolean; gate: Gate; reason: string };
+/** `denied` carries the deny entry when that is why a mutation was refused. */
+export type Decision = { allowed: boolean; gate: Gate; reason: string; denied?: DenyMatch };
 
 /**
  * Role → default action grants. Both are unrestricted, which is what the four
@@ -182,6 +196,11 @@ export function authorize(principal: Principal, resource: Resource, mode: Mode):
   // mutate
   if (resource.kind !== 'action') {
     return { allowed: false, gate: 'none', reason: 'mutation-requires-action-resource' };
+  }
+  // A DENY ALWAYS WINS (`libs/actions/denyList.ts`): checked before the
+  // grant, so no role, token or `*` can allow back what a deny list names.
+  if (resource.denied) {
+    return { allowed: false, gate: 'none', reason: 'denied', denied: resource.denied };
   }
   if (!hasGrant(principal, resource.action)) {
     return { allowed: false, gate: 'none', reason: 'no-grant' };

@@ -32,9 +32,11 @@
 
 import type { Buffer } from 'node:buffer';
 import type { Browser, BrowserContext, CDPSession, Locator, Page } from 'playwright';
+import type { DenyLists } from '@/libs/actions/denyMatch';
 import type { SignInState } from '@/libs/browser/keptSignIn';
 import { Buffer as NodeBuffer } from 'node:buffer';
 import process from 'node:process';
+import { deniedSiteMatch, deniedSiteSentence } from '@/libs/actions/browserSites';
 import { mergeSignIn } from '@/libs/browser/keptSignIn';
 import { BROWSER_RUN_LIMITS } from '@/libs/browser/run';
 import { CURSOR_GLIDE_MS, DEMO_CHROME_SCRIPT } from '@/libs/media/demoChrome';
@@ -57,6 +59,18 @@ export type BrowserSession = {
   blocked: string[];
   idle: ReturnType<typeof setTimeout> | null;
   busy: boolean;
+  /**
+   * The grants deny lists of the run holding this browser (set by `BrowserRunService` when it
+   * opens or claims the browser for a run, replaced for the next run). A site of a denied service
+   * is not loaded while they are set (`refuseDeniedSite`). Null: nothing is denied.
+   */
+  deny: DenyLists | null;
+  /**
+   * The reason the browser refused a denied site during this run, set once. The run loop reads it
+   * and ends the run with this sentence (`deniedEnding` in `browserLoop.ts`), so a refusal is never
+   * a silent abort the model could route around.
+   */
+  denial: string | null;
 };
 
 /** What a session needs from outside, so a test can stand in for Chrome. */
@@ -113,6 +127,23 @@ export async function mayLoad(raw: string): Promise<boolean> {
   return v.ok;
 }
 
+/**
+ * Refuse a navigation to a site of a denied service, and keep the reason on the browser for the run
+ * loop to end the run with. Subresource requests are not refused: a permitted page may embed what it
+ * embeds, and only a page the browser goes to is a way to use the service. The first reason is kept.
+ * @param s - The browser.
+ * @param url - The address about to load.
+ */
+export function refuseDeniedSite(s: BrowserSession, url: string): string | null {
+  const match = deniedSiteMatch(url, s.deny);
+  if (!match) {
+    return null;
+  }
+  const sentence = deniedSiteSentence(url, match);
+  s.denial ??= sentence;
+  return sentence;
+}
+
 async function startScreencast(s: BrowserSession): Promise<void> {
   try {
     await s.cdp?.detach().catch(() => {});
@@ -165,8 +196,9 @@ function touch(s: BrowserSession): void {
  * @param key - `personKey(orgId, userId)`.
  * @param deps - Chrome.
  * @param restore - A saved browser to open from: its cookies, site storage and page.
+ * @param deny - The run's deny lists, set before the saved page loads so a restored page on a denied site is refused too.
  */
-export async function openBrowserSession(key: string, deps: Partial<EngineDeps> = {}, restore?: SavedBrowser | null): Promise<BrowserSession> {
+export async function openBrowserSession(key: string, deps: Partial<EngineDeps> = {}, restore?: SavedBrowser | null, deny: DenyLists | null = null): Promise<BrowserSession> {
   const existing = sessions.get(key);
   if (existing && !existing.page.isClosed()) {
     touch(existing);
@@ -176,12 +208,15 @@ export async function openBrowserSession(key: string, deps: Partial<EngineDeps> 
   const browser = await d.browser();
   const context = await browser.newContext({ viewport: BROWSER_VIEWPORT, deviceScaleFactor: 1, locale: 'en-US', timezoneId: 'America/Los_Angeles', acceptDownloads: false, ...(restore ? { storageState: restore.storageState } : {}) });
   await context.addInitScript(DEMO_CHROME_SCRIPT);
-  const s: BrowserSession = { key, context, page: await context.newPage(), cdp: null, frame: null, frameSeq: 0, poll: null, blocked: [], idle: null, busy: false };
+  const s: BrowserSession = { key, context, page: await context.newPage(), cdp: null, frame: null, frameSeq: 0, poll: null, blocked: [], idle: null, busy: false, deny, denial: null };
   await context.route('**/*', async (route) => {
     const url = route.request().url();
     const practice = practiceResponse(url);
     if (practice) {
       return route.fulfill({ status: practice.status, contentType: practice.contentType, body: practice.body });
+    }
+    if (route.request().isNavigationRequest() && refuseDeniedSite(s, url)) {
+      return route.abort('blockedbyclient');
     }
     if (await mayLoad(url)) {
       return route.continue();
@@ -218,8 +253,9 @@ export async function openBrowserSession(key: string, deps: Partial<EngineDeps> 
  * @param key - `personKey(orgId, userId)`.
  * @param kept - The kept sign-in.
  * @param deps - Chrome.
+ * @param deny - The run's deny lists, handed to the browser that is opened.
  */
-export async function openWithSignIn(key: string, kept: SignInState, deps: Partial<EngineDeps> = {}): Promise<BrowserSession> {
+export async function openWithSignIn(key: string, kept: SignInState, deps: Partial<EngineDeps> = {}, deny: DenyLists | null = null): Promise<BrowserSession> {
   const existing = existingSession(key);
   if (existing?.busy) {
     return existing;
@@ -229,7 +265,7 @@ export async function openWithSignIn(key: string, kept: SignInState, deps: Parti
     await closeBrowserSession(key);
   }
   const merged = mergeSignIn(base?.storageState ?? { cookies: [], origins: [] }, kept);
-  return openBrowserSession(key, deps, { storageState: merged as SavedBrowser['storageState'], url: base?.url ?? 'about:blank' });
+  return openBrowserSession(key, deps, { storageState: merged as SavedBrowser['storageState'], url: base?.url ?? 'about:blank' }, deny);
 }
 
 /**
@@ -473,6 +509,10 @@ export async function act(s: BrowserSession, action:
   try {
     switch (action.kind) {
       case 'open': {
+        const refused = refuseDeniedSite(s, action.url);
+        if (refused) {
+          return { ok: false, detail: refused };
+        }
         if (!(await mayLoad(action.url))) {
           return { ok: false, detail: 'that address does not resolve to a public web page (it does not exist, or it is private), so the browser did not open it' };
         }

@@ -1,10 +1,17 @@
+import type { DenyLists } from './denyMatch';
 import type { Action } from './types';
+import { deniedOutright } from './denyMatch';
 
 /** Source scope is narrowed per request; a connector name is not a credential check. */
 export type ActionSourceScope = {
   connectorSources: readonly string[];
   sourceKinds?: Record<string, string>;
   allowedSourceSlugs?: readonly string[];
+  /**
+   * The grants deny lists the turn runs under (`libs/actions/denyMatch.ts`).
+   * An action they deny outright is not offered (`actionOffered`).
+   */
+  denyLists?: DenyLists;
 };
 
 /**
@@ -24,6 +31,18 @@ function sources(scope: ActionSourceScope): Array<{ slug: string; kind: string }
  */
 export function actionInSourceScope(action: Pick<Action, 'sourceKinds'>, scope: ActionSourceScope): boolean {
   return !action.sourceKinds?.length || sources(scope).some(source => action.sourceKinds!.includes(source.kind));
+}
+
+/**
+ * Whether a turn offers this action as a card and lists it under ACTIONS: in
+ * reach of its sources, and not denied outright by a grants deny list. An
+ * entry naming one input only (a kind of change, an MCP server) leaves the
+ * action offered; ActionService refuses that input when it is proposed.
+ * @param action - The registered action.
+ * @param scope - The turn's sources and deny lists.
+ */
+export function actionOffered(action: Pick<Action, 'id' | 'aliases' | 'grant' | 'sourceKinds'>, scope: ActionSourceScope): boolean {
+  return actionInSourceScope(action, scope) && !deniedOutright(action, scope.denyLists);
 }
 
 /**

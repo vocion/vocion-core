@@ -132,4 +132,23 @@ describe('a dry-run with no database', () => {
     ]);
     expect(result.counts.sources).toEqual({ created: 0, updated: 0, unchanged: 0 });
   });
+
+  it('a workspace with a grants deny list dry-runs with zero errors; an entry that names nothing never reaches the apply', async () => {
+    const withList = writeFixture({
+      'workspace.yaml': `version: 1\norgId: ${ORG}\nname: Offline growth\naccountableUser: owner@northwind.example\nplugins: [growth-loop]\ndefaults:\n  grants:\n    deny: [gmail.send, browser]\n`,
+    });
+    dirs.push(withList);
+
+    const result = await applyWorkspace(loadWorkspace(withList), { dryRun: true, orgId: ORG });
+
+    expect(result.errors).toEqual([]);
+    expect(result.database.reachable).toBe(false);
+
+    const misspelled = writeFixture({
+      'workspace.yaml': `version: 1\norgId: ${ORG}\nname: Offline growth\naccountableUser: owner@northwind.example\nplugins: [growth-loop]\ndefaults:\n  grants:\n    deny: [gmial]\n`,
+    });
+    dirs.push(misspelled);
+
+    expect(() => loadWorkspace(misspelled)).toThrow(/"gmial"/);
+  });
 });
