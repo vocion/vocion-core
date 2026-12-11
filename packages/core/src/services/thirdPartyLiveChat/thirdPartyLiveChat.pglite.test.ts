@@ -271,6 +271,26 @@ describe('startThirdPartyLiveChat', () => {
     expect(fake.sentTo(CONVERSATIONS)).toHaveLength(3);
   });
 
+  it('never hands one person another person\'s open chat or their idempotency key, in a conversation or over REST', async () => {
+    const orgId = await workspace();
+    const fake = zendesk();
+    const other = { id: 'golfer-other', name: 'Sam Ortiz' };
+    const mine = await startThirdPartyLiveChat({ orgId, caller: CALLER, idempotencyKey: 'shared-key', message: FIRST_MESSAGE }, deps(fake));
+    const mineInConversation = await startThirdPartyLiveChat({ orgId, caller: CALLER, idempotencyKey: 'mine-101', message: FIRST_MESSAGE, conversationId: 101 }, deps(fake));
+
+    const theirRest = await startThirdPartyLiveChat({ orgId, caller: other, idempotencyKey: 'their-rest', message: FIRST_MESSAGE }, deps(fake));
+    const theirConversation = await startThirdPartyLiveChat({ orgId, caller: other, idempotencyKey: 'their-101', message: FIRST_MESSAGE, conversationId: 101 }, deps(fake));
+    const theirReusedKey = await startThirdPartyLiveChat({ orgId, caller: other, idempotencyKey: 'shared-key', message: FIRST_MESSAGE, conversationId: 202 }, deps(fake));
+
+    expect([theirRest.created, theirConversation.created, theirReusedKey.created]).toEqual([true, true, true]);
+
+    const mineIds = [mine.chat.chatId, mineInConversation.chat.chatId];
+
+    expect(mineIds).not.toContain(theirRest.chat.chatId);
+    expect(mineIds).not.toContain(theirConversation.chat.chatId);
+    expect(mineIds).not.toContain(theirReusedKey.chat.chatId);
+  });
+
   it('refuses a second open chat in one Vocion conversation, and a second open REST chat, at the database, whatever the app read first', async () => {
     const orgId = await workspace();
     const row = { orgId, callerId: CALLER.id, provider: 'zendesk', sourceSlug: 'desk', idleMinutes: 10, waitingMinutes: 10 };
