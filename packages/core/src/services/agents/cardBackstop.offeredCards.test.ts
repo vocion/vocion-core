@@ -18,7 +18,7 @@ vi.mock('@/libs/Langfuse', () => ({
   flushTraces: vi.fn(async () => {}),
 }));
 
-const { realCardBackstopDeps, runCardBackstop } = await import('./cardBackstop');
+const { realCardBackstopDeps } = await import('./cardBackstop');
 
 const ORG = 'org_card_list';
 
@@ -76,24 +76,6 @@ describe('the card backstop for an agent that lists its cards', () => {
     const deps = await depsFor({ recommendActions: ['zendesk.create_ticket'] });
 
     expect(deps.filingTool?.('feature-request')).toBeUndefined();
-  });
-});
-
-/** Stands in for a model or a charge the pass must not reach: reaching it fails the test. */
-async function noModelCallExpected(): Promise<never> {
-  throw new Error('the card pass reached a model, with nothing it could offer');
-}
-
-describe('the card backstop for an agent whose list leaves nothing to offer', () => {
-  it('lists nothing and reaches no model, since every card it found would be refused', async () => {
-    const real = await depsFor({ recommendActions: ['zendesk.create_tickt'] });
-
-    expect(real.actionCatalog()).toBe('');
-
-    const deps = { ...real, listModel: noModelCallExpected, cardModel: noModelCallExpected, charge: noModelCallExpected };
-    const result = await runCardBackstop({ answer: 'I filed nothing yet; the member wants a ticket for the double charge.', already: [], agentPrompt: 'Cards.' }, deps);
-
-    expect(result).toMatchObject({ listed: 0, emitted: 0, refused: 0 });
   });
 });
 

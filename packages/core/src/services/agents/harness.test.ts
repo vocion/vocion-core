@@ -262,42 +262,6 @@ describe('buildGraph org scoping', () => {
   });
 });
 
-describe('an agent with a card list is told which actions recommend_action offers', () => {
-  it('adds a line after ACTIONS naming only its listed actions, and none for an agent with no list', async () => {
-    const plain = await buildAgentDefinition(ORG, DIRECTOR);
-
-    expect(plain.systemPrompt).toContain('ACTIONS (the ids recommend_action and propose_action take)');
-    expect(plain.systemPrompt).not.toContain('offers cards only for');
-
-    resetAgentRuntimeCache();
-    await db.update(agentSchema).set({ harnessConfig: { recommendActions: ['zendesk.create_ticket'] } }).where(eq(agentSchema.slug, DIRECTOR));
-    const listed = await buildAgentDefinition(ORG, DIRECTOR);
-
-    // The catalog still lists every action, because propose_action takes any of them.
-    expect(listed.systemPrompt).toContain('ACTIONS (the ids recommend_action and propose_action take)');
-    expect(listed.systemPrompt).toContain('This agent\'s recommend_action offers cards only for: zendesk.create_ticket. It refuses any other id listed above.');
-  });
-
-  it('names no listed action its sources cannot reach, which ACTIONS leaves out too', async () => {
-    const { appStoreReplyReviewAction } = await import('@/libs/actions/app-store-reply-review');
-    await db.update(agentSchema).set({ harnessConfig: { recommendActions: [appStoreReplyReviewAction.id] } }).where(eq(agentSchema.slug, DIRECTOR));
-    const definition = await buildAgentDefinition(ORG, DIRECTOR);
-
-    // The agent has no sources, so the app store action needs one it lacks.
-    expect(definition.systemPrompt).not.toContain(`${appStoreReplyReviewAction.id} —`);
-    expect(definition.systemPrompt).not.toContain('offers cards only for');
-    expect(definition.systemPrompt).toContain('None of the actions on this agent\'s card list (harness.recommendActions) works with the sources it has.');
-  });
-
-  it('adds no line for an agent that does not hold recommend_action, whose list then governs nothing', async () => {
-    await db.update(agentSchema).set({ harnessConfig: { recommendActions: ['zendesk.create_ticket'], excludeTools: ['recommend_action'] } }).where(eq(agentSchema.slug, DIRECTOR));
-    const definition = await buildAgentDefinition(ORG, DIRECTOR);
-
-    expect(definition.systemPrompt).toContain('ACTIONS (the ids recommend_action and propose_action take)');
-    expect(definition.systemPrompt).not.toContain('offers cards only for');
-  });
-});
-
 describe('MCP sources in the actual chat definition', () => {
   it('retains connector kinds for chat and the remote runtime while enforcing source ACLs', async () => {
     await db.insert(knowledgeSourceSchema).values({

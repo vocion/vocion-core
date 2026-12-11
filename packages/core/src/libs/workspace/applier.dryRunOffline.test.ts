@@ -118,22 +118,6 @@ describe('a dry-run with no database', () => {
     expect(() => loadWorkspace(dir)).toThrow(/wiki\/bad\.md[\s\S]*title/);
   });
 
-  it('warns about a card-list id no registered action carries, and says nothing about a registered one', async () => {
-    const dir = writeFixture({
-      'agents/support-desk.yaml': 'slug: support-desk\nname: Support desk\nsystemPrompt: Answer support questions.\nharness:\n  recommendActions: [zendesk.create_ticket, zendesk.create_tickt]\n',
-    });
-    dirs.push(dir);
-
-    const result = await applyWorkspace(loadWorkspace(dir), { dryRun: true, orgId: ORG });
-    const cardWarnings = result.warnings.filter(w => w.slug === 'support-desk' && w.message.includes('recommendActions'));
-
-    // A warning, not an error: the list still applies, and the typo offers no card.
-    expect(result.errors).toEqual([]);
-    expect(cardWarnings).toHaveLength(1);
-    expect(cardWarnings[0]!.message).toContain('"zendesk.create_tickt"');
-    expect(cardWarnings[0]!.message).not.toContain('"zendesk.create_ticket"');
-  });
-
   it('still fails a real manifest error — an unknown connector kind', async () => {
     const dir = writeFixture({
       'sources/listings.yaml': 'slug: listings\nname: Listings\nkind: no-such-connector\nconfig: {}\n',

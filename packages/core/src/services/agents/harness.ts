@@ -556,16 +556,9 @@ export async function buildAgentDefinition(orgId: string, agentSlug: string): Pr
   // tools point at it. An agent that holds neither tool carries none of it.
   const heldTools = new Set(canonicalToolNames(row.harnessConfig?.excludeTools));
   const { actionCatalog } = await import('@/libs/actions/registry');
-  const actionScope = { connectorSources: row.connectorSources ?? [], sourceKinds };
-  const ACTIONS = heldTools.has('recommend_action') && heldTools.has('propose_action') ? '' : actionCatalog(actionScope);
-  // The catalog lists every action because propose_action takes any of them;
-  // an agent with a card list (`harness.recommendActions`) is told which of
-  // them its recommend_action puts up, so it does not spend a call on a card
-  // the tool refuses (`libs/actions/offeredCards.ts`).
-  const { offeredCardActions, offeredCardsCatalogNote } = await import('@/libs/actions/offeredCards');
-  const CARDS_NOTE = ACTIONS && !heldTools.has('recommend_action') ? offeredCardsCatalogNote(offeredCardActions(row.harnessConfig ?? undefined), actionScope) : '';
+  const ACTIONS = heldTools.has('recommend_action') && heldTools.has('propose_action') ? '' : actionCatalog({ connectorSources: row.connectorSources ?? [], sourceKinds });
   const { CAN_DO_RULE } = await import('./canDo');
-  systemPrompt = [systemPrompt, OUTPUT_DISCIPLINE, CAN_DO_RULE, ACTIONS, CARDS_NOTE].filter(Boolean).join('\n\n');
+  systemPrompt = [systemPrompt, OUTPUT_DISCIPLINE, CAN_DO_RULE, ACTIONS].filter(Boolean).join('\n\n');
 
   // deepagents auto-injects a built-in `general-purpose` subagent whose prompt
   // is generic (DEFAULT_SUBAGENT_PROMPT — no answer-style rules). So when the
