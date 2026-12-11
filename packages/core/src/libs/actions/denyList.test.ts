@@ -5,9 +5,10 @@ import type { DenyLists } from './denyMatch';
  */
 import type { Action } from './types';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { blockedByDenyLists, deniedActionMatch, denyEntryProblems } from './denyList';
 import { denialSentence, deniedOutright, NO_DENY_LISTS } from './denyMatch';
-import { getAction } from './registry';
+import { getAction, registerAction } from './registry';
 
 /**
  * A registered action, or a failed test when the id is not registered.
@@ -158,6 +159,14 @@ describe('blockedByDenyLists and denialSentence', () => {
 
     expect(hire?.match.entry).toBe('team.hire_agent');
     expect(blocked.some(item => item.what === 'org.change.retire_agent')).toBe(false);
+  });
+
+  it('lists an action blocked through an inner action keyed by its own id', () => {
+    registerAction({ id: 'test.wraps_gmail', description: 'Test wrapper.', grant: 'test_wrap', risk: 'low', external: false, inputSchema: z.object({}), innerActionIds: { 'test.wraps_gmail': ['gmail.send'] }, execute: async () => ({}) } as never);
+
+    const blocked = blockedByDenyLists(lists(['gmail.send']));
+
+    expect(blocked.find(item => item.what === 'test.wraps_gmail')?.match.entry).toBe('gmail.send');
   });
 
   it('blocks nothing for empty lists', () => {

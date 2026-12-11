@@ -1438,6 +1438,11 @@ export async function updateActionInput(runId: number, orgId: string, input: Rec
   }
   const action = getAction(run.actionId);
   const parsed = action ? action.inputSchema.parse(input) : input;
+  // A grants deny list refuses the edited run before it is saved, so an
+  // edit-then-approve that is refused leaves the run as it was.
+  if (action) {
+    await refuseWhenDenied(orgId, action, parsed as Record<string, unknown>, actingAgentForRun(run));
+  }
   await db
     .update(actionRunSchema)
     .set({

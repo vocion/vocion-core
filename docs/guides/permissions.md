@@ -33,7 +33,7 @@ harness:
 | An MCP server | `mcp:billing-mcp` | Actions on that source: `mcp.call` and `mcp.act` (`mcp:<sourceSlug>`). Reading it (`mcp_read`, `mcp_list_tools`) is not an action, so it is unchanged: to stop an agent reading a source, leave the source out of that agent's sources. |
 | All browser runs | `browser` | Browser runs from starting at all. |
 
-An entry on a service or grant word also covers MCP calls, which reach an action through `mcp_call` or `mcp`. An entry on a service also closes that service's websites to a browser run (see the site map below); a grant word does not.
+MCP calls go through the `mcp.call` and `mcp.act` actions, so the entries that block them are `mcp` (their service), `mcp_call` (their grant word) or `mcp:<slug>` (one server). A service entry such as `gmail` does not block an MCP call to a mail server. An entry on a service also closes that service's websites to a browser run (see the site map below); a grant word does not.
 
 ## A deny always wins
 
@@ -59,6 +59,7 @@ A mission or workflow acts through an agent, so that agent's list applies. A wor
 | Missions | workspace + the mission's agent |
 | Workflows naming an agent | workspace + that agent |
 | Workflows with no agent | workspace |
+| A teammate a lead consults | workspace + the lead (the teammate acts as the lead, with the lead's grants and credit) |
 | Durable flows (`agent:` on the flow) | workspace + that agent; none named: workspace |
 | MCP calls (`mcp.act`, `mcp.call`) | workspace + agent, via `mcp:<slug>`, `mcp_call` or `mcp` |
 | End user taps a card | workspace + the card's agent |

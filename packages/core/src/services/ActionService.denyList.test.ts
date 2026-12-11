@@ -14,7 +14,7 @@ vi.mock('@/libs/DB');
 const { db } = await import('@/libs/DB');
 const { actionRunSchema, agentSchema, projectSchema, tenantAccountSchema } = await import('@/models/Schema');
 const { registerAction } = await import('@/libs/actions/registry');
-const { ActionError, executeAction, proposeAction, undoAction, willExecuteOnItsOwn } = await import('@/services/ActionService');
+const { ActionError, executeAction, proposeAction, undoAction, updateActionInput, willExecuteOnItsOwn } = await import('@/services/ActionService');
 
 let executed = 0;
 let undone = 0;
@@ -207,6 +207,20 @@ describe('execute and undo read the lists again', () => {
 
     expect(done.status).toBe('done');
     expect(executed).toBe(1);
+  });
+
+  it('refuses an edit of a denied run before saving it, so the run keeps what was filed', async () => {
+    const filed = await propose(agentPrincipal(AGENT_SLUG, 1));
+    await setLists(['test.denyable']);
+
+    const refusal = await updateActionInput(filed.runId, ORG, { value: 'edited' }).catch(e => e);
+
+    expect(refusal).toBeInstanceOf(ActionError);
+    expect(refusal.code).toBe('FORBIDDEN');
+
+    const [row] = await runs();
+
+    expect(row!.input).toMatchObject({ value: 'hello' });
   });
 
   it('refuses to undo a done run after the deny, and does not run the undo', async () => {

@@ -205,7 +205,8 @@ export function blockedByDenyLists(lists: DenyLists): BlockedItem[] {
   }
   const blocked: BlockedItem[] = [];
   for (const action of listActions()) {
-    const outright = firstDeniedSubject(new Set(namesOf(action)), lists);
+    // Its own names, and those of what it runs inside itself under its own id.
+    const outright = firstDeniedSubject(new Set([...namesOf(action), ...innerActionNames(action, action.id)]), lists);
     if (outright) {
       blocked.push({ what: action.id, match: outright });
       continue;

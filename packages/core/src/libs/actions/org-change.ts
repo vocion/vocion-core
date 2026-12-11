@@ -227,7 +227,6 @@ export const orgChangeAction: Action<typeof orgChangeInput> = {
   // one. Listed so the grants deny check covers them before the change runs
   // or is undone (`libs/actions/denyList.ts`): denying `team.hire_agent`
   // blocks a hire filed through the org review too.
-  // The kinds that run another action inside this one (`hire_agent`, `adopt_rule`).
   innerActionIds: {
     'org.change.hire_agent': [teamHireAgentAction.id],
     'org.change.adopt_rule': [learningAdoptRuleAction.id],
