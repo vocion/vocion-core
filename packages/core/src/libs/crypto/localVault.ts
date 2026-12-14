@@ -13,8 +13,9 @@
  *
  * Unset in development: falls back to an ephemeral key, costing a re-paste.
  * Unset in production: building the vault throws, because a per-process key
- * destroys every credential stored under the previous one. Nothing builds a
- * vault at boot, so that throw lands on the first request, not at startup.
+ * destroys every credential stored under the previous one. Boot only reports
+ * it (`reportVaultMismatchAtBoot`), so the throw itself lands on the first
+ * request, not at startup.
  */
 
 import type { CredentialVault, EncryptResult } from './credentialVault';
@@ -108,8 +109,8 @@ async function getDek(_orgId: string, _dekId: number): Promise<Buffer> {
 
 export function localVault(): CredentialVault {
   // Read the key here, the same boundary where kmsVault rejects a missing ARN.
-  // Not a startup check: nothing builds a vault at boot, so a deployment with
-  // no key starts clean and throws on the first request instead.
+  // Not a startup stop: boot builds the vault only to report a problem, so a
+  // deployment with no key still starts and throws on the first request.
   masterKey();
   return {
     kind: 'local',
