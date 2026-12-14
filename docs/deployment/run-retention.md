@@ -80,7 +80,7 @@ act on an input that is no longer the one a person decided on. Inside the
 period both work as before.
 
 The candidate extractor's list of records it already knows (`known`, the
-upcoming approved cards it shows the model so a repeat date joins its series)
+upcoming cards it shows the model so a repeat date joins its series)
 reads an approved card's date, series wording and series key from the input. A
 card approved longer ago than the period, for a record still ahead, keeps only
 its identity fields. It stays on that list only when the date field is one of
