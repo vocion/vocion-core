@@ -401,6 +401,20 @@ only) or `kms` (AWS KMS under `VOCION_KMS_KEY_ARN`). On `local` with
 falling back to a per-process ephemeral key, which would orphan every
 credential stored under the previous one.
 
+The two vaults cannot read each other's keys, so `buildCredentialVault` checks
+the stored keys before its first call (`libs/crypto/vaultConsistency.ts`) and
+throws `CredentialVaultMismatchError` (a `VaultDecryptionError`) on a mismatch:
+`kms` with any credential still on a local DEK, or `local` with any KMS-wrapped
+DEK present. **Cutover from `local` to `kms`: stop the app, run
+`npm run vault:rewrap-to-kms` with `VOCION_KMS_KEY_ARN` and the current
+`VOCION_CREDENTIAL_VAULT_KEY` set, then flip the variables and start** — never
+the flip first. The migration (`services/CredentialVaultRewrap.ts`) moves
+`api_token`, `source_credential` and `user_mfa` rows one transaction per org,
+is idempotent, reports rows no key opens instead of touching them, and leaves
+the old `source_dek` rows in place. `kms` back to `local` is refused. A new
+table that stores vault ciphertext with a `dek_id` must be added to both the
+migration and the check.
+
 ## Multi-Tenancy
 
 - **People call a tenant an Org.** In the schema it is a `tenant_account` row

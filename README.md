@@ -201,6 +201,15 @@ A refresh token only works with the client that issued it, so each login records
 
 Encryption at rest is configured by `VOCION_CREDENTIAL_VAULT`: `local` wraps the per-org key with `VOCION_CREDENTIAL_VAULT_KEY`, which puts the wrapping key and the wrapped key in the same database and is only appropriate for development; `kms` wraps it with AWS KMS under `VOCION_KMS_KEY_ARN`, which is what any install holding real customer keys should run. On `local`, `VOCION_CREDENTIAL_VAULT_KEY` is mandatory whenever `NODE_ENV=production`: leaving it unset there makes every credential read and write throw, because the development fallback mints a fresh key per process and every credential saved under the last one becomes permanently unreadable. The app still starts — no code builds a vault at boot — so the failure appears on the first request that touches a credential.
 
+**Moving from `local` to `kms`.** The two vaults store different things in `source_dek.wrapped_dek` (the local key itself, or a KMS ciphertext blob), so flipping the variable alone would leave every credential already stored unreadable. The vault therefore refuses to run against keys of the other kind: with `kms` selected while any credential is still on a local key, every credential read and write fails with an error naming the migration. Cut over in this order:
+
+1. Stop the app, so nothing writes a credential mid-move.
+2. With the app's database, its current `VOCION_CREDENTIAL_VAULT_KEY`, `VOCION_KMS_KEY_ARN` set to the target key and AWS credentials allowed `kms:GenerateDataKey` and `kms:Decrypt` on it, run `npm run vault:rewrap-to-kms --workspace @vocion/core` ([`CredentialVaultRewrap`](./packages/core/src/services/CredentialVaultRewrap.ts)). It re-encrypts every stored credential (`api_token`, `source_credential`, `user_mfa`) under a KMS-wrapped key per org, one transaction per org, and prints counts and internal ids only. Re-running it moves only what is left.
+3. Exit code 0 means everything moved. Exit code 2 lists what did not: an org that rolled back (re-run), or a credential no key the install holds opens (it is unreadable today too: reconnect it, delete the old row, re-run).
+4. Set `VOCION_CREDENTIAL_VAULT=kms` and `VOCION_KMS_KEY_ARN`, then start the app.
+
+The old local `source_dek` rows are left in place and nothing points at them afterwards. The reverse, `kms` back to `local`, is not supported: the local vault refuses to start while any KMS-wrapped key exists.
+
 ## Retrieval
 
 Native first-party. pgvector (HNSW cosine) + Postgres FTS (GIN tsvector) with reciprocal rank fusion across the two arms, optional LLM rerank. No third-party retrieval engine. Embedding and rerank models are environment-level knobs (`VOCION_EMBEDDING_MODEL`, `VOCION_RERANK_MODEL`), though the key each one spends comes from the workspace when it has stored one (see [API credentials](#api-credentials)); per-type and per-agent retrieval weighting is authored in the workspace (`sourceRelevance` on an object type, `searchConfig` on an agent) — no code change needed.

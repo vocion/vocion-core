@@ -24,7 +24,6 @@ import {
   AES_KEY_BYTES,
   aesDecrypt,
   aesEncrypt,
-
 } from './credentialVault';
 
 const DEK_CACHE_MS = 15 * 60 * 1000;
@@ -35,8 +34,59 @@ export type KmsVaultOptions = {
   region?: string;
 };
 
-export function kmsVault(opts: KmsVaultOptions): CredentialVault {
+/** A fresh data key: the plaintext to encrypt with, and its KMS-wrapped form to store. */
+export type GeneratedDataKey = {
+  plaintext: Buffer;
+  /** Base64 KMS ciphertext blob, the value `source_dek.wrapped_dek` holds. */
+  wrapped: string;
+};
+
+/** The two KMS calls envelope encryption needs, bound to one key ARN. */
+export type KmsDataKeys = {
+  readonly keyArn: string;
+  generate: () => Promise<GeneratedDataKey>;
+  unwrap: (wrapped: string) => Promise<Buffer>;
+};
+
+/**
+ * GenerateDataKey and Decrypt under one KMS key. Shared by the vault and by
+ * the local-to-KMS re-wrap migration, so both wrap a data key the same way.
+ * @param opts - The key ARN, and the region when it is not `AWS_REGION`.
+ */
+export function kmsDataKeys(opts: KmsVaultOptions): KmsDataKeys {
   const kms = new KMSClient({ region: opts.region ?? process.env.AWS_REGION ?? 'us-east-1' });
+  const keyArn = opts.kmsKeyArn;
+  return {
+    keyArn,
+    async generate() {
+      const r = await kms.send(new GenerateDataKeyCommand({ KeyId: keyArn, KeySpec: 'AES_256' }));
+      if (!r.Plaintext || !r.CiphertextBlob) {
+        throw new Error('KMS GenerateDataKey returned empty Plaintext or CiphertextBlob');
+      }
+      return {
+        plaintext: Buffer.from(r.Plaintext),
+        wrapped: Buffer.from(r.CiphertextBlob).toString('base64'),
+      };
+    },
+    async unwrap(wrapped) {
+      const r = await kms.send(new DecryptCommand({
+        CiphertextBlob: Buffer.from(wrapped, 'base64'),
+        KeyId: keyArn,
+      }));
+      if (!r.Plaintext) {
+        throw new Error('KMS Decrypt returned empty Plaintext');
+      }
+      const key = Buffer.from(r.Plaintext);
+      if (key.length !== AES_KEY_BYTES) {
+        throw new Error(`KMS-unwrapped DEK is ${key.length} bytes; expected ${AES_KEY_BYTES}`);
+      }
+      return key;
+    },
+  };
+}
+
+export function kmsVault(opts: KmsVaultOptions): CredentialVault {
+  const keys = kmsDataKeys(opts);
   const KEY_ARN = opts.kmsKeyArn;
 
   async function getOrCreateActiveDek(orgId: string): Promise<{ id: number; wrappedDek: string }> {
@@ -50,26 +100,19 @@ export function kmsVault(opts: KmsVaultOptions): CredentialVault {
       return existing;
     }
     // GenerateDataKey gives us both the plaintext + KMS-wrapped form.
-    const r = await kms.send(new GenerateDataKeyCommand({
-      KeyId: KEY_ARN,
-      KeySpec: 'AES_256',
-    }));
-    if (!r.Plaintext || !r.CiphertextBlob) {
-      throw new Error('KMS GenerateDataKey returned empty Plaintext or CiphertextBlob');
-    }
-    const wrapped = Buffer.from(r.CiphertextBlob).toString('base64');
+    const generated = await keys.generate();
     const [created] = await db
       .insert(sourceDekSchema)
       .values({
         orgId,
         kmsKeyArn: KEY_ARN,
-        wrappedDek: wrapped,
+        wrappedDek: generated.wrapped,
         algorithm: 'AES_256_GCM',
       })
       .returning({ id: sourceDekSchema.id, wrappedDek: sourceDekSchema.wrappedDek });
     // Seed the cache with the plaintext we already have so we don't
     // round-trip KMS immediately after.
-    dekCache.set(created!.id, { key: Buffer.from(r.Plaintext), cachedAt: Date.now() });
+    dekCache.set(created!.id, { key: generated.plaintext, cachedAt: Date.now() });
     return created!;
   }
 
@@ -78,17 +121,7 @@ export function kmsVault(opts: KmsVaultOptions): CredentialVault {
     if (cached && Date.now() - cached.cachedAt < DEK_CACHE_MS) {
       return cached.key;
     }
-    const r = await kms.send(new DecryptCommand({
-      CiphertextBlob: Buffer.from(wrappedDek, 'base64'),
-      KeyId: KEY_ARN,
-    }));
-    if (!r.Plaintext) {
-      throw new Error('KMS Decrypt returned empty Plaintext');
-    }
-    const key = Buffer.from(r.Plaintext);
-    if (key.length !== AES_KEY_BYTES) {
-      throw new Error(`KMS-unwrapped DEK is ${key.length} bytes; expected ${AES_KEY_BYTES}`);
-    }
+    const key = await keys.unwrap(wrappedDek);
     dekCache.set(dekId, { key, cachedAt: Date.now() });
     return key;
   }
@@ -131,22 +164,18 @@ export function kmsVault(opts: KmsVaultOptions): CredentialVault {
       );
     },
     async rotateDek(orgId: string): Promise<number> {
-      const r = await kms.send(new GenerateDataKeyCommand({ KeyId: KEY_ARN, KeySpec: 'AES_256' }));
-      if (!r.Plaintext || !r.CiphertextBlob) {
-        throw new Error('KMS GenerateDataKey returned empty during rotation');
-      }
-      const wrapped = Buffer.from(r.CiphertextBlob).toString('base64');
+      const generated = await keys.generate();
       const [created] = await db
         .insert(sourceDekSchema)
         .values({
           orgId,
           kmsKeyArn: KEY_ARN,
-          wrappedDek: wrapped,
+          wrappedDek: generated.wrapped,
           algorithm: 'AES_256_GCM',
           rotatedAt: new Date(),
         })
         .returning({ id: sourceDekSchema.id });
-      dekCache.set(created!.id, { key: Buffer.from(r.Plaintext), cachedAt: Date.now() });
+      dekCache.set(created!.id, { key: generated.plaintext, cachedAt: Date.now() });
       return created!.id;
     },
   };
