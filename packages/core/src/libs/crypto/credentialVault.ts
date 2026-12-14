@@ -252,6 +252,10 @@ function checkedOnFirstUse(vault: CredentialVault): CredentialVault {
  * the same check refuses every vault call until it passes.
  */
 export async function reportVaultMismatchAtBoot(): Promise<void> {
+  // The build has no real database or environment to check.
+  if (process.env.NEXT_PHASE === 'phase-production-build') {
+    return;
+  }
   try {
     buildCredentialVault();
   } catch (error) {

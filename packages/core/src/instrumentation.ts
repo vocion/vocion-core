@@ -35,7 +35,8 @@ export async function register() {
     void import('./libs/durable/executor').then(m => m.startDurableExecutor());
     // A credential vault that cannot read what is stored is named in the
     // startup log (vocion-core#204). Never awaited, for the same reason.
-    void import('./libs/crypto/credentialVault').then(m => m.reportVaultMismatchAtBoot());
+    // A report that cannot load is dropped: the vault's first use checks again.
+    void import('./libs/crypto/credentialVault').then(m => m.reportVaultMismatchAtBoot()).catch(() => {});
     // A TURN SURVIVES A RESTART (backlog 056). Told to stop, the process lets
     // the turns it is answering finish first, up to the container's grace
     // period, instead of dying under them. Next's own handler would exit at
