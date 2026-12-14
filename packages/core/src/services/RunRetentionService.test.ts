@@ -27,6 +27,9 @@ const DAY = 86_400_000;
 const daysAgo = (days: number) => new Date(NOW.getTime() - days * DAY);
 const ON = { proposalDays: 90, missionRunDays: 90 };
 
+/** Runs while the job holds a batch it has read and not yet written. */
+let betweenReadAndWrite: (() => void) | undefined;
+
 registerAction({
   id: 'test.retention-candidate',
   name: 'Retention test candidate',
@@ -36,7 +39,10 @@ registerAction({
   external: true,
   dedupKeyFor: input => `retention:${(input as { value: string }).value}`,
   dedupAgainstDecided: {},
-  keptOnTrim: input => ({ value: (input as { value: string }).value }),
+  keptOnTrim: (input) => {
+    betweenReadAndWrite?.();
+    return { value: (input as { value: string }).value };
+  },
   execute: async () => ({ objectId: 41 }),
   undo: async () => ({ restored: true }),
 });
@@ -148,6 +154,30 @@ describe('decided proposals', () => {
     expect((await applyRunRetention(NOW, ON)).proposals).toMatchObject({ trimmed: 0 });
     expect(await db.select().from(actionRunSchema).where(eq(actionRunSchema.orgId, ORG))).toEqual(before);
     expect(pending.status).toBe('pending');
+  });
+
+  it('leaves whole a run a person put back in the queue between the read and the write', async () => {
+    const reopened = await propose('reopened-midway');
+    const settled = await propose('stays-rejected');
+    for (const run of [reopened, settled]) {
+      await rejectAction(run.runId, ORG, 'Private event', { reviewedBy: 'user-lili' });
+      await age(run.runId, 120);
+    }
+    const before = await runOf(reopened.runId);
+    let reopening: Promise<unknown> | undefined;
+    betweenReadAndWrite = () => {
+      reopening ??= db.update(actionRunSchema).set({ status: 'pending' }).where(eq(actionRunSchema.id, reopened.runId)).execute();
+    };
+
+    const out = await applyRunRetention(NOW, ON).finally(() => {
+      betweenReadAndWrite = undefined;
+    });
+    await reopening;
+
+    expect(out.proposals).toMatchObject({ trimmed: 1 });
+    // Back in the queue with everything the reviewer will read again.
+    expect(await runOf(reopened.runId)).toEqual({ ...before, status: 'pending' });
+    expect((await runOf(settled.runId)).input).toEqual({ value: 'stays-rejected' });
   });
 
   it('is safe to run twice: the second pass reads the trimmed row and writes nothing', async () => {
