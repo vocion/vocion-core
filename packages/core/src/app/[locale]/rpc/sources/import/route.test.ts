@@ -39,8 +39,8 @@ const signedIn = {
 
 const partialPreview = {
   rows: [
-    { line: 2, slug: 'web-a', identity: 'https://a.example', config: {}, verdict: 'ok' as const, problem: null },
-    { line: 3, slug: null, identity: null, config: null, verdict: 'malformed' as const, problem: '"url" is required' },
+    { line: 2, slug: 'web-a', identity: 'https://a.example', label: 'https://a.example', config: {}, verdict: 'ok' as const, problem: null },
+    { line: 3, slug: null, identity: null, label: null, config: null, verdict: 'malformed' as const, problem: '"url" is required' },
   ],
   summary: { total: 2, willAdd: 1, malformed: 1, duplicateInFile: 0, alreadyExists: 0 },
 };

@@ -109,6 +109,20 @@ const pathlessIdentityConnector = {
   },
 } satisfies SourceConnector;
 
+/** A connector with a list column whose items the schema checks one by one. */
+const listItemConnector = {
+  ...refusingConnector,
+  slug: 'list-item',
+  configSchema: z.object({ name: z.string(), tags: z.array(z.string().min(3, 'too short')) }),
+  bulkImport: {
+    columns: [
+      { column: 'name', type: 'text', required: true, configPath: 'name', example: 'x' },
+      { column: 'tags', type: 'list', required: true, configPath: 'tags', example: 'abc;def' },
+    ],
+    identityColumns: ['name'],
+  },
+} satisfies SourceConnector;
+
 /** A connector whose column lands two levels deep, so the path must be built. */
 const nestedConfigConnector = {
   ...refusingConnector,
@@ -230,6 +244,24 @@ describe('previewSourceImport — the whole file', () => {
     const { error } = preview(webConnector, webCsv(`,https://a.example/${fatCell},,,`));
 
     expect(error).toMatch(/larger than the 1 MB limit/);
+  });
+
+  it('refuses a picture or a spreadsheet as not a CSV, rather than blaming a missing column', () => {
+    // How a browser reads a PNG's bytes as text: replacement characters and a NUL.
+    const png = '\uFFFDPNG\r\n\u001A\n\u0000\u0000\u0000\rIHDR\u0000\u0000\u0001\uFFFD';
+
+    expect(preview(webConnector, png).error).toBe('That file is not a CSV. Save it as CSV (comma-separated values) and upload it again.');
+  });
+
+  it('refuses text that is mostly replacement characters, as a binary file without a NUL reads', () => {
+    expect(preview(webConnector, `slug,url\n${'\uFFFD'.repeat(40)}`).error).toMatch(/not a CSV/);
+  });
+
+  it('still reads a CSV with a stray mis-encoded character in it', () => {
+    const { preview: result, error } = preview(webConnector, webCsv(',https://a.example/caf\uFFFD,false,,'));
+
+    expect(error).toBeNull();
+    expect(result!.rows[0]!.verdict).toBe('ok');
   });
 });
 
@@ -363,6 +395,18 @@ describe('previewSourceImport — cells', () => {
     expect(result!.rows[0]!.config).toHaveProperty('urls');
   });
 
+  it('labels a row rejected before it has a slug with what the file named', () => {
+    const { preview: result } = preview(webConnector, webCsv(',https://a.example/events,true,,abc'));
+
+    expect(result!.rows[0]).toMatchObject({ verdict: 'malformed', slug: null, identity: null, label: 'https://a.example/events' });
+  });
+
+  it('leaves the label empty when the naming cell is blank', () => {
+    const { preview: result } = preview(webConnector, webCsv(',,false,,'));
+
+    expect(result!.rows[0]!.label).toBeNull();
+  });
+
   it('flags a non-numeric number cell by column name', () => {
     const { preview: result } = preview(webConnector, webCsv(',https://a.example,true,,abc'));
 
@@ -432,6 +476,18 @@ describe('previewSourceImport — schema rejections', () => {
     const { preview: result } = preview(webConnector, webCsv(',not-a-url,true,,'));
 
     expect(result!.rows[0]!.problem).toMatch(/^"url" is not valid/);
+  });
+
+  it('names the url column when crawl is off and the URL lands in a list no column declares', () => {
+    const { preview: result } = preview(webConnector, webCsv(',not-a-url,false,,'));
+
+    expect(result!.rows[0]!.problem).toMatch(/^"url" is not valid/);
+  });
+
+  it('names a list column when one of its values is rejected', () => {
+    const { preview: result } = preview(listItemConnector, 'slug,name,tags\n,north,abc;no;def');
+
+    expect(result!.rows[0]!.problem).toBe('"tags" is not valid: too short');
   });
 
   it('names the config path when no column writes it', () => {

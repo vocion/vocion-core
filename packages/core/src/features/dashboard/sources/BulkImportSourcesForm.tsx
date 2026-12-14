@@ -15,32 +15,12 @@
  * type that opts in.
  */
 
+import type { ImportPreview, ImportRow } from './bulkImportOutcome';
 import { CircleCheck, CircleX, Download, Loader2, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from '@/components/ui/toast';
 import { AddSourceDialogFrame } from './AddSourceDialogFrame';
-
-/** One row's verdict, mirroring `SourceImportRow` on the server. */
-type ImportRow = {
-  line: number;
-  slug: string | null;
-  identity: string | null;
-  verdict: 'ok' | 'malformed' | 'duplicate-in-file' | 'already-exists';
-  problem: string | null;
-};
-
-type ImportSummary = {
-  total: number;
-  willAdd: number;
-  malformed: number;
-  duplicateInFile: number;
-  alreadyExists: number;
-};
-
-type ImportPreview = {
-  rows: ImportRow[];
-  summary: ImportSummary;
-};
+import { describeImportOutcome, describeMissingStep, describeSummary, rowName, rowsChangedSinceCheck } from './bulkImportOutcome';
 
 /** Largest file the browser will even send, matching the server's limit. */
 const MAX_UPLOAD_BYTES = 1_048_576;
@@ -72,11 +52,14 @@ export function BulkImportSourcesForm({ kind, connectorName, title, lead, tabs, 
   const [previewing, setPreviewing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Set once an import ran but left rows out that the check had passed. */
+  const [afterImport, setAfterImport] = useState<string | null>(null);
 
   const chooseFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     setPreview(null);
     setError(null);
+    setAfterImport(null);
     setCsvText(null);
     setFileName(file?.name ?? null);
     if (!file) {
@@ -119,6 +102,17 @@ export function BulkImportSourcesForm({ kind, connectorName, title, lead, tabs, 
       if (result.notStarted > 0) {
         toast.error(`${result.notStarted} of the new sources did not start syncing. Use Sync now on each.`);
       }
+      const changed = rowsChangedSinceCheck(preview, result.preview);
+      if (changed > 0) {
+        // The file was judged again on the way in, and something moved since
+        // the check the person agreed to. Leave the dialog open on the new
+        // verdicts, so the rows that were not added are read where they are.
+        setPreview(result.preview);
+        setCsvText(null);
+        setAfterImport(describeImportOutcome(result.created, changed));
+        return;
+      }
+      toast.success(describeImportOutcome(result.created, 0));
       await onImported();
     } finally {
       setSubmitting(false);
@@ -133,12 +127,12 @@ export function BulkImportSourcesForm({ kind, connectorName, title, lead, tabs, 
       lead={lead}
       error={error}
       tabs={tabs}
-      requirement={describeMissingStep({ fileChosen: fileName !== null, previewing, willAdd })}
-      notice={null}
+      requirement={afterImport === null ? describeMissingStep({ fileChosen: fileName !== null, previewing, willAdd }) : null}
+      notice={afterImport}
       submitLabel={willAdd > 0 ? `Add ${willAdd} ${willAdd === 1 ? 'source' : 'sources'}` : 'Add sources'}
       submitting={submitting}
-      canSubmit={willAdd > 0 && !previewing}
-      onClose={onClose}
+      canSubmit={willAdd > 0 && !previewing && afterImport === null}
+      onClose={afterImport === null ? onClose : () => void onImported()}
       onSubmit={submit}
     >
       <div className="space-y-2">
@@ -198,7 +192,9 @@ function ImportPreviewTable({ preview }: { preview: ImportPreview }) {
       </p>
       <div className="max-h-64 overflow-auto rounded-lg border">
         <table className="w-full text-left text-xs">
-          <thead className="sticky top-0 bg-muted/60">
+          {/* Below `sm` each row stacks — line, name, outcome — so the outcome
+              is read where the name is, not in a column scrolled out of view. */}
+          <thead className="sticky top-0 hidden bg-muted/60 sm:table-header-group">
             <tr>
               <th className="px-2 py-1.5 font-medium">Line</th>
               <th className="px-2 py-1.5 font-medium">Source</th>
@@ -207,19 +203,16 @@ function ImportPreviewTable({ preview }: { preview: ImportPreview }) {
           </thead>
           <tbody>
             {preview.rows.map(row => (
-              <tr key={row.line} className="border-t" data-testid={`import-row-${row.verdict}`}>
-                <td className="px-2 py-1.5 align-top text-muted-foreground">{row.line}</td>
-                <td className="px-2 py-1.5 align-top">
-                  <span className="font-mono">{row.slug ?? row.identity ?? '—'}</span>
+              <tr key={row.line} className="block border-t py-1 first:border-t-0 sm:table-row sm:py-0 sm:first:border-t" data-testid={`import-row-${row.verdict}`}>
+                <td className="block px-2 pt-1 align-top text-muted-foreground sm:table-cell sm:py-1.5">
+                  <span className="sm:hidden">Line </span>
+                  {row.line}
                 </td>
-                <td className="px-2 py-1.5 align-top">
-                  <span className="flex items-start gap-1.5">
-                    <VerdictIcon verdict={row.verdict} />
-                    <span>
-                      {VERDICT_LABELS[row.verdict]}
-                      {row.problem ? <span className="text-muted-foreground">{` — ${row.problem}`}</span> : null}
-                    </span>
-                  </span>
+                <td className="block px-2 align-top sm:table-cell sm:py-1.5">
+                  <span className="font-mono [overflow-wrap:anywhere]">{rowName(row)}</span>
+                </td>
+                <td className="block px-2 pb-1 align-top sm:table-cell sm:py-1.5">
+                  <RowOutcome row={row} />
                 </td>
               </tr>
             ))}
@@ -227,6 +220,23 @@ function ImportPreviewTable({ preview }: { preview: ImportPreview }) {
         </table>
       </div>
     </div>
+  );
+}
+
+/**
+ * A row's verdict and, when it is not importable, why.
+ * @param root0 - Component props.
+ * @param root0.row - The previewed row.
+ */
+function RowOutcome({ row }: { row: ImportRow }) {
+  return (
+    <span className="flex items-start gap-1.5">
+      <VerdictIcon verdict={row.verdict} />
+      <span>
+        {VERDICT_LABELS[row.verdict]}
+        {row.problem ? <span className="text-muted-foreground">{` — ${row.problem}`}</span> : null}
+      </span>
+    </span>
   );
 }
 
@@ -243,51 +253,6 @@ function VerdictIcon({ verdict }: { verdict: ImportRow['verdict'] }) {
     return <CircleX className="mt-0.5 size-3.5 shrink-0 text-destructive" />;
   }
   return <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-amber-600" />;
-}
-
-/**
- * The counts, as a sentence — only mentioning the categories that occurred.
- *
- * A summary reading "38 will be added · 0 malformed · 0 duplicates" makes the
- * operator read three numbers to learn one thing.
- * @param summary - Counts from the preview.
- */
-export function describeSummary(summary: ImportSummary): string {
-  const parts = [`${summary.willAdd} will be added`];
-  if (summary.malformed > 0) {
-    parts.push(`${summary.malformed} not valid`);
-  }
-  if (summary.duplicateInFile > 0) {
-    parts.push(`${summary.duplicateInFile} duplicated in the file`);
-  }
-  if (summary.alreadyExists > 0) {
-    parts.push(`${summary.alreadyExists} already configured`);
-  }
-  return `${parts.join(' · ')} (${summary.total} ${summary.total === 1 ? 'row' : 'rows'} read)`;
-}
-
-/**
- * What the operator still has to do, for the footer's "still needed" line.
- * @param state - Where the form has got to.
- * @param state.fileChosen - Whether a file has been picked.
- * @param state.previewing - Whether the preview request is in flight.
- * @param state.willAdd - How many rows would be created.
- */
-export function describeMissingStep(state: {
-  fileChosen: boolean;
-  previewing: boolean;
-  willAdd: number;
-}): string | null {
-  if (!state.fileChosen) {
-    return 'a filled-in CSV file';
-  }
-  if (state.previewing) {
-    return 'the file check to finish';
-  }
-  if (state.willAdd === 0) {
-    return 'at least one row that can be added';
-  }
-  return null;
 }
 
 /**
@@ -313,7 +278,7 @@ async function requestPreview(kind: string, csvText: string): Promise<{ preview:
  * @param kind - Connector slug.
  * @param csvText - The file's text, re-judged server-side.
  */
-async function requestImport(kind: string, csvText: string): Promise<{ error: string | null; notStarted: number }> {
+async function requestImport(kind: string, csvText: string): Promise<{ error: string | null; notStarted: number; created: number; preview: ImportPreview | null }> {
   const res = await fetch('/rpc/sources/import', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -321,7 +286,12 @@ async function requestImport(kind: string, csvText: string): Promise<{ error: st
   });
   const data = await res.json();
   if (!res.ok) {
-    return { error: data.error ?? 'Could not import those sources', notStarted: 0 };
+    return { error: data.error ?? 'Could not import those sources', notStarted: 0, created: 0, preview: null };
   }
-  return { error: null, notStarted: typeof data.firstSyncs?.notStarted === 'number' ? data.firstSyncs.notStarted : 0 };
+  return {
+    error: null,
+    notStarted: typeof data.firstSyncs?.notStarted === 'number' ? data.firstSyncs.notStarted : 0,
+    created: Array.isArray(data.created) ? data.created.length : 0,
+    preview: (data.preview as ImportPreview | undefined) ?? null,
+  };
 }

@@ -37,6 +37,9 @@ export const MAX_IMPORT_BYTES = 1_048_576;
 /** What separates the values inside a single list-valued cell. */
 export const LIST_CELL_SEPARATOR = ';';
 
+/** The reason a file that is not text is refused. */
+const NOT_A_CSV_MESSAGE = 'That file is not a CSV. Save it as CSV (comma-separated values) and upload it again.';
+
 /** Longest slug we will store, matching the single-add path's cap. */
 const MAX_SLUG_LENGTH = 60;
 
@@ -49,6 +52,12 @@ export type SourceImportRow = {
   slug: string | null;
   /** The identity value that names this source (its URL, channel id, …). */
   identity: string | null;
+  /**
+   * What the row names, as written in its first identity column, for display.
+   * Set even when the row is rejected before it has a slug or an identity, so
+   * the preview can say which row a problem belongs to. Null when that cell is blank.
+   */
+  label: string | null;
   /** Config that would be stored, already validated. Null unless the verdict is `ok`. */
   config: Record<string, unknown> | null;
   verdict: SourceImportVerdict;
@@ -134,6 +143,9 @@ export function previewSourceImport(input: {
   const byteLength = new TextEncoder().encode(input.csvText).length;
   if (byteLength > MAX_IMPORT_BYTES) {
     return { preview: null, error: `That file is larger than the ${formatMegabytes(MAX_IMPORT_BYTES)} limit.` };
+  }
+  if (!looksLikeText(input.csvText)) {
+    return { preview: null, error: NOT_A_CSV_MESSAGE };
   }
 
   const parsed = Papa.parse<Record<string, unknown>>(input.csvText.trim(), {
@@ -224,11 +236,14 @@ function buildRow(input: {
 }): SourceImportRow {
   const descriptor = requireDescriptor(input.connector);
   const cells: Record<string, unknown> = {};
+  const label = textCell(input.rawRow[descriptor.identityColumns[0]!]).trim() || null;
+  const malformed = (problem: string, identity: string | null = null): SourceImportRow =>
+    ({ line: input.line, slug: null, identity, label, config: null, verdict: 'malformed', problem });
 
   for (const column of descriptor.columns) {
     const parsedCell = parseCell(column, textCell(input.rawRow[column.column]));
     if (parsedCell.problem) {
-      return malformed(input.line, parsedCell.problem);
+      return malformed(parsedCell.problem);
     }
     if (parsedCell.value !== undefined) {
       cells[column.column] = parsedCell.value;
@@ -246,7 +261,7 @@ function buildRow(input: {
     // not "nothing" — so it narrows the identity rather than failing the row.
     // A blank in the FIRST one leaves nothing to name the source after.
     if (position === 0) {
-      return malformed(input.line, `"${columnName}" is required`);
+      return malformed(`"${columnName}" is required`);
     }
     identityParts.push('');
   }
@@ -259,7 +274,7 @@ function buildRow(input: {
 
   const validation = input.connector.configSchema.safeParse(config);
   if (!validation.success) {
-    return malformed(input.line, describeValidationFailure(input.connector, validation.error), identity);
+    return malformed(describeValidationFailure(input.connector, validation.error, { config, cells }), identity);
   }
 
   if (input.identitiesSeenInFile.has(identity)) {
@@ -267,6 +282,7 @@ function buildRow(input: {
       line: input.line,
       slug: null,
       identity,
+      label,
       config: null,
       verdict: 'duplicate-in-file',
       problem: `${identityColumnList} appears more than once in this file`,
@@ -279,6 +295,7 @@ function buildRow(input: {
       line: input.line,
       slug: null,
       identity,
+      label,
       config: null,
       verdict: 'already-exists',
       problem: 'A source for this is already configured, so this row was left alone',
@@ -291,16 +308,17 @@ function buildRow(input: {
   const chosenSlug = slugify(requestedSlug).slice(0, MAX_SLUG_LENGTH).replace(/-+$/, '');
   if (requestedSlug.length > 0) {
     if (chosenSlug.length === 0) {
-      return malformed(input.line, `"${IMPORT_SLUG_COLUMN}" needs a letter or a number, got "${requestedSlug}"`, identity);
+      return malformed(`"${IMPORT_SLUG_COLUMN}" needs a letter or a number, got "${requestedSlug}"`, identity);
     }
     if (input.existingSlugs.has(chosenSlug)) {
-      return malformed(input.line, `"${IMPORT_SLUG_COLUMN}" is not free: another source is already named "${chosenSlug}"`, identity);
+      return malformed(`"${IMPORT_SLUG_COLUMN}" is not free: another source is already named "${chosenSlug}"`, identity);
     }
     if (input.takenSlugs.has(chosenSlug)) {
       return {
         line: input.line,
         slug: null,
         identity,
+        label,
         config: null,
         verdict: 'duplicate-in-file',
         problem: `the slug "${chosenSlug}" appears more than once in this file`,
@@ -317,22 +335,13 @@ function buildRow(input: {
     line: input.line,
     slug,
     identity,
+    label,
     // As written, not as parsed: adding one source by hand stores what was
     // typed, so the connector's defaults stay the connector's to change.
     config,
     verdict: 'ok',
     problem: null,
   };
-}
-
-/**
- * A malformed row, with the reason spelled out for the operator.
- * @param line - File line number.
- * @param problem - What is wrong, naming the column.
- * @param identity - The row's identity value when it got far enough to have one.
- */
-function malformed(line: number, problem: string, identity: string | null = null): SourceImportRow {
-  return { line, slug: null, identity, config: null, verdict: 'malformed', problem };
 }
 
 /**
@@ -481,29 +490,107 @@ function readAtPath(source: Record<string, unknown>, path: string): unknown {
 /**
  * Turn a schema rejection into a sentence that names the CSV column.
  *
- * Zod reports the config path it rejected (`crawl.maxPages`), which is not what
- * the operator typed into. The descriptor is walked backwards to find the
- * column that writes that path; when nothing maps — a schema-level refinement,
- * say — the raw path is reported rather than a guess.
+ * Zod reports the config path it rejected (`crawl.maxPages`, `urls.0`), which
+ * is not what the operator typed into. The column is found the way the config
+ * was built: first a column that declares that path, then — for a descriptor
+ * whose `buildConfig` puts a cell somewhere no column declares, as web's
+ * crawl-or-list does — the column whose cell holds the rejected value. Only
+ * when neither maps (a schema-level refinement, say) is the raw path reported,
+ * rather than a guess.
  * @param connector - Connector whose schema rejected the row.
  * @param error - The Zod error to describe.
- * @param error.issues
+ * @param error.issues - Zod's issues; the first one is described.
+ * @param row - The config that was validated and the cells it was built from.
+ * @param row.config - The config object the schema rejected.
+ * @param row.cells - Coerced cell values, keyed by column name.
  */
-function describeValidationFailure(connector: SourceConnector, error: { issues: Array<{ path: PropertyKey[]; message: string }> }): string {
+function describeValidationFailure(
+  connector: SourceConnector,
+  error: { issues: Array<{ path: PropertyKey[]; message: string }> },
+  row: { config: Record<string, unknown>; cells: Record<string, unknown> },
+): string {
   const descriptor = requireDescriptor(connector);
   const issue = error.issues[0];
   if (!issue) {
     return 'that row is not valid for this source type';
   }
-  const configPath = issue.path.map(segment => String(segment)).join('.');
-  const column = descriptor.columns.find(candidate => candidate.configPath === configPath);
+  const segments = issue.path.map(segment => String(segment));
+  const column = columnForPath(descriptor.columns, segments, row);
   if (column) {
     return `"${column.column}" is not valid: ${issue.message.toLowerCase()}`;
   }
-  if (configPath.length === 0) {
+  if (segments.length === 0) {
     return issue.message;
   }
-  return `${configPath} is not valid: ${issue.message.toLowerCase()}`;
+  return `${segments.join('.')} is not valid: ${issue.message.toLowerCase()}`;
+}
+
+/**
+ * The column a rejected config path came from.
+ * @param columns - The descriptor's columns.
+ * @param segments - The rejected path, one segment per level.
+ * @param row - The config that was validated and the cells it was built from.
+ * @param row.config - The config object.
+ * @param row.cells - Coerced cell values, keyed by column name.
+ * @returns The column, or undefined when no column can be shown to have written it.
+ */
+function columnForPath(
+  columns: BulkImportColumn[],
+  segments: string[],
+  row: { config: Record<string, unknown>; cells: Record<string, unknown> },
+): BulkImportColumn | undefined {
+  const declared = columns.find(candidate => candidate.configPath === segments.join('.'));
+  if (declared) {
+    return declared;
+  }
+  // Deepest first: `urls.0` is the URL a cell held, `urls` the list around it.
+  for (let depth = segments.length; depth > 0; depth -= 1) {
+    const value = readAtPath(row.config, segments.slice(0, depth).join('.'));
+    if (value === undefined) {
+      continue;
+    }
+    const holder = columns.find(candidate => cellHolds(row.cells[candidate.column], value));
+    if (holder) {
+      return holder;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Whether a coerced cell is the value found in the config: the same value, or
+ * for a list cell the same list. A rejected list item is matched one level up,
+ * where `columnForPath` meets the list it sits in.
+ * @param cell - The coerced cell value.
+ * @param value - The value found in the config.
+ */
+function cellHolds(cell: unknown, value: unknown): boolean {
+  if (cell === undefined) {
+    return false;
+  }
+  if (Array.isArray(cell) && Array.isArray(value)) {
+    return cell.length === value.length && cell.every((item, index) => Object.is(item, value[index]));
+  }
+  return Object.is(cell, value);
+}
+
+/**
+ * Whether uploaded text is plausibly a text file rather than binary.
+ *
+ * A spreadsheet saved as .xlsx, a PDF or a picture reaches the server as the
+ * browser's reading of its bytes as UTF-8: NUL characters and U+FFFD
+ * replacement characters. Reporting a missing column for those sends the
+ * operator to fix a header they never wrote. A real CSV has no NUL, and its
+ * replacement characters (a mis-encoded accent or two) are rare.
+ * @param text - The uploaded file's text.
+ */
+function looksLikeText(text: string): boolean {
+  if (text.includes('\u0000')) {
+    return false;
+  }
+  const sample = text.slice(0, 4096);
+  const replaced = sample.split('�').length - 1;
+  return replaced <= Math.max(2, sample.length * 0.01);
 }
 
 /* ------------------------------------------------------------------ */
