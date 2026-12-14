@@ -1,6 +1,6 @@
 /**
  * Moving a local-vault install's credentials onto KMS, against PGlite with KMS
- * faked in memory (`libs/crypto/fakeKms.ts`).
+ * faked in memory (`libs/crypto/testing/fakeKms.ts`).
  *
  * The bug this guards (vocion-core#204): flipping VOCION_CREDENTIAL_VAULT from
  * local to kms left every stored credential unreadable, because the KMS vault
@@ -18,7 +18,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const fault = vi.hoisted(() => ({ failOnCall: 0, calls: 0 }));
 
 vi.mock('@/libs/DB');
-vi.mock('@aws-sdk/client-kms', () => import('@/libs/crypto/fakeKms'));
+vi.mock('@aws-sdk/client-kms', () => import('@/libs/crypto/testing/fakeKms'));
 vi.mock('@/libs/crypto/credentialVault', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/libs/crypto/credentialVault')>();
   return {
@@ -44,7 +44,7 @@ const schema = await import('@/models/Schema');
 const { aesEncrypt } = await import('@/libs/crypto/credentialVault');
 const { localVault } = await import('@/libs/crypto/localVault');
 const { kmsDataKeys, kmsVault, resetKmsCache } = await import('@/libs/crypto/kmsVault');
-const { resetFakeKms } = await import('@/libs/crypto/fakeKms');
+const { resetFakeKms } = await import('@/libs/crypto/testing/fakeKms');
 const { rewrapLocalCredentialsToKms } = await import('@/services/CredentialVaultRewrap');
 
 const KEY_ARN = 'arn:aws:kms:us-west-2:000000000000:key/00000000-0000-0000-0000-000000000001';
@@ -304,6 +304,62 @@ describe('rewrapLocalCredentialsToKms', () => {
     ]);
     expect(await kmsDeksOf(NORTHWIND)).toHaveLength(1);
     await expect(readThroughKms(await row('api_token', old))).resolves.toBe('saved before the switch');
+  });
+
+  it('moves what the local vault sealed onto a KMS data key after a switch back, and leaves KMS-sealed rows alone', async () => {
+    // local -> kms -> local: the local vault seals with its own key but stamps
+    // the org's newest data key, which is now the KMS one.
+    const before = await storeApiToken(NORTHWIND, 'saved before the switch');
+    const onKms = await kmsVault({ kmsKeyArn: KEY_ARN }).encrypt(NORTHWIND, Buffer.from('saved on kms'));
+    await db.insert(schema.apiTokenSchema).values({ id: 'tok_kms', orgId: NORTHWIND, name: 'Strapi kms', platform: 'strapi', ...onKms });
+    const back = await storeApiToken(NORTHWIND, 'saved after switching back');
+    const kmsSealed = await row('api_token', 'tok_kms');
+
+    expect((await row('api_token', back)).dekId).toBe(onKms.dekId);
+
+    const report = await rewrapLocalCredentialsToKms(kmsDataKeys({ kmsKeyArn: KEY_ARN }));
+
+    expect(report).toEqual({
+      rewrapped: [{ orgId: NORTHWIND, dekId: onKms.dekId, createdDek: false, moved: { api_token: 2, source_credential: 0, user_mfa: 0 } }],
+      unmovable: [],
+      failed: [],
+      skippedOrgs: 0,
+    });
+    expect(await row('api_token', 'tok_kms')).toEqual(kmsSealed);
+    await expect(readThroughKms(await row('api_token', before))).resolves.toBe('saved before the switch');
+    await expect(readThroughKms(await row('api_token', back))).resolves.toBe('saved after switching back');
+
+    const rowsAfterFirst = await storedRows();
+    const second = await rewrapLocalCredentialsToKms(kmsDataKeys({ kmsKeyArn: KEY_ARN }));
+
+    expect(second.rewrapped).toEqual([]);
+    expect(await storedRows()).toEqual(rowsAfterFirst);
+  });
+
+  it('moves every row of an org larger than one page', async () => {
+    const first = await storeApiToken(NORTHWIND, 'secret-0');
+    const { dekId } = await row('api_token', first);
+    const total = 1201;
+    const rest = Array.from({ length: total - 1 }, (_, i) => {
+      const sealed = aesEncrypt(MASTER_KEY, Buffer.from(`secret-${i + 1}`));
+      return {
+        id: `tok_bulk_${String(i).padStart(4, '0')}`,
+        orgId: NORTHWIND,
+        name: `Strapi bulk ${i}`,
+        platform: 'strapi',
+        dekId,
+        ciphertext: sealed.ciphertext.toString('base64'),
+        nonce: sealed.nonce.toString('base64'),
+        authTag: sealed.authTag.toString('base64'),
+      };
+    });
+    await db.insert(schema.apiTokenSchema).values(rest);
+
+    const report = await rewrapLocalCredentialsToKms(kmsDataKeys({ kmsKeyArn: KEY_ARN }));
+
+    expect(report.rewrapped.map(o => o.moved.api_token)).toEqual([total]);
+    expect((await storedRows()).filter(r => r.dekId === dekId)).toEqual([]);
+    await expect(readThroughKms(await row('api_token', 'tok_bulk_1199'))).resolves.toBe('secret-1200');
   });
 
   it('reports ids and counts, never a key, ciphertext or plaintext', async () => {

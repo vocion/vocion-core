@@ -1,85 +1,116 @@
 /**
- * The check that the vault this process selected can read the keys stored.
+ * The check that the vault this process selected can read the credentials
+ * stored.
  *
  * `local` and `kms` disagree about what `source_dek.wrapped_dek` holds: the
  * local vault stores its master key there in plain base64, the KMS vault a KMS
- * ciphertext blob. Neither can read the other's rows, and neither notices. An
- * install switched from `local` to `kms` kept writing new credentials happily
- * while every credential it already held failed to decrypt, one request at a
- * time, with an error that named neither cause nor fix (vocion-core#204).
+ * ciphertext blob. Neither can read the other's credentials, and neither
+ * notices. An install switched from `local` to `kms` kept writing new
+ * credentials happily while every credential it already held failed to
+ * decrypt, one request at a time, with an error that named neither cause nor
+ * fix (vocion-core#204).
  *
- * So the first use of the vault asks the database which kind of key the stored
- * credentials hang off, and refuses to go on when it is the other kind:
+ * So the first use of the vault asks the database how the stored credentials
+ * were sealed, and refuses to go on when the selected vault cannot read them:
  *
- *   - `kms` selected, credentials still on a local DEK: run the re-wrap
- *     migration first. Every credential table is counted, revoked rows
- *     included, because a revoked login is still decrypted when two personal
- *     workspaces are merged.
- *   - `local` selected, any KMS DEK present: refused outright. The local vault
- *     cannot unwrap a KMS DEK, and it writes new credentials against the
- *     newest DEK row of an org whatever its kind, so carrying on would also
- *     point fresh credentials at a key they were not sealed with. There is no
- *     KMS-to-local migration: going back to a key kept in the same database
- *     is not a direction an install holding real credentials should take.
+ *   - `kms` selected: refused while any credential is sealed with a local key —
+ *     one pointing at a local data key, or one the local vault sealed but
+ *     stamped with a KMS data key (it does that once an org's newest data key is
+ *     a KMS one, on an install switched back from kms). Every table counts,
+ *     revoked rows included, because a revoked login is still decrypted when
+ *     two personal workspaces are merged. The way out is the re-wrap migration.
+ *   - `local` selected: refused while any credential points at a KMS data key
+ *     and no local key opens it, i.e. it was sealed under KMS. There is no
+ *     KMS-to-local migration: going back to a key kept in the same database is
+ *     not a direction an install holding real credentials should take. A KMS
+ *     data key with only locally sealed credentials on it is not refused: that
+ *     install reads everything it holds today.
  *
- * A fresh install has no DEK rows and passes either way, as does a healthy
- * install of either kind.
+ * A fresh install has no data keys and passes either way, as does a healthy
+ * install of either kind. The only scan is over credentials on KMS data keys,
+ * and only when a local key exists to try: an install that never ran the local
+ * vault, and a local install that never ran kms, read no ciphertext here.
  */
 
-import { count, eq, isNotNull, isNull } from 'drizzle-orm';
+import type { StoredCredential } from './storedCredentials';
+import { count, inArray } from 'drizzle-orm';
 import { db } from '@/libs/DB';
 import { apiTokenSchema, sourceCredentialSchema, sourceDekSchema, userMfaSchema } from '@/models/Schema';
 import { CredentialVaultMismatchError } from './credentialVault';
+import { localVaultKeys, openWithAny, storedCredentialsOn } from './storedCredentials';
 
 /** The command that moves a local install's credentials onto KMS. */
 export const REWRAP_COMMAND = 'npm run vault:rewrap-to-kms';
 
-/** How many stored credentials still hang off a local (unwrapped) DEK, per table. */
-export async function countCredentialsOnLocalDeks(): Promise<number> {
-  const [apiTokens, sourceCredentials, mfaSecrets] = await Promise.all([
-    db.select({ n: count() })
-      .from(apiTokenSchema)
-      .innerJoin(sourceDekSchema, eq(sourceDekSchema.id, apiTokenSchema.dekId))
-      .where(isNull(sourceDekSchema.kmsKeyArn)),
-    db.select({ n: count() })
-      .from(sourceCredentialSchema)
-      .innerJoin(sourceDekSchema, eq(sourceDekSchema.id, sourceCredentialSchema.dekId))
-      .where(isNull(sourceDekSchema.kmsKeyArn)),
-    db.select({ n: count() })
-      .from(userMfaSchema)
-      .innerJoin(sourceDekSchema, eq(sourceDekSchema.id, userMfaSchema.dekId))
-      .where(isNull(sourceDekSchema.kmsKeyArn)),
-  ]);
-  return (apiTokens[0]?.n ?? 0) + (sourceCredentials[0]?.n ?? 0) + (mfaSecrets[0]?.n ?? 0);
+/** The migration and what it needs, said the same way in both refusals. */
+const MIGRATION = `the re-wrap migration (${REWRAP_COMMAND}, with VOCION_KMS_KEY_ARN set and `
+  + 'VOCION_CREDENTIAL_VAULT_KEY at the value the app last ran local with)';
+
+/**
+ * How many credentials point at one of `dekIds`, all three tables counted.
+ * @param dekIds - The data keys.
+ */
+async function countCredentialsOn(dekIds: number[]): Promise<number> {
+  if (dekIds.length === 0) {
+    return 0;
+  }
+  // One query at a time: the same pattern as on a transaction's client.
+  const [tokens] = await db.select({ n: count() }).from(apiTokenSchema).where(inArray(apiTokenSchema.dekId, dekIds));
+  const [sources] = await db.select({ n: count() }).from(sourceCredentialSchema).where(inArray(sourceCredentialSchema.dekId, dekIds));
+  const [mfa] = await db.select({ n: count() }).from(userMfaSchema).where(inArray(userMfaSchema.dekId, dekIds));
+  return (tokens?.n ?? 0) + (sources?.n ?? 0) + (mfa?.n ?? 0);
 }
 
 /**
- * Throw a `CredentialVaultMismatchError` when the stored DEKs are of the other
- * kind than `kind`; resolve quietly otherwise.
+ * How many credentials on `dekIds` a local key does (`opens: true`) or does
+ * not open.
+ * @param dekIds - The KMS data keys.
+ * @param opens - Which side to count.
+ */
+async function countByLocalKey(dekIds: number[], opens: boolean): Promise<number> {
+  const keys = await localVaultKeys(db);
+  const matches = (row: StoredCredential): boolean => (openWithAny(row, keys) !== null) === opens;
+  let n = 0;
+  for await (const row of storedCredentialsOn(db, dekIds)) {
+    if (matches(row)) {
+      n += 1;
+    }
+  }
+  return n;
+}
+
+/**
+ * Throw a `CredentialVaultMismatchError` when the stored credentials cannot be
+ * read by the `kind` of vault; resolve quietly otherwise.
  * @param kind - The vault this process selected.
  */
 export async function assertVaultMatchesStoredKeys(kind: 'kms' | 'local'): Promise<void> {
+  const deks = await db.select({ id: sourceDekSchema.id, kmsKeyArn: sourceDekSchema.kmsKeyArn }).from(sourceDekSchema);
+  const localIds = deks.filter(d => d.kmsKeyArn === null).map(d => d.id);
+  const kmsIds = deks.filter(d => d.kmsKeyArn !== null).map(d => d.id);
+
   if (kind === 'kms') {
-    const onLocal = await countCredentialsOnLocalDeks();
+    const onLocal = (await countCredentialsOn(localIds)) + (kmsIds.length > 0 ? await countByLocalKey(kmsIds, true) : 0);
     if (onLocal > 0) {
       throw new CredentialVaultMismatchError(
-        `VOCION_CREDENTIAL_VAULT=kms, but ${onLocal} stored credential(s) are still encrypted under `
-        + 'the local vault key, which KMS cannot read. Set VOCION_CREDENTIAL_VAULT back to local, '
-        + `run the re-wrap migration (${REWRAP_COMMAND}, with VOCION_KMS_KEY_ARN set), then switch `
-        + 'to kms again.',
+        `VOCION_CREDENTIAL_VAULT=kms, but ${onLocal} stored credential(s) are still sealed with the local `
+        + `vault key, which KMS cannot read. To move them onto KMS, stop the app, run ${MIGRATION}, then `
+        + 'start it again with VOCION_CREDENTIAL_VAULT=kms.',
       );
     }
     return;
   }
-  const [kmsDeks] = await db
-    .select({ n: count() })
-    .from(sourceDekSchema)
-    .where(isNotNull(sourceDekSchema.kmsKeyArn));
-  if ((kmsDeks?.n ?? 0) > 0) {
+
+  if (kmsIds.length === 0) {
+    return;
+  }
+  const sealedByKms = await countByLocalKey(kmsIds, false);
+  if (sealedByKms > 0) {
     throw new CredentialVaultMismatchError(
-      'VOCION_CREDENTIAL_VAULT is local, but this database holds data keys wrapped by AWS KMS, which '
-      + 'the local vault cannot read. Moving from kms back to local is not supported: set '
-      + 'VOCION_CREDENTIAL_VAULT=kms and VOCION_KMS_KEY_ARN to the key these were wrapped with.',
+      `VOCION_CREDENTIAL_VAULT is local, but ${sealedByKms} stored credential(s) are sealed under AWS KMS, `
+      + 'which the local vault cannot read. Moving from kms back to local is not supported. '
+      + `Stop the app, run ${MIGRATION} for anything saved while the vault was local, then start it `
+      + 'with VOCION_CREDENTIAL_VAULT=kms and VOCION_KMS_KEY_ARN set to the key the others were wrapped with.',
     );
   }
 }

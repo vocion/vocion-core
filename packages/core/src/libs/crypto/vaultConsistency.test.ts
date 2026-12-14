@@ -17,7 +17,7 @@ import { and, gt, isNull, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/libs/DB');
-vi.mock('@aws-sdk/client-kms', () => import('./fakeKms'));
+vi.mock('@aws-sdk/client-kms', () => import('./testing/fakeKms'));
 
 const MASTER_KEY = randomBytes(32).toString('base64');
 vi.stubEnv('VOCION_CREDENTIAL_VAULT_KEY', MASTER_KEY);
@@ -27,7 +27,7 @@ const schema = await import('@/models/Schema');
 const { buildCredentialVault, CredentialVaultMismatchError, resetCredentialVault, VaultDecryptionError } = await import('./credentialVault');
 const { localVault } = await import('./localVault');
 const { kmsDataKeys, kmsVault, resetKmsCache } = await import('./kmsVault');
-const { resetFakeKms } = await import('./fakeKms');
+const { resetFakeKms } = await import('./testing/fakeKms');
 const { rewrapLocalCredentialsToKms } = await import('@/services/CredentialVaultRewrap');
 
 const KEY_ARN = 'arn:aws:kms:us-west-2:000000000000:key/00000000-0000-0000-0000-000000000002';
@@ -75,9 +75,41 @@ async function readToken(vault: CredentialVault, id: string): Promise<string> {
   return (await vault.decrypt(ORG, row.ciphertext!, row.nonce!, row.authTag!, row.dekId!)).toString('utf8');
 }
 
+/**
+ * A connector credential sealed by `vault`, the way connector installs store one.
+ * @param vault - The vault that seals it.
+ */
+async function storeSourceCredential(vault: Pick<CredentialVault, 'encrypt'>): Promise<void> {
+  const [install] = await db
+    .insert(schema.sourceInstallSchema)
+    .values({ orgId: ORG, sourceSlug: 'jira', installedBy: 'tester' })
+    .returning({ id: schema.sourceInstallSchema.id });
+  const sealed = await vault.encrypt(ORG, Buffer.from('{"apiToken":"jira-token"}'));
+  await db.insert(schema.sourceCredentialSchema).values({ installId: install!.id, displayName: 'Jira', ...sealed });
+}
+
+/**
+ * A person's TOTP secret sealed by `vault` under the scope `user:<id>`, as `mfa.ts` does.
+ * @param vault - The vault that seals it.
+ */
+async function storeMfaSecret(vault: Pick<CredentialVault, 'encrypt'>): Promise<void> {
+  await db.insert(schema.userSchema).values({ id: 'user_sam', email: 'sam@northwind.example', name: 'Sam' });
+  const sealed = await vault.encrypt('user:user_sam', Buffer.from('JBSWY3DPEHPK3PXP'));
+  await db.insert(schema.userMfaSchema).values({ userId: 'user_sam', ...sealed });
+}
+
+/** Mint the org's KMS data key without storing a credential under it. */
+async function mintKmsDataKey(): Promise<number> {
+  return (await kmsVault({ kmsKeyArn: KEY_ARN }).encrypt(ORG, Buffer.from('unused'))).dekId;
+}
+
 beforeEach(async () => {
   resetFakeKms();
+  await db.delete(schema.userMfaSchema);
   await db.delete(schema.apiTokenSchema);
+  await db.delete(schema.sourceCredentialSchema);
+  await db.delete(schema.sourceInstallSchema);
+  await db.delete(schema.userSchema);
   await db.delete(schema.sourceDekSchema);
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -137,10 +169,78 @@ describe('the vault on an install whose keys are of the other kind', () => {
     expect((error as Error).message).not.toContain(MASTER_KEY);
   });
 
-  it('refuses local once any data key is wrapped by KMS: kms to local is not supported', async () => {
+  it('refuses kms over connector credentials and MFA secrets on a local key, not only supplied keys', async () => {
+    await storeSourceCredential(localVault());
+
+    await expect(vaultFor('kms').encrypt(ORG, Buffer.from('new'))).rejects.toThrow(/1 stored credential\(s\)/);
+
+    await db.delete(schema.sourceCredentialSchema);
+    await storeMfaSecret(localVault());
+
+    // A stranded TOTP secret locks its person out of signing in.
+    await expect(vaultFor('kms').encrypt(ORG, Buffer.from('new'))).rejects.toThrow(/1 stored credential\(s\)/);
+  });
+
+  it('refuses kms over a credential the local vault sealed but stamped with a KMS data key', async () => {
+    // Switched to kms (which minted a KMS data key), then back to local: the
+    // local vault seals with its own key and stamps the org's newest data key.
+    await mintKmsDataKey();
+    await storeToken(localVault(), 'tok_back', 'saved-after-switching-back');
+
+    expect((await db.select().from(schema.sourceDekSchema)).filter(d => d.kmsKeyArn === null)).toEqual([]);
+    await expect(readToken(vaultFor('kms'), 'tok_back')).rejects.toThrow(/1 stored credential\(s\)[\s\S]*npm run vault:rewrap-to-kms/);
+  });
+
+  it('refuses local once a credential is sealed under KMS: kms to local is not supported', async () => {
     await storeToken(kmsVault({ kmsKeyArn: KEY_ARN }), 'tok_kms', 'kms-secret');
 
-    await expect(readToken(vaultFor('local'), 'tok_kms')).rejects.toThrow(/kms back to local is not supported/);
+    await expect(readToken(vaultFor('local'), 'tok_kms')).rejects.toThrow(/kms back to local is not supported[\s\S]*npm run vault:rewrap-to-kms/);
+  });
+
+  it('sends the operator one way from either refusal: migrate, then kms', async () => {
+    // Both kinds present: kms refuses over tok_local, local over tok_kms. Had
+    // the kms refusal said "set it back to local", the two would point at each
+    // other and neither would lead anywhere.
+    await storeToken(localVault(), 'tok_local', 'local-secret');
+    await storeToken(kmsVault({ kmsKeyArn: KEY_ARN }), 'tok_kms', 'kms-secret');
+
+    const onKms = await readToken(vaultFor('kms'), 'tok_local').then(() => null, (e: unknown) => e);
+    const onLocal = await readToken(vaultFor('local'), 'tok_kms').then(() => null, (e: unknown) => e);
+
+    for (const refusal of [onKms, onLocal]) {
+      expect(refusal).toBeInstanceOf(CredentialVaultMismatchError);
+      expect((refusal as Error).message).toMatch(/npm run vault:rewrap-to-kms[\s\S]*VOCION_CREDENTIAL_VAULT=kms/);
+      expect((refusal as Error).message).not.toMatch(/VOCION_CREDENTIAL_VAULT( back)? to local|VOCION_CREDENTIAL_VAULT=local/);
+    }
+  });
+});
+
+describe('an install that went from local to kms and back', () => {
+  it('keeps working on local while nothing was sealed under KMS', async () => {
+    await storeToken(localVault(), 'tok_before', 'saved-before');
+    await mintKmsDataKey();
+    await storeToken(localVault(), 'tok_after', 'saved-after-switching-back');
+    const vault = vaultFor('local');
+
+    await expect(readToken(vault, 'tok_before')).resolves.toBe('saved-before');
+    await expect(readToken(vault, 'tok_after')).resolves.toBe('saved-after-switching-back');
+  });
+
+  it('reads every credential on kms after the migration, whichever key each was sealed with', async () => {
+    await storeToken(localVault(), 'tok_before', 'saved-before');
+    await storeToken(kmsVault({ kmsKeyArn: KEY_ARN }), 'tok_kms', 'saved-on-kms');
+    await storeToken(localVault(), 'tok_after', 'saved-after-switching-back');
+
+    await expect(readToken(vaultFor('local'), 'tok_kms')).rejects.toBeInstanceOf(CredentialVaultMismatchError);
+
+    const report = await rewrapLocalCredentialsToKms(kmsDataKeys({ kmsKeyArn: KEY_ARN }));
+    const vault = vaultFor('kms');
+
+    expect(report.failed).toEqual([]);
+    expect(report.unmovable).toEqual([]);
+    await expect(readToken(vault, 'tok_before')).resolves.toBe('saved-before');
+    await expect(readToken(vault, 'tok_kms')).resolves.toBe('saved-on-kms');
+    await expect(readToken(vault, 'tok_after')).resolves.toBe('saved-after-switching-back');
   });
 });
 

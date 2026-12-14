@@ -24,9 +24,10 @@
  * `VOCION_CREDENTIAL_VAULT`:
  *   - `kms` → kmsVault (requires `VOCION_KMS_KEY_ARN`)
  *   - anything else / unset → localVault
- * and refuses to use either while the database holds keys of the other kind
- * (`vaultConsistency.ts`). Moving local → kms is the re-wrap migration
- * (`services/CredentialVaultRewrap.ts`); kms → local is refused.
+ * and refuses to use either while the database holds credentials it cannot
+ * read because the other kind sealed them (`vaultConsistency.ts`). Moving
+ * local → kms is the re-wrap migration (`services/CredentialVaultRewrap.ts`);
+ * kms → local is refused.
  *
  * Crypto choice: AES-256-GCM. 12-byte random nonce per encryption;
  * 16-byte auth tag stored separately. Nonces are never reused (we
@@ -89,9 +90,9 @@ export class VaultDecryptionError extends Error {
 }
 
 /**
- * The vault this process selected cannot read the keys the database holds:
- * `kms` with credentials still on local keys, or `local` with KMS-wrapped keys
- * present (`vaultConsistency.ts`).
+ * The vault this process selected cannot read the credentials the database
+ * holds: `kms` with credentials still sealed with a local key, or `local` with
+ * credentials sealed under KMS (`vaultConsistency.ts`).
  *
  * A `VaultDecryptionError` because it keeps the same promise: the message names
  * the variables and the command that fix it, and no secret, ciphertext or
