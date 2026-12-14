@@ -24,7 +24,7 @@ vi.stubEnv('VOCION_CREDENTIAL_VAULT_KEY', MASTER_KEY);
 
 const { db } = await import('@/libs/DB');
 const schema = await import('@/models/Schema');
-const { buildCredentialVault, CredentialVaultMismatchError, resetCredentialVault, VaultDecryptionError } = await import('./credentialVault');
+const { buildCredentialVault, CredentialVaultMismatchError, reportVaultMismatchAtBoot, resetCredentialVault, VaultDecryptionError } = await import('./credentialVault');
 const { localVault } = await import('./localVault');
 const { kmsDataKeys, kmsVault, resetKmsCache } = await import('./kmsVault');
 const { resetFakeKms } = await import('./testing/fakeKms');
@@ -142,6 +142,55 @@ describe('the vault on an install whose keys match it', () => {
     await storeToken(kmsVault({ kmsKeyArn: KEY_ARN }), 'tok_kms', 'kms-secret');
 
     await expect(readToken(vaultFor('kms'), 'tok_kms')).resolves.toBe('kms-secret');
+  });
+});
+
+describe('the check on a kms install that holds no local key', () => {
+  it('reads no stored ciphertext: there is no key to try on it', async () => {
+    await storeToken(kmsVault({ kmsKeyArn: KEY_ARN }), 'tok_kms', 'kms-secret');
+    vi.stubEnv('VOCION_CREDENTIAL_VAULT_KEY', '');
+    const vault = vaultFor('kms');
+    const select = vi.spyOn(db, 'select');
+
+    await vault.encrypt(ORG, Buffer.from('new'));
+
+    const readCiphertext = select.mock.calls.some(([columns]) => columns !== undefined && 'ciphertext' in columns);
+    select.mockRestore();
+    vi.stubEnv('VOCION_CREDENTIAL_VAULT_KEY', MASTER_KEY);
+
+    expect(readCiphertext).toBe(false);
+  });
+});
+
+describe('the check at boot', () => {
+  it('names a mismatch in the startup log and lets the process start', async () => {
+    await storeToken(localVault(), 'tok_local', 'local-secret');
+    vaultFor('kms');
+    resetCredentialVault();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await expect(reportVaultMismatchAtBoot()).resolves.toBeUndefined();
+
+    const lines = logged.mock.calls.map(([line]) => String(line));
+    logged.mockRestore();
+
+    expect(lines).toEqual([expect.stringMatching(/^\[vault\] VOCION_CREDENTIAL_VAULT=kms, but 1 stored credential\(s\)[\s\S]*npm run vault:rewrap-to-kms/)]);
+    // Reporting is not passing: the vault still refuses.
+    await expect(buildCredentialVault().encrypt(ORG, Buffer.from('new'))).rejects.toBeInstanceOf(CredentialVaultMismatchError);
+  });
+
+  it('says nothing on a healthy install', async () => {
+    await storeToken(localVault(), 'tok_local', 'local-secret');
+    vaultFor('local');
+    resetCredentialVault();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await reportVaultMismatchAtBoot();
+
+    const lines = logged.mock.calls.length;
+    logged.mockRestore();
+
+    expect(lines).toBe(0);
   });
 });
 

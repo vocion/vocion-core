@@ -195,13 +195,16 @@ export function lazyKmsVault(kmsKeyArn: string): CredentialVault {
   };
 }
 
+/** The selected vault's check, shared by boot and first use. */
+let _check: (() => Promise<void>) | null = null;
+
 /**
  * `vault`, refusing every call until the stored keys are known to be of its
  * kind (`assertVaultMatchesStoredKeys`).
  *
- * Checked on first use rather than at boot because nothing builds a vault at
- * boot; either way the refusal comes before any credential is read or written.
- * A pass is remembered for the life of the process. A refusal is not, so a
+ * The refusal comes before any credential is read or written. Boot runs the
+ * same check once to report a mismatch early (`reportVaultMismatchAtBoot`),
+ * and its pass counts here. A pass is remembered for the life of the process. A refusal is not, so a
  * process left running while the operator runs the migration recovers on its
  * next call instead of needing a restart.
  * @param vault - The vault the environment selected.
@@ -220,6 +223,7 @@ function checkedOnFirstUse(vault: CredentialVault): CredentialVault {
     }
     return passed;
   };
+  _check = ready;
   return {
     kind: vault.kind,
     encrypt: async (orgId, plaintext) => {
@@ -239,6 +243,25 @@ function checkedOnFirstUse(vault: CredentialVault): CredentialVault {
         }
       : {}),
   };
+}
+
+/**
+ * Run the vault check once at boot, so a vault that cannot read the stored
+ * credentials is named in the startup log, not on the first request that
+ * needs one (vocion-core#204). It only reports: the process still starts, and
+ * the same check refuses every vault call until it passes.
+ */
+export async function reportVaultMismatchAtBoot(): Promise<void> {
+  try {
+    buildCredentialVault();
+  } catch (error) {
+    // A vault that cannot be built at all: kms selected without its key ARN.
+    console.error(`[vault] ${error instanceof Error ? error.message : String(error)}`);
+    return;
+  }
+  // A mismatch is logged by the check itself. Any other failure is a database
+  // not answering yet, and the first use of the vault runs the check again.
+  await _check?.().catch(() => {});
 }
 
 export function buildCredentialVault(): CredentialVault {
@@ -270,4 +293,5 @@ export function buildCredentialVault(): CredentialVault {
 /** Test escape hatch. */
 export function resetCredentialVault(): void {
   _vault = null;
+  _check = null;
 }

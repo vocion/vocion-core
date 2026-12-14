@@ -405,7 +405,9 @@ The two vaults cannot read each other's keys, so `buildCredentialVault` checks
 the stored keys before its first call (`libs/crypto/vaultConsistency.ts`) and
 throws `CredentialVaultMismatchError` (a `VaultDecryptionError`) on a mismatch:
 `kms` with any credential still sealed with a local key, or `local` with any
-credential sealed under KMS. A row's `dek_id` does not say which: the local
+credential sealed under KMS. Boot runs the same check once and logs the
+mismatch as `[vault] …` without stopping the process (`instrumentation.ts`).
+A row's `dek_id` does not say which: the local
 vault stamps the org's newest DEK of either kind, so after a kms -> local
 switch it points local-sealed rows at a KMS DEK. Both the check and the
 migration therefore try the local keys on rows under KMS DEKs
