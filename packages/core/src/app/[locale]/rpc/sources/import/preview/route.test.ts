@@ -76,7 +76,16 @@ describe('POST /rpc/sources/import/preview', () => {
     const res = await post('not json');
 
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('Bad JSON');
+    expect((await res.json()).error).toBe('Expected a JSON object with "kind" and "csv"');
+  });
+
+  it('answers a failure it did not expect with a sentence, not a crash', async () => {
+    vi.mocked(previewSourceImportForOrg).mockRejectedValueOnce(new Error('relation "knowledge_source" does not exist'));
+
+    const res = await post({ kind: 'web', csv: 'slug,url\n,https://a.example' });
+
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).toBe('That file could not be read. Nothing was added.');
   });
 
   it('refuses a body with no kind', async () => {

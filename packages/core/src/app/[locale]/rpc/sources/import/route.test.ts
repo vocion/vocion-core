@@ -123,13 +123,13 @@ describe('POST /rpc/sources/import', () => {
     expect((await res.json()).error).toMatch(/"web-a" already exists/);
   });
 
-  it('answers 400 with the message when the write fails some other way', async () => {
+  it('keeps the database\'s own words out of the answer when the write fails some other way', async () => {
     vi.mocked(commitSourceImportForOrg).mockRejectedValue(new Error('connection lost'));
 
     const res = await post({ kind: 'web', csv: 'slug,url\n,https://a.example' });
 
-    expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe('connection lost');
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).toBe('Those sources could not be added. Nothing was added.');
   });
 
   it('refuses a body with no kind', async () => {
