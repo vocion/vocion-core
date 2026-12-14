@@ -545,16 +545,21 @@ export default defineConfig<ChromaticConfig>({
       timeout: projectTimeout(180 * 1000, 90 * 1000),
       use: { ...devices['Desktop Chrome'] },
     },
-    // CSV bulk import of sources. Self-seeding on a FRESH PGlite
-    // DB like the tour, so no Clerk setup project and no dependencies.
-    // Run with: npx playwright test --project=bulk-import
-    {
-      name: 'bulk-import',
-      testDir: './e2e/bulk-import',
-      timeout: 120 * 1000,
-      retries: 0,
-      use: { ...devices['Desktop Chrome'] },
-    },
+    // CSV bulk import of sources. Self-seeding like the tour: it creates the
+    // first Org on a FRESH database, which a database other specs have already
+    // seeded refuses (one Org per server), so like the tour it is defined only
+    // outside CI. Run with: npx playwright test --project=bulk-import
+    ...(CI
+      ? []
+      : [
+          {
+            name: 'bulk-import',
+            testDir: './e2e/bulk-import',
+            timeout: 120 * 1000,
+            retries: 0,
+            use: { ...devices['Desktop Chrome'] },
+          },
+        ]),
     ...(process.env.CI
       ? [
           {
