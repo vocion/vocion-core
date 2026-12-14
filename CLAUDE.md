@@ -404,16 +404,20 @@ credential stored under the previous one.
 The two vaults cannot read each other's keys, so `buildCredentialVault` checks
 the stored keys before its first call (`libs/crypto/vaultConsistency.ts`) and
 throws `CredentialVaultMismatchError` (a `VaultDecryptionError`) on a mismatch:
-`kms` with any credential still on a local DEK, or `local` with any KMS-wrapped
-DEK present. **Cutover from `local` to `kms`: stop the app, run
+`kms` with any credential still sealed with a local key, or `local` with any
+credential sealed under KMS. A row's `dek_id` does not say which: the local
+vault stamps the org's newest DEK of either kind, so after a kms -> local
+switch it points local-sealed rows at a KMS DEK. Both the check and the
+migration therefore try the local keys on rows under KMS DEKs
+(`libs/crypto/storedCredentials.ts`). **Cutover from `local` to `kms`: stop the app, run
 `npm run vault:rewrap-to-kms` with `VOCION_KMS_KEY_ARN` and the current
 `VOCION_CREDENTIAL_VAULT_KEY` set, then flip the variables and start** — never
 the flip first. The migration (`services/CredentialVaultRewrap.ts`) moves
 `api_token`, `source_credential` and `user_mfa` rows one transaction per org,
 is idempotent, reports rows no key opens instead of touching them, and leaves
 the old `source_dek` rows in place. `kms` back to `local` is refused. A new
-table that stores vault ciphertext with a `dek_id` must be added to both the
-migration and the check.
+table that stores vault ciphertext with a `dek_id` must be added to
+`storedCredentials.ts` and to the check's count.
 
 ## Multi-Tenancy
 

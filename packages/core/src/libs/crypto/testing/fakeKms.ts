@@ -2,7 +2,7 @@
  * Test double for `@aws-sdk/client-kms`: the two commands the vault sends,
  * answered in memory. No test may call real KMS.
  *
- *   vi.mock('@aws-sdk/client-kms', () => import('@/libs/crypto/fakeKms'));
+ *   vi.mock('@aws-sdk/client-kms', () => import('@/libs/crypto/testing/fakeKms'));
  *
  * GenerateDataKey hands out a random 32-byte key and an opaque blob; Decrypt
  * returns the key only for a blob this fake issued under the same key ARN, and
@@ -44,11 +44,6 @@ export class KMSClient {
     }
     return { Plaintext: Uint8Array.from(found.plaintext) };
   }
-}
-
-/** How many data keys this fake has issued since the last reset. */
-export function fakeKmsIssuedCount(): number {
-  return issued.size;
 }
 
 /** Forget every issued data key. */
