@@ -3,7 +3,8 @@
  *
  *   GET  → { sources, connectors }
  *           - `sources`: this org's configured rows, each with its latest sync run
- *           - `connectors`: built-in picker tiles (web, drive, ...)
+ *           - `connectors`: built-in picker tiles (web, drive, ...), each
+ *             flagged with whether it accepts a CSV bulk import
  *   POST → create a new source row from { kind, slug?, configJson, startSyncing? }
  *           (admins only); it starts syncing unless `startSyncing` is false.
  *
@@ -96,6 +97,9 @@ export async function GET() {
     // The scopes the third party must grant, when the connector knows them —
     // the page marks the ones a failed run named as missing.
     requiredScopes: c.requiredScopes ? [...c.requiredScopes] : null,
+    // Whether the Add-source dialog should offer the "Import many" tab. The
+    // descriptor itself stays server-side; the page only needs the yes/no.
+    supportsBulkImport: c.bulkImport !== undefined,
   }));
   return Response.json({ sources: withStatus, connectors });
 }

@@ -37,6 +37,8 @@ import { ConnectorList } from './connectors/ConnectorList';
 import { buildConnections, catalogEntries, connectorSlugFor } from './connectors/connectorRows';
 import { connectOutcomeMessage, readConnectOutcome } from './connectOutcome';
 import { firstSyncNotice, firstSyncRunOf, firstSyncWatchAfter, firstSyncWatchAfterSave, withoutStartedNotice, withStartedNoticeExpired } from './firstSyncWatch';
+import { AddSourceDialogFrame, FIELD_CLASS } from './sources/AddSourceDialogFrame';
+import { BulkImportSourcesForm } from './sources/BulkImportSourcesForm';
 
 /** How often to re-read the list while a sync is running somewhere. */
 const RUNNING_SYNC_POLL_MS = 5000;
@@ -1201,134 +1203,6 @@ async function createSource(kind: string, configJson: Record<string, unknown>): 
   return { error, sourceId: id, firstSync };
 }
 
-/**
- * The chrome every add-source form shares: title, error strip, Cancel and the
- * submit button's pending state. The fields themselves differ per connector —
- * a web crawl needs a start URL, Strapi needs an instance and its collections —
- * so each form owns its own state and hands its config to `onSubmit`.
- * @param root0
- * @param root0.title
- * @param root0.lead
- * @param root0.error
- * @param root0.requirement
- * @param root0.notice
- * @param root0.submitLabel
- * @param root0.submitting
- * @param root0.canSubmit
- * @param root0.onClose
- * @param root0.onSubmit
- * @param root0.children
- */
-function AddSourceDialogFrame({
-  title,
-  lead,
-  error,
-  requirement,
-  notice,
-  submitLabel,
-  submitting,
-  canSubmit,
-  onClose,
-  onSubmit,
-  children,
-}: {
-  title: string;
-  /** A small mark before the title: the connector's tile. */
-  lead?: React.ReactNode;
-  error: string | null;
-  requirement: string | null;
-  /** A standing note about what saving will do, shown above the fields. */
-  notice: string | null;
-  /** Wording for the submit button — "Connect" when adding, "Save changes" when editing. */
-  submitLabel: string;
-  submitting: boolean;
-  canSubmit: boolean;
-  onClose: () => void;
-  onSubmit: (e: React.FormEvent) => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      {/* Header and footer are pinned and only the fields scroll, so a validation
-          error — which lands in the footer, next to the button that triggered it —
-          is visible wherever the operator has scrolled to. */}
-      <div className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-xl border bg-background shadow-xl">
-        <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col">
-          <div className="flex items-center gap-3 border-b px-4 py-3">
-            {lead}
-            <h3 className="font-display text-lg">{title}</h3>
-          </div>
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-            {notice
-              ? (
-                  <p className="rounded-lg border border-dashed bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                    {notice}
-                  </p>
-                )
-              : null}
-            {children}
-          </div>
-          <div className="border-t px-4 py-3">
-            {error
-              ? (
-                  <div
-                    role="alert"
-                    className="mb-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
-                  >
-                    {error}
-                  </div>
-                )
-              : null}
-            <div className="flex items-center justify-between gap-3">
-              {/* What is still missing, said out loud rather than left for the
-                  operator to infer from a greyed-out button. */}
-              {requirement
-                ? (
-                    // Announced, because a screen-reader user gets no other
-                    // signal that the submit button is refusing and why.
-                    <p role="status" aria-live="polite" className="flex items-start gap-1.5 text-sm text-destructive">
-                      <CircleAlert className="mt-0.5 size-4 shrink-0" />
-                      {`Still needed: ${requirement}`}
-                    </p>
-                  )
-                : <span />}
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="rounded-full px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground"
-                >
-                  Cancel
-                </button>
-                {/* The title rides the wrapper, not the button: a disabled button
-                    swallows its own hover events, so its tooltip never opens. */}
-                <span title={canSubmit ? undefined : (requirement ?? undefined)}>
-                  <button
-                    type="submit"
-                    disabled={submitting || !canSubmit}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-foreground px-3 py-1.5 text-sm font-medium text-background transition-colors hover:bg-foreground/90 disabled:opacity-50"
-                  >
-                    {submitting
-                      ? (
-                          <>
-                            <Loader2 className="size-3 animate-spin" />
-                            Saving…
-                          </>
-                        )
-                      : submitLabel}
-                  </button>
-                </span>
-              </div>
-            </div>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
-}
-
-const FIELD_CLASS = 'mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm';
-
 /** Ties the Strapi token label to its input without nesting the eye button inside the label. */
 const TOKEN_INPUT_ID = 'strapi-api-token';
 
@@ -1404,9 +1278,11 @@ function describeMissingPiece(state: {
   return null;
 }
 
-function AddWebSourceDialog({ kind, title, lead, existing, onClose, onAdded }: {
+function AddWebSourceDialog({ kind, title, lead, tabs, existing, onClose, onAdded }: {
   kind: string;
   title: string;
+  /** The one-or-many switcher, when this connector also takes a CSV. */
+  tabs?: React.ReactNode;
   /** The connector's tile, drawn before the title. */
   lead?: React.ReactNode;
   /** The source being edited, or null when adding a new one. */
@@ -1449,6 +1325,7 @@ function AddWebSourceDialog({ kind, title, lead, existing, onClose, onAdded }: {
     <AddSourceDialogFrame
       title={title}
       lead={lead}
+      tabs={tabs}
       error={error}
       requirement={url.trim().length > 0 ? null : 'a URL to read'}
       submitLabel={existing ? 'Save changes' : 'Connect'}
@@ -1648,6 +1525,7 @@ function SourceConfigInput({ field, value, onChange }: {
  * @param props.kind - Connector slug.
  * @param props.title - Dialog heading.
  * @param props.lead
+ * @param props.tabs
  * @param props.fields - The fields this connector asks for.
  * @param props.existing - The source being edited, or null when adding a new one.
  * @param props.connectInfo
@@ -1655,9 +1533,11 @@ function SourceConfigInput({ field, value, onChange }: {
  * @param props.onClose - Called when the dialog is dismissed.
  * @param props.onAdded - Called after the source is saved.
  */
-function AddConfigurableSourceDialog({ kind, title, lead, fields, existing, connectInfo, pasteFirst, onClose, onAdded }: {
+function AddConfigurableSourceDialog({ kind, title, lead, tabs, fields, existing, connectInfo, pasteFirst, onClose, onAdded }: {
   kind: string;
   title: string;
+  /** The one-or-many switcher, when this connector also takes a CSV. */
+  tabs?: React.ReactNode;
   /** The connector's tile, drawn before the title. */
   lead?: React.ReactNode;
   fields: ConfigField[];
@@ -1727,6 +1607,7 @@ function AddConfigurableSourceDialog({ kind, title, lead, fields, existing, conn
     <AddSourceDialogFrame
       title={title}
       lead={lead}
+      tabs={tabs}
       error={error}
       requirement={describeMissingFields([...credentialMissing, ...missingLabels])}
       submitLabel={existing ? 'Save changes' : 'Connect'}
@@ -2503,6 +2384,24 @@ function AddSourceDialog({
   // same fields as the add would be a second place for the config to drift.
   const title = source ? `${connectorName} settings` : `Connect ${connectorName}`;
   const lead = <IntegrationLogo brand={connector?.brand} name={connectorName} icon={connectorIcon(connector?.icon ?? '')} size="sm" />;
+  // A file describes new sources, so the import is offered when adding and
+  // never when editing the one source a person opened.
+  const canImport = source === null && connector?.supportsBulkImport === true;
+  const [mode, setMode] = useState<AddSourceMode>('single');
+  const tabs = canImport ? <AddSourceModeTabs mode={mode} onChange={setMode} /> : undefined;
+  if (canImport && mode === 'bulk') {
+    return (
+      <BulkImportSourcesForm
+        kind={kind}
+        connectorName={connectorName}
+        title={`Import ${connectorName} sources`}
+        lead={lead}
+        tabs={tabs}
+        onClose={onClose}
+        onImported={onAdded}
+      />
+    );
+  }
   if (kind === 'strapi') {
     return <AddStrapiSourceDialog kind={kind} title={title} lead={lead} existing={source} onClose={onClose} onAdded={onAdded} />;
   }
@@ -2511,7 +2410,7 @@ function AddSourceDialog({
   // `web`'s crawl toggle hides and shows a second field, which a flat list of
   // inputs cannot express.
   if (kind === 'web') {
-    return <AddWebSourceDialog kind={kind} title={title} lead={lead} existing={source} onClose={onClose} onAdded={onAdded} />;
+    return <AddWebSourceDialog kind={kind} title={title} lead={lead} tabs={tabs} existing={source} onClose={onClose} onAdded={onAdded} />;
   }
   // Every other connector describes its own fields, so one form renders them all.
   const fields = configFieldsFor(kind);
@@ -2520,6 +2419,7 @@ function AddSourceDialog({
       kind={kind}
       title={title}
       lead={lead}
+      tabs={tabs}
       fields={fields}
       existing={source}
       connectInfo={connectInfo}
@@ -2527,6 +2427,40 @@ function AddSourceDialog({
       onClose={onClose}
       onAdded={onAdded}
     />
+  );
+}
+
+/** Which way of adding sources the dialog is showing. */
+type AddSourceMode = 'single' | 'bulk';
+
+/**
+ * Switch between adding one source by hand and importing a file of them.
+ * Rendered only for a connector that accepts a file.
+ * @param root0 - Component props.
+ * @param root0.mode - The tab showing.
+ * @param root0.onChange - Called with the tab a person picked.
+ */
+function AddSourceModeTabs({ mode, onChange }: {
+  mode: AddSourceMode;
+  onChange: (mode: AddSourceMode) => void;
+}) {
+  return (
+    <div role="tablist" aria-label="How to add" className="flex items-center gap-1">
+      {([['single', 'One at a time'], ['bulk', 'Import many']] as const).map(([value, label]) => (
+        <button
+          key={value}
+          type="button"
+          role="tab"
+          aria-selected={mode === value}
+          onClick={() => onChange(value)}
+          className={mode === value
+            ? 'min-h-11 rounded-full bg-muted px-3 py-1 text-sm font-medium sm:min-h-0'
+            : 'min-h-11 rounded-full px-3 py-1 text-sm text-muted-foreground hover:text-foreground sm:min-h-0'}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
   );
 }
 

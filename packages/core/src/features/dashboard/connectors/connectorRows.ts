@@ -98,6 +98,8 @@ export type ConnectorTile = {
   inspectable: boolean;
   /** Scopes the third party must grant, when the connector declares them. */
   requiredScopes?: string[] | null;
+  /** Whether the server takes a CSV of many sources for it; absent from an older server. */
+  supportsBulkImport?: boolean;
 };
 
 /**
