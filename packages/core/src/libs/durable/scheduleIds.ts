@@ -54,6 +54,13 @@ export function sourceReconcileScheduleIdFor(orgId: string, sourceSlug: string):
  */
 export const LANGFUSE_RETENTION_SCHEDULE_ID = 'langfuse-retention';
 
+/**
+ * Schedule name for trimming decided proposals and finished mission runs past
+ * the deployment's retention periods. One per deployment: the periods are
+ * deployment-wide settings, the same for every workspace.
+ */
+export const RUN_RETENTION_SCHEDULE_ID = 'run-retention';
+
 /** ADR 0004 — reaps worker runs whose lease lapsed. One schedule per deployment, not per org. */
 export const WORKER_RUN_REAPER_SCHEDULE_ID = 'worker-run-reaper';
 

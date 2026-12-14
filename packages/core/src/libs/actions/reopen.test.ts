@@ -49,6 +49,13 @@ describe('which rejections can be reopened', () => {
     expect(reopenRefusal(7, rejected({ expiresAt: new Date('2026-11-19T11:59:59Z') }), REVERSIBLE, NOW)?.code).toBe('NOT_REOPENABLE');
     expect(reopenRefusal(7, rejected({ expiresAt: new Date('2026-11-20T00:00:00Z') }), REVERSIBLE, NOW)).toBeNull();
   });
+
+  it('refuses a run trimmed by the retention period, whose input is no longer the one rejected', () => {
+    const refusal = reopenRefusal(7, rejected({ proposal: { confidence: 0.6, retentionTrimmedAt: '2026-11-01T03:40:00.000Z' } }), REVERSIBLE, NOW);
+
+    expect(refusal).toEqual({ code: 'NOT_REOPENABLE', message: 'action_run 7 cannot be reopened: its details were removed by the retention period on 2026-11-01' });
+    expect(reopenRefusal(7, rejected({ proposal: { confidence: 0.6 } }), REVERSIBLE, NOW)).toBeNull();
+  });
 });
 
 describe('the reopen record', () => {

@@ -26,6 +26,7 @@ import { isNeverAuto } from '@/libs/actions/neverAuto';
 import { policyKeyForRun } from '@/libs/actions/policyKey';
 import { getAction } from '@/libs/actions/registry';
 import { carryReopenRecord } from '@/libs/actions/reopen';
+import { retentionTrimmedAt, trimmedRunRefusal } from '@/libs/actions/retention';
 import { db } from '@/libs/DB';
 import { actionRunSchema, projectSchema } from '@/models/Schema';
 import { agentSlugFromPrincipal } from '@/services/adoption/attribution';
@@ -1182,6 +1183,11 @@ export async function undoAction(runId: number, orgId: string, opts: { by: strin
   }
   if (run.status !== 'done') {
     throw new ActionError('INVALID_STATE', `action_run ${runId} is ${run.status} — only a done run can be undone`);
+  }
+  // Past the retention period the input is no longer the one that ran.
+  const trimmedAt = retentionTrimmedAt(run.proposal as Record<string, unknown> | null);
+  if (trimmedAt) {
+    throw new ActionError('NOT_REVERSIBLE', trimmedRunRefusal(runId, trimmedAt, 'undone'));
   }
   if (action.canUndo && !action.canUndo(run.result ?? {})) {
     throw new ActionError('NOT_REVERSIBLE', `This ${action.name.toLowerCase()} run cannot be undone — what it did cannot be taken back.`);

@@ -13,6 +13,9 @@ const { listSchedules } = await import('@/libs/durable/jobs');
 const { resetMemorySchedules } = await import('@/libs/durable/memory');
 
 afterEach(() => {
+  delete process.env.VOCION_PROPOSAL_RETENTION_DAYS;
+  delete process.env.VOCION_MISSION_RUN_RETENTION_DAYS;
+  vi.restoreAllMocks();
   resetMemorySchedules();
   flags.workers = false;
   flags.langfuse = { enabled: true, retentionDays: 365 };
@@ -45,6 +48,25 @@ describe('deploymentSchedules', () => {
     flags.langfuse = { enabled: true, retentionDays: null };
 
     expect(deploymentSchedules().unwanted).toContain('langfuse-retention');
+  });
+
+  it('trims runs daily only on a deployment that set a retention period', () => {
+    expect(deploymentSchedules().unwanted).toContain('run-retention');
+
+    process.env.VOCION_MISSION_RUN_RETENTION_DAYS = '90';
+
+    expect(deploymentSchedules().wanted.find(s => s.name === 'run-retention')).toMatchObject({ cron: '40 3 * * *', job: 'run.retention' });
+  });
+
+  it('schedules no retention on an invalid period, says why, and still applies every other schedule', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    process.env.VOCION_PROPOSAL_RETENTION_DAYS = '9';
+
+    const { wanted, unwanted } = deploymentSchedules();
+
+    expect(unwanted).toContain('run-retention');
+    expect(wanted.map(s => s.name)).toContain('mission-run-reaper');
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('VOCION_PROPOSAL_RETENTION_DAYS must be 0 or at least 30, got 9.'));
   });
 
   it('applies idempotently: twice is the same set, and a removed feature loses its schedule', async () => {
