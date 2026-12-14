@@ -99,8 +99,11 @@ async function openConnectorsPage(page: Page): Promise<void> {
 async function openConnectorDialog(page: Page, connectorName: string): Promise<void> {
   // A notification from the last import can sit over the catalog. Whether one
   // shows depends on whether this server runs a scheduler, so clear any first.
-  for (const dismiss of await page.getByRole('button', { name: 'Dismiss' }).all()) {
-    await dismiss.click();
+  // Always the first: closing one moves the rest up, so a list read up front
+  // would point past its end.
+  const dismiss = page.getByRole('button', { name: 'Dismiss' });
+  for (let left = await dismiss.count(); left > 0; left -= 1) {
+    await dismiss.first().click();
   }
   await page.getByRole('searchbox', { name: 'Search connectors' }).fill(connectorName);
   await page.getByRole('button', { name: new RegExp(`^(Connect ${connectorName}|Add another ${connectorName} connection)$`) }).click();
@@ -165,6 +168,8 @@ test('a CSV of web URLs becomes one source per row, and a re-run changes nothing
 
   await page.getByRole('button', { name: 'Add 5 sources' }).click();
 
+  await expect(page.getByText('Added 5 sources.', { exact: true })).toBeVisible();
+
   // Every row became its own source, three of them on one host: the whole point.
   for (const url of [
     'https://docs.example.com/guide/intro',
@@ -193,15 +198,22 @@ test('a CSV of web URLs becomes one source per row, and a re-run changes nothing
     ',https://new.example.com/three,,,',
     ',https://new.example.com/three,,,',
     ',https://docs.example.com/guide/intro,,,',
+    ',not-a-url,false,,',
   ]));
 
   await expect(page.getByTestId('import-summary'))
-    .toHaveText('2 will be added · 2 not valid · 1 duplicated in the file · 1 already configured (6 rows read)');
-  // Each problem is named on its own row, by the column it is in.
+    .toHaveText('2 will be added · 3 not valid · 1 duplicated in the file · 1 already configured (7 rows read)');
+  // Each problem is named on its own row, by the column it is in — a bad URL
+  // too, though with crawl off it lands in a list no column declares.
   await expect(page.getByText('"url" is required')).toBeVisible();
   await expect(page.getByText('"max_pages" must be a number, got "abc"')).toBeVisible();
+  await expect(page.getByText(/"url" is not valid/)).toBeVisible();
+  // A row rejected before it has a slug still says which source it was.
+  await expect(page.getByTestId('import-row-malformed').filter({ hasText: 'https://new.example.com/two' })).toHaveCount(1);
 
   await page.getByRole('button', { name: 'Add 2 sources' }).click();
+
+  await expect(page.getByText('Added 2 sources.', { exact: true })).toBeVisible();
 
   await expect(connectedRowFor(page, 'https://new.example.com/one')).toBeVisible();
   await expect(connectedRowFor(page, 'https://new.example.com/three')).toBeVisible();
@@ -213,12 +225,13 @@ test('a CSV of web URLs becomes one source per row, and a re-run changes nothing
   await page.getByLabel('CSV file').setInputFiles({
     name: 'screenshot.png',
     mimeType: 'image/png',
-    buffer: Buffer.from('\x89PNG\r\n\x1A\nnot a spreadsheet', 'binary'),
+    // A real PNG's first bytes: the signature, then the IHDR chunk's length and type.
+    buffer: Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52]),
   });
 
   // Scoped by its text rather than by role: Next's route announcer is also an
   // alert, so `getByRole('alert')` alone matches two elements.
-  await expect(page.getByText('Download the template for this source type')).toBeVisible();
+  await expect(page.getByText('That file is not a CSV.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add sources' })).toBeDisabled();
 
   /* ── Both limits are refused with the limit named ── */
@@ -243,4 +256,26 @@ test('a connector that takes no import is not offered one', async ({ page }) => 
 
   await expect(page.getByLabel(/Strapi URL/)).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Import many' })).toHaveCount(0);
+});
+
+test('on a phone, each row\'s outcome is on screen next to its name', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openConnectorsPage(page);
+  await openImportTab(page, 'Web URL');
+  await page.getByLabel('CSV file').setInputFiles(csvUpload('phone.csv', [
+    // One long unbroken name, as real page URLs are: it is what pushed the
+    // outcome column off a phone screen.
+    ',https://northwindlibrary.example/whatsonthisseasonatthemainbranchreadingroom,,,abc',
+  ]));
+
+  const problem = page.getByText('"max_pages" must be a number, got "abc"');
+
+  await expect(problem).toBeVisible();
+
+  const box = await problem.boundingBox();
+
+  expect(box).not.toBeNull();
+  // Inside the 390-pixel viewport, so nobody has to scroll sideways to read it.
+  expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

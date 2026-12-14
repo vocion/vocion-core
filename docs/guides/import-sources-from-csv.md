@@ -14,17 +14,22 @@ page takes a CSV with one source per row and creates them in one action.
    with what would happen to it, and nothing is created yet.
 4. Confirm. The rows marked **Will be added** become sources, each with its
    schedules and a first sync, as a source added by hand gets. A blank crawl
-   bound takes the single-add form's value (depth 1, 20 pages).
+   bound takes the single-add form's value (depth 1, 20 pages). The dialog
+   closes on "Added N sources." The file is judged again as it goes in, so if
+   anything changed since the preview (a source added elsewhere in between),
+   the dialog stays open instead, says how many rows were left out, and shows
+   each one's reason.
 
 Only an admin can import, the same rule as adding one source. A file is at most
-1,000 rows and 1 MB.
+1,000 rows and 1 MB, and has to be text: a spreadsheet saved as .xlsx, a PDF or
+a picture is refused as not a CSV.
 
 ## What each row can come back as
 
 | Outcome | Meaning |
 |---|---|
 | Will be added | The row is valid and names a source the workspace does not have. |
-| Not valid | A cell is missing or wrong, or the chosen slug is already used by another source. The line names the column. |
+| Not valid | A cell is missing or wrong, or the chosen slug is already used by another source. The line names the column, and shows what the row named even when it never got as far as a slug. |
 | Duplicate | An earlier row in the same file names the same source, or chose the same slug. |
 | Already configured | The workspace already has this source. It is left exactly as it is. |
 
@@ -78,11 +83,11 @@ the preview and the Connectors page read that one descriptor.
 | Preview and commit against the workspace's sources | `services/SourceImportService.ts` |
 | The all-or-nothing write | `addSourcesFromImport` in `services/SourceSyncService.ts` |
 | Template, preview, import | `GET /rpc/sources/import-template`, `POST /rpc/sources/import/preview`, `POST /rpc/sources/import` |
-| The tab and the preview table | `features/dashboard/sources/BulkImportSourcesForm.tsx` |
+| The tab and the preview table | `features/dashboard/sources/BulkImportSourcesForm.tsx`; its wording in `bulkImportOutcome.ts` |
 
 ## Testing it
 
 ```bash
-npx vitest run --project unit src/libs/sources/bulkImport src/services/SourceImportService.test.ts
+npx vitest run --project unit src/libs/sources/bulkImport src/services/SourceImportService.test.ts src/features/dashboard/sources/bulkImportOutcome.test.ts
 npx playwright test --project=bulk-import   # the dialog, on a fresh database
 ```
