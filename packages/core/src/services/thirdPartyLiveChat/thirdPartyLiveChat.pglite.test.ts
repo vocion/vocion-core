@@ -610,6 +610,19 @@ describe('sendThirdPartyLiveChatMessage', () => {
 
     await expect(sendThirdPartyLiveChatMessage({ orgId, callerId: CALLER.id, chatId: chat.chatId, text: 'hi' }, deps(fake))).rejects.toMatchObject({ code: 'CHAT_CLOSED' });
   });
+
+  it('never lets one workspace read, send to or end another workspace\'s chat, even with the same caller id', async () => {
+    const orgId = await workspace();
+    const otherOrgId = await workspace();
+    const fake = zendesk();
+    const { chat } = await startThirdPartyLiveChat({ orgId, caller: CALLER, idempotencyKey: 'k1', message: FIRST_MESSAGE }, deps(fake));
+
+    await expect(getThirdPartyLiveChat({ orgId: otherOrgId, callerId: CALLER.id, chatId: chat.chatId })).rejects.toMatchObject({ code: 'CHAT_NOT_FOUND' });
+    await expect(sendThirdPartyLiveChatMessage({ orgId: otherOrgId, callerId: CALLER.id, chatId: chat.chatId, text: 'hi' }, deps(fake))).rejects.toMatchObject({ code: 'CHAT_NOT_FOUND' });
+    await expect(endThirdPartyLiveChat({ orgId: otherOrgId, callerId: CALLER.id, chatId: chat.chatId }, deps(fake))).rejects.toMatchObject({ code: 'CHAT_NOT_FOUND' });
+
+    expect((await row(chat.chatId)).state).not.toBe('ended');
+  });
 });
 
 describe('endThirdPartyLiveChat', () => {
