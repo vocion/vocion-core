@@ -8,6 +8,7 @@
  * gives the same answer and leaves the org untouched.
  */
 
+import { logger } from '@/libs/Logger';
 import { previewSourceImportForOrg } from '@/services/SourceImportService';
 import { readImportRequest } from '../requestBody';
 
@@ -17,11 +18,17 @@ export async function POST(req: Request) {
     return request.refusal;
   }
 
-  const result = await previewSourceImportForOrg({
-    orgId: request.orgId,
-    kind: request.kind,
-    csvText: request.csvText,
-  });
+  let result: Awaited<ReturnType<typeof previewSourceImportForOrg>>;
+  try {
+    result = await previewSourceImportForOrg({
+      orgId: request.orgId,
+      kind: request.kind,
+      csvText: request.csvText,
+    });
+  } catch (error) {
+    logger.error('an import preview failed', { orgId: request.orgId, kind: request.kind, reason: error instanceof Error ? error.message : String(error) });
+    return Response.json({ error: 'That file could not be read. Nothing was added.' }, { status: 500 });
+  }
   if (result.error) {
     return Response.json({ error: result.error }, { status: 400 });
   }

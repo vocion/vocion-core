@@ -105,7 +105,7 @@ export const googleCalendarConnector: SourceConnector<typeof calendarConfigSchem
   configSchema: calendarConfigSchema,
   bulkImport: {
     columns: [
-      { column: 'calendar_id', type: 'text', required: true, configPath: 'calendarId', example: 'team@example.com' },
+      { column: 'calendar_id', type: 'text', required: true, configPath: 'calendarId', example: 'team@northwind.example' },
       { column: 'past_days', type: 'number', required: false, configPath: 'pastDays', example: '30' },
       { column: 'future_days', type: 'number', required: false, configPath: 'futureDays', example: '60' },
     ],

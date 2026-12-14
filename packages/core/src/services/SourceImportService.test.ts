@@ -11,11 +11,16 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/libs/DB');
 vi.mock('@/services/connect/newSourceSync', () => ({ startSourceSyncing: vi.fn() }));
+vi.mock('@/services/SourceCredentialService', async importOriginal => ({
+  ...await importOriginal<typeof import('@/services/SourceCredentialService')>(),
+  credentialStatusForOrg: vi.fn(),
+}));
 
 const { db } = await import('@/libs/DB');
 const { knowledgeSourceSchema } = await import('@/models/Schema');
 const { addSource } = await import('@/services/SourceSyncService');
 const { startSourceSyncing } = await import('@/services/connect/newSourceSync');
+const { credentialStatusForOrg } = await import('@/services/SourceCredentialService');
 const { commitSourceImportForOrg, previewSourceImportForOrg, startImportedSourcesSyncing } = await import('@/services/SourceImportService');
 
 const ORG = 'org_import';
@@ -44,7 +49,19 @@ async function storedSlugs(orgId = ORG): Promise<string[]> {
 
 beforeEach(async () => {
   await db.delete(knowledgeSourceSchema);
+  vi.mocked(credentialStatusForOrg).mockResolvedValue({ byConnectorSlug: {}, bySourceId: {} });
 });
+
+/**
+ * The workspace holds a live connection for this connector.
+ * @param connectorSlug - The connector.
+ */
+function connected(connectorSlug: string): void {
+  vi.mocked(credentialStatusForOrg).mockResolvedValue({
+    byConnectorSlug: { [connectorSlug]: { connected: true, updatedAt: null, broken: null } },
+    bySourceId: {},
+  });
+}
 
 afterAll(async () => {
   await db.delete(knowledgeSourceSchema);
@@ -199,9 +216,22 @@ describe('commitSourceImportForOrg', () => {
     expect(await storedSlugs()).toEqual([]);
   });
 
-  it('imports sources for a connector that needs a credential the org has not connected', async () => {
-    // Creating the row and connecting the account are separate steps in the
-    // single-add flow too; an import must not require the credential first.
+  it('refuses a connector the workspace has not connected, and creates nothing', async () => {
+    // A row carries no key, so each source would read with nothing and fail
+    // every hour. Saying so up front beats making them.
+    const result = await commitSourceImportForOrg({
+      orgId: ORG,
+      kind: 'jira',
+      csvText: ['slug,base_url,project_keys', ',https://acme.atlassian.net,ENG;OPS'].join('\n'),
+    });
+
+    expect(result.error).toMatch(/^Connect Jira for this workspace first/);
+    expect(await storedSlugs()).toEqual([]);
+  });
+
+  it('imports for a connector once the workspace has connected it', async () => {
+    connected('jira');
+
     const result = await commitSourceImportForOrg({
       orgId: ORG,
       kind: 'jira',
@@ -210,6 +240,14 @@ describe('commitSourceImportForOrg', () => {
 
     expect(result.created).toHaveLength(1);
     expect(await storedSlugs()).toEqual(['jira-acme-atlassian-net']);
+  });
+
+  it('checks a chosen slug against every source in the workspace, not only this connector\'s', async () => {
+    await addSource({ orgId: ORG, kind: 's3', slug: 'docs', configJson: { bucket: 'northwind-docs' } });
+
+    const result = await previewSourceImportForOrg({ orgId: ORG, kind: 'web', csvText: webCsv('docs,https://a.example/docs,,,') });
+
+    expect(result.preview!.rows[0]).toMatchObject({ verdict: 'malformed', problem: expect.stringContaining('"docs"') });
   });
 });
 

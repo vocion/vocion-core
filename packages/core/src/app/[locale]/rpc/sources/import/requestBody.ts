@@ -4,6 +4,9 @@
  * Both take the same body, the connector slug plus the file as text, both are
  * an admin's call, and both refuse the same shapes of nonsense. Reading it in
  * one place keeps the two routes from disagreeing about what a valid request is.
+ *
+ * The ceiling below bounds what this handler holds; the framework's own body
+ * limit for `/rpc` still applies in front of it.
  */
 
 import { isErrorResponse, readJsonBodyWithin } from '@/app/api/v1/_shared';
@@ -50,7 +53,7 @@ export async function readImportRequest(req: Request): Promise<ImportRequest> {
 
   const body = await readJsonBodyWithin(req, MAX_BODY_BYTES);
   if (isErrorResponse(body)) {
-    return body.status === 413 ? refuse(TOO_LARGE, 413) : refuse('Bad JSON', 400);
+    return body.status === 413 ? refuse(TOO_LARGE, 413) : refuse('Expected a JSON object with "kind" and "csv"', 400);
   }
   if (typeof body.kind !== 'string' || body.kind.length === 0) {
     return refuse('Missing kind', 400);

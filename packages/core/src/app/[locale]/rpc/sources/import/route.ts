@@ -9,6 +9,7 @@
  * that were created — a partial outcome is always visible, never silent.
  */
 
+import { logger } from '@/libs/Logger';
 import { commitSourceImportForOrg, startImportedSourcesSyncing } from '@/services/SourceImportService';
 import { SourceSlugTakenError } from '@/services/SourceSyncService';
 import { readImportRequest } from './requestBody';
@@ -38,7 +39,8 @@ export async function POST(req: Request) {
     if (error instanceof SourceSlugTakenError) {
       return Response.json({ error: error.message }, { status: 409 });
     }
-    const message = error instanceof Error ? error.message : String(error);
-    return Response.json({ error: message }, { status: 400 });
+    // Driver text is no answer for a person; the log keeps it.
+    logger.error('an import failed', { orgId, kind: request.kind, reason: error instanceof Error ? error.message : String(error) });
+    return Response.json({ error: 'Those sources could not be added. Nothing was added.' }, { status: 500 });
   }
 }

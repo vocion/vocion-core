@@ -120,12 +120,14 @@ export function importTemplateFileName(connector: SourceConnector): string {
  * @param input.connector - Connector the rows are being imported for.
  * @param input.csvText - Raw text of the uploaded file.
  * @param input.existingSources - This org's already-configured sources for that connector.
+ * @param input.takenSlugs - Every slug the org already uses, whatever the connector: a slug is unique across all of them. Defaults to the slugs of `existingSources`.
  * @returns The preview, or a file-level error message.
  */
 export function previewSourceImport(input: {
   connector: SourceConnector;
   csvText: string;
   existingSources: ExistingSource[];
+  takenSlugs?: string[];
 }): { preview: SourceImportPreview | null; error: string | null } {
   const descriptor = requireDescriptor(input.connector);
 
@@ -134,7 +136,7 @@ export function previewSourceImport(input: {
     return { preview: null, error: `That file is larger than the ${formatMegabytes(MAX_IMPORT_BYTES)} limit.` };
   }
 
-  const parsed = Papa.parse<Record<string, string>>(input.csvText.trim(), {
+  const parsed = Papa.parse<Record<string, unknown>>(input.csvText.trim(), {
     header: true,
     skipEmptyLines: false,
     transformHeader: header => header.trim().toLowerCase(),
@@ -166,7 +168,8 @@ export function previewSourceImport(input: {
     };
   }
 
-  const takenSlugs = new Set(input.existingSources.map(source => source.slug));
+  const existingSlugs = new Set(input.takenSlugs ?? input.existingSources.map(source => source.slug));
+  const takenSlugs = new Set(existingSlugs);
   const existingIdentities = new Set(
     input.existingSources
       .map(source => readIdentity(input.connector, source.config))
@@ -185,6 +188,7 @@ export function previewSourceImport(input: {
       connector: input.connector,
       rawRow,
       line: lineNumber,
+      existingSlugs,
       takenSlugs,
       existingIdentities,
       identitiesSeenInFile,
@@ -204,14 +208,16 @@ export function previewSourceImport(input: {
  * @param input.connector - Connector the row belongs to.
  * @param input.rawRow - The row's cells, keyed by lower-cased header.
  * @param input.line - File line number, header counted as 1.
+ * @param input.existingSlugs - Slugs the org's sources already use.
  * @param input.takenSlugs - Slugs already claimed, by existing sources or earlier rows.
  * @param input.existingIdentities - Identity values already configured for this connector.
  * @param input.identitiesSeenInFile - Identity values claimed by earlier rows in this file.
  */
 function buildRow(input: {
   connector: SourceConnector;
-  rawRow: Record<string, string>;
+  rawRow: Record<string, unknown>;
   line: number;
+  existingSlugs: Set<string>;
   takenSlugs: Set<string>;
   existingIdentities: Set<string>;
   identitiesSeenInFile: Set<string>;
@@ -220,7 +226,7 @@ function buildRow(input: {
   const cells: Record<string, unknown> = {};
 
   for (const column of descriptor.columns) {
-    const parsedCell = parseCell(column, input.rawRow[column.column] ?? '');
+    const parsedCell = parseCell(column, textCell(input.rawRow[column.column]));
     if (parsedCell.problem) {
       return malformed(input.line, parsedCell.problem);
     }
@@ -279,20 +285,31 @@ function buildRow(input: {
     };
   }
 
-  const requestedSlug = (input.rawRow[IMPORT_SLUG_COLUMN] ?? '').trim();
-  if (requestedSlug.length > 0 && input.takenSlugs.has(slugify(requestedSlug))) {
-    return {
-      line: input.line,
-      slug: null,
-      identity,
-      config: null,
-      verdict: 'duplicate-in-file',
-      problem: `the slug "${requestedSlug}" is already taken`,
-    };
+  // The slug as it would be stored, worked out once: the checks below and the
+  // write must agree on it, cap included.
+  const requestedSlug = textCell(input.rawRow[IMPORT_SLUG_COLUMN]).trim();
+  const chosenSlug = slugify(requestedSlug).slice(0, MAX_SLUG_LENGTH).replace(/-+$/, '');
+  if (requestedSlug.length > 0) {
+    if (chosenSlug.length === 0) {
+      return malformed(input.line, `"${IMPORT_SLUG_COLUMN}" needs a letter or a number, got "${requestedSlug}"`, identity);
+    }
+    if (input.existingSlugs.has(chosenSlug)) {
+      return malformed(input.line, `"${IMPORT_SLUG_COLUMN}" is not free: another source is already named "${chosenSlug}"`, identity);
+    }
+    if (input.takenSlugs.has(chosenSlug)) {
+      return {
+        line: input.line,
+        slug: null,
+        identity,
+        config: null,
+        verdict: 'duplicate-in-file',
+        problem: `the slug "${chosenSlug}" appears more than once in this file`,
+      };
+    }
   }
 
   const slug = requestedSlug.length > 0
-    ? slugify(requestedSlug).slice(0, MAX_SLUG_LENGTH)
+    ? chosenSlug
     : uniqueSlug(deriveSlugSeed(input.connector.slug, identityParts[0]!), input.takenSlugs);
   input.takenSlugs.add(slug);
 
@@ -300,7 +317,9 @@ function buildRow(input: {
     line: input.line,
     slug,
     identity,
-    config: validation.data as Record<string, unknown>,
+    // As written, not as parsed: adding one source by hand stores what was
+    // typed, so the connector's defaults stay the connector's to change.
+    config,
     verdict: 'ok',
     problem: null,
   };
@@ -573,8 +592,7 @@ function identityPartFromCell(cell: unknown): string | null {
 /**
  * Join identity parts into the single string the preview compares on.
  *
- * The separator is a character that cannot appear in a normalized part, so two
- * different splits can never collide into the same identity.
+ * Parts are compared joined, in identity-column order.
  * @param parts - Normalized identity parts, in identity-column order.
  */
 function joinIdentity(parts: string[]): string {
@@ -593,11 +611,13 @@ export function normalizeIdentity(value: string): string {
   try {
     const url = new URL(trimmed);
     const path = url.pathname.replace(/\/+$/, '');
-    return `${url.protocol}//${url.host.toLowerCase()}${path}${url.search}`;
+    // The fragment stays: a single-page site routes on it, so two fragments
+    // can be two different pages.
+    return `${url.protocol}//${url.host.toLowerCase()}${path}${url.search}${url.hash}`;
   } catch {
-    // Not a URL — a Slack channel id, a Drive query, a calendar id. Case still
-    // should not create a second copy of the same source.
-    return trimmed.toLowerCase();
+    // Not a URL: a channel id, a search, a bucket prefix. Kept as written,
+    // because case can be the whole difference between two of those.
+    return trimmed;
   }
 }
 
@@ -681,8 +701,18 @@ function requireDescriptor(connector: SourceConnector) {
  * and should not count against the row limit or show up as malformed.
  * @param row - A parsed row.
  */
-function isBlankRow(row: Record<string, string>): boolean {
-  return Object.values(row).every(cell => cell.trim().length === 0);
+function isBlankRow(row: Record<string, unknown>): boolean {
+  return Object.values(row).every(cell => textCell(cell).trim().length === 0);
+}
+
+/**
+ * A cell as text. A row with more cells than the header has columns carries
+ * the surplus as a list under a key of the parser's own; that is no column of
+ * ours, so it reads as empty.
+ * @param cell - A parsed cell.
+ */
+function textCell(cell: unknown): string {
+  return typeof cell === 'string' ? cell : '';
 }
 
 /**

@@ -26,6 +26,7 @@ import type { ExistingSource, SourceImportPreview } from '@/libs/sources/bulkImp
 import { previewSourceImport } from '@/libs/sources/bulkImport';
 import { getConnector } from '@/libs/sources/registry';
 import { startSourceSyncing } from './connect/newSourceSync';
+import { credentialStatusForOrg } from './SourceCredentialService';
 import { addSourcesFromImport, listSources } from './SourceSyncService';
 
 export type SourceImportResult = {
@@ -53,11 +54,20 @@ export async function previewSourceImportForOrg(input: {
     return { preview: null, created: [], error: `${input.kind} sources cannot be imported from a file.` };
   }
 
-  const existingSources = await existingSourcesForConnector(input.orgId, input.kind);
+  // A row carries no credential, so every source it makes reads with the
+  // workspace's own connection to the system. Without one, each would be a
+  // source that cannot sync; say so before anything is made.
+  if (connector.authKind !== 'none' && !await workspaceIsConnected(input.orgId, connector.slug)) {
+    return { preview: null, created: [], error: `Connect ${connector.name} for this workspace first, then import. A row in the file carries no key of its own.` };
+  }
+
+  const sources = await listSources(input.orgId);
   const { preview, error } = previewSourceImport({
     connector,
     csvText: input.csvText,
-    existingSources,
+    existingSources: sourcesOfConnector(sources, input.kind),
+    // A slug is unique across every source in the workspace, not per connector.
+    takenSlugs: sources.map(source => source.slug),
   });
   return { preview, created: [], error };
 }
@@ -145,16 +155,26 @@ export async function startImportedSourcesSyncing(input: {
 }
 
 /**
- * This org's already-configured sources for one connector.
+ * Whether the workspace holds a live connection for this connector that every
+ * source of it can read with: the grant on its install.
+ * @param orgId - The workspace.
+ * @param connectorSlug - The connector.
+ */
+async function workspaceIsConnected(orgId: string, connectorSlug: string): Promise<boolean> {
+  const status = await credentialStatusForOrg(orgId);
+  return status.byConnectorSlug[connectorSlug]?.connected === true;
+}
+
+/**
+ * The org's already-configured sources for one connector.
  *
  * A source records which connector created it in `config._connector`, not in
  * the `kind` column (every connector source is stored as kind `plugin`), so the
  * filter reads that key.
- * @param orgId - Org to read.
+ * @param sources - Every source the org has.
  * @param kind - Connector slug to filter on.
  */
-async function existingSourcesForConnector(orgId: string, kind: string): Promise<ExistingSource[]> {
-  const sources = await listSources(orgId);
+function sourcesOfConnector(sources: Awaited<ReturnType<typeof listSources>>, kind: string): ExistingSource[] {
   return sources
     .filter(source => (source.config?._connector ?? source.slug) === kind)
     .map(source => ({ slug: source.slug, config: source.config ?? {} }));

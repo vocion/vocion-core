@@ -221,8 +221,8 @@ describe('previewSourceImport — the whole file', () => {
     const { preview: result } = preview(webConnector, webCsv(',https://a.example/docs'));
 
     expect(result!.rows[0]).toMatchObject({ verdict: 'ok' });
-    // The connector's own schema defaults fill the cells the row did not carry.
-    expect(result!.rows[0]!.config).toEqual({ crawl: { startUrl: 'https://a.example/docs', maxDepth: 1, maxPages: 50 } });
+    // The single-add form's bounds fill the cells the row did not carry.
+    expect(result!.rows[0]!.config).toEqual({ crawl: { startUrl: 'https://a.example/docs', maxDepth: 1, maxPages: 20 } });
   });
 
   it('rejects a file over the byte limit', () => {
@@ -281,11 +281,64 @@ describe('previewSourceImport — slugs', () => {
       [{ slug: 'product-docs', config: { crawl: { startUrl: 'https://b.example' } } }],
     );
 
-    expect(result!.rows[0]).toMatchObject({ verdict: 'duplicate-in-file', problem: expect.stringContaining('already taken') });
+    expect(result!.rows[0]).toMatchObject({ verdict: 'malformed', problem: expect.stringContaining('another source is already named "product-docs"') });
+  });
+
+  it('refuses a slug another connector\'s source holds, since a slug is unique across all of them', () => {
+    const { preview: result } = previewSourceImport({
+      connector: webConnector,
+      csvText: webCsv('docs,https://a.example/docs,,,', ',https://a.example/docs-2,,,'),
+      existingSources: [],
+      takenSlugs: ['docs', 'web-a-example-docs-2'],
+    });
+
+    expect(result!.rows[0]).toMatchObject({ verdict: 'malformed', problem: expect.stringContaining('"docs"') });
+    expect(result!.rows[1]).toMatchObject({ verdict: 'ok', slug: 'web-a-example-docs-2-2' });
+  });
+
+  it('refuses a slug with no letter or number in it, rather than storing an empty one', () => {
+    const { preview: result } = preview(webConnector, webCsv('!!!,https://a.example/docs,,,'));
+
+    expect(result!.rows[0]).toMatchObject({ verdict: 'malformed', problem: expect.stringContaining('"slug" needs a letter or a number') });
+  });
+
+  it('catches two long slugs that are the same once cut to length', () => {
+    const stem = 'a'.repeat(60);
+    const { preview: result } = preview(webConnector, webCsv(`${stem}-one,https://a.example/1,,,`, `${stem}-two,https://a.example/2,,,`));
+
+    expect(result!.rows[0]).toMatchObject({ verdict: 'ok', slug: stem });
+    expect(result!.rows[1]).toMatchObject({ verdict: 'duplicate-in-file', problem: expect.stringContaining('more than once') });
+  });
+
+  it('never stores a slug that ends in a dash after the cut', () => {
+    const { preview: result } = preview(webConnector, webCsv(`${'b'.repeat(59)} tail,https://a.example/1,,,`));
+
+    expect(result!.rows[0]!.slug).toBe('b'.repeat(59));
+  });
+});
+
+describe('previewSourceImport — rows that do not fit the header', () => {
+  it('reads a row with more cells than the header instead of crashing on it', () => {
+    const { preview: result, error } = preview(webConnector, ['slug,url', ',https://a.example/q', ',,'].join('\n'));
+
+    expect(error).toBeNull();
+    expect(result!.summary).toMatchObject({ total: 1, willAdd: 1 });
+  });
+
+  it('still judges a filled row that has a surplus cell', () => {
+    const { preview: result } = preview(webConnector, ['slug,url', ',https://a.example/q,extra'].join('\n'));
+
+    expect(result!.rows[0]).toMatchObject({ verdict: 'ok' });
   });
 });
 
 describe('previewSourceImport — cells', () => {
+  it('gives a blank crawl bound the single-add form\'s value, not the schema\'s wider default', () => {
+    const { preview: result } = preview(webConnector, webCsv(',https://a.example,,,'));
+
+    expect(result!.rows[0]!.config).toEqual({ crawl: { startUrl: 'https://a.example', maxDepth: 1, maxPages: 20 } });
+  });
+
   it('coerces the numbers a CSV can only carry as text', () => {
     const { preview: result } = preview(webConnector, webCsv(',https://a.example,true,2,50'));
 
@@ -360,8 +413,8 @@ describe('previewSourceImport — cells', () => {
       ['slug,object_type,properties,portal_id', ',contacts,,'].join('\n'),
     );
 
-    expect(result!.rows[0]!.config).toMatchObject({ objectType: 'contacts', baseUrl: 'https://api.hubapi.com' });
-    expect(result!.rows[0]!.config).not.toHaveProperty('portalId');
+    // Stored as written: the connector's defaults stay the connector's to change.
+    expect(result!.rows[0]!.config).toEqual({ objectType: 'contacts' });
   });
 });
 
@@ -518,18 +571,23 @@ describe('identity helpers', () => {
     expect(normalizeIdentity('https://a.example/p?id=2')).toBe('https://a.example/p?id=2');
   });
 
-  it('lower-cases a value that is not a URL', () => {
-    expect(normalizeIdentity(' C0123ABCD ')).toBe('c0123abcd');
+  it('keeps the case of a value that is not a URL, where case can be the difference', () => {
+    expect(normalizeIdentity(' Templates/ ')).toBe('Templates/');
+    expect(normalizeIdentity('templates/')).not.toBe(normalizeIdentity('Templates/'));
+  });
+
+  it('keeps a URL fragment, which can name a different page of a single-page site', () => {
+    expect(normalizeIdentity('https://a.example/#/docs')).not.toBe(normalizeIdentity('https://a.example/#/blog'));
   });
 
   it('reads an identity out of a stored config', () => {
     expect(readIdentity(webConnector, { crawl: { startUrl: 'https://a.example/x/' } })).toBe('https://a.example/x');
-    expect(readIdentity(hubspotConnector, { objectType: 'Deals' })).toBe('deals');
+    expect(readIdentity(hubspotConnector, { objectType: 'deals' })).toBe('deals');
   });
 
   it('joins a multi-column identity', () => {
     expect(readIdentity(jiraConnector, { baseUrl: 'https://acme.atlassian.net', projectKeys: ['OPS', 'ENG'] }))
-      .toBe('https://acme.atlassian.net|eng,ops');
+      .toBe('https://acme.atlassian.net|ENG,OPS');
   });
 
   it('reports no identity when the config names nothing', () => {

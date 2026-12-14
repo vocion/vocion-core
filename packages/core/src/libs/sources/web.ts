@@ -172,14 +172,8 @@ function buildWebImportConfig(cells: Record<string, unknown>): Record<string, un
     // nothing to bound here, so they are deliberately not carried over.
     return { urls: [url] };
   }
-  const crawl: Record<string, unknown> = { startUrl: url };
-  if (cells.max_depth !== undefined) {
-    crawl.maxDepth = cells.max_depth;
-  }
-  if (cells.max_pages !== undefined) {
-    crawl.maxPages = cells.max_pages;
-  }
-  return { crawl };
+  // Blank cells take what the single-add form sends, not the schema's wider defaults.
+  return { crawl: { startUrl: url, maxDepth: cells.max_depth ?? 1, maxPages: cells.max_pages ?? 20 } };
 }
 
 /**
