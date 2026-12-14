@@ -472,6 +472,16 @@ export const jiraConnector: SourceConnector<typeof jiraConfigSchema> = {
   brand: 'jira',
   authKind: 'apikey',
   configSchema: jiraConfigSchema,
+  bulkImport: {
+    columns: [
+      { column: 'base_url', type: 'text', required: true, configPath: 'baseUrl', example: 'https://acme.atlassian.net' },
+      { column: 'project_keys', type: 'list', required: true, configPath: 'projectKeys', example: 'ENG;OPS' },
+      { column: 'done_window_days', type: 'number', required: false, configPath: 'doneWindowDays', example: '90' },
+      { column: 'include_description', type: 'boolean', required: false, configPath: 'includeDescription', example: 'true' },
+      { column: 'not_done_statuses', type: 'list', required: false, configPath: 'notDoneStatuses', example: '' },
+    ],
+    identityColumns: ['base_url', 'project_keys'],
+  },
   defaultReconcileCron: '0 3 * * *',
   inspectNote: 'Reads the site and checks each project key is reachable. Nothing is saved, and an Atlassian grant is never refreshed here.',
   async inspect({ config, credentials }: InspectInput): Promise<ConnectorInspection> {

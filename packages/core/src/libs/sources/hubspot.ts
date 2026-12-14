@@ -264,6 +264,14 @@ export const hubspotConnector: SourceConnector<typeof hubspotConfigSchema> = {
     const objectType = typeof config.objectType === 'string' ? config.objectType : 'contacts';
     return { one: objectType.replace(/s$/, ''), other: objectType };
   },
+  bulkImport: {
+    columns: [
+      { column: 'object_type', type: 'text', required: true, configPath: 'objectType', example: 'contacts' },
+      { column: 'properties', type: 'list', required: false, configPath: 'properties', example: '' },
+      { column: 'portal_id', type: 'text', required: false, configPath: 'portalId', example: '' },
+    ],
+    identityColumns: ['object_type'],
+  },
   async* sync(ctx: SourceContext): AsyncIterable<IngestDoc> {
     const cfg = hubspotConfigSchema.parse(ctx.config);
     const token = await resolveHubspotToken(ctx.credentials, {

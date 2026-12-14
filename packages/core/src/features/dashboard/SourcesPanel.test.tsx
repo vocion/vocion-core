@@ -357,6 +357,38 @@ describe('connector picker', () => {
   });
 });
 
+describe('importing many sources from a file', () => {
+  /** The picker's tiles, with the web one marked as taking a file. */
+  const withImport = CONNECTORS.map(tile => (tile.slug === 'web' ? { ...tile, supportsBulkImport: true } : tile));
+
+  it('offers the file tab on a connector the server says takes one, with its template', async () => {
+    stubSourcesApi(withImport);
+    render(<SourcesPanel />);
+    await openPicker();
+    await page.getByRole('button', { name: 'Connect Web' }).click();
+
+    await page.getByRole('tab', { name: 'Import many' }).click();
+
+    await expect.element(page.getByRole('link', { name: 'Download CSV template' }))
+      .toHaveAttribute('href', '/rpc/sources/import-template?kind=web');
+    await expect.element(page.getByLabelText('CSV file')).toBeVisible();
+
+    await page.getByRole('tab', { name: 'One at a time' }).click();
+
+    await expect.element(page.getByLabelText('CSV file')).not.toBeInTheDocument();
+  });
+
+  it('offers no file tab where the server did not say so', async () => {
+    stubSourcesApi(withImport);
+    render(<SourcesPanel />);
+    await openPicker();
+    await page.getByRole('button', { name: 'Connect Strapi' }).click();
+
+    await expect.element(page.getByLabelText(/Strapi URL/)).toBeVisible();
+    await expect.element(page.getByRole('tab', { name: 'Import many' })).not.toBeInTheDocument();
+  });
+});
+
 describe('add Strapi source', () => {
   it('says what is needed before collections can be loaded', async () => {
     stubSourcesApi(CONNECTORS, [notEnumerable([])]);

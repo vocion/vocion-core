@@ -55,7 +55,7 @@ import {
   markProcessorRun,
   markSourceSynced,
 } from './IngestionService';
-import { getCredentialsForConnector } from './SourceCredentialService';
+import { getCredentialsForConnector, isUniqueViolation } from './SourceCredentialService';
 
 /**
  * Log, loading the logger only when it's needed.
@@ -86,6 +86,19 @@ export type AddSourceInput = {
   tx?: DbTransaction;
 };
 
+/**
+ * Raised when a source row cannot be created because its slug is taken.
+ *
+ * A distinct type so callers can tell "you already have one of these" apart
+ * from a config that failed validation, and answer accordingly.
+ */
+export class SourceSlugTakenError extends Error {
+  constructor(public readonly slug: string) {
+    super(`A source with the name "${slug}" already exists.`);
+    this.name = 'SourceSlugTakenError';
+  }
+}
+
 export async function addSource(input: AddSourceInput): Promise<{ id: number; slug: string }> {
   const connector = getConnector(input.kind);
   if (!connector) {
@@ -109,6 +122,101 @@ export async function addSource(input: AddSourceInput): Promise<{ id: number; sl
     tx: input.tx,
   });
   return { id: ref.sourceId, slug };
+}
+
+/**
+ * Create many source rows at once, as a CSV import does.
+ *
+ * All or nothing: a failure on row 40 leaves the first 39 uncreated, because a
+ * half-applied import is worse than none — the operator cannot tell which rows
+ * to remove before retrying. Callers validate every row first (see
+ * `libs/sources/bulkImport`), so reaching a failure here means something raced
+ * us, not that the file was bad.
+ * @param input - Org, connector, and the rows to create.
+ * @param input.orgId - Org that will own the sources.
+ * @param input.kind - Connector slug every row belongs to.
+ * @param input.rows - Slug plus validated config, one per source.
+ * @returns The created rows, in the order supplied.
+ * @throws {SourceSlugTakenError} when a slug is already in use.
+ */
+export async function addSourcesFromImport(input: {
+  orgId: string;
+  kind: string;
+  rows: Array<{ slug: string; configJson: Record<string, unknown> }>;
+}): Promise<Array<{ id: number; slug: string }>> {
+  const connector = getConnector(input.kind);
+  if (!connector) {
+    throw new Error(`Unknown source connector: ${input.kind}`);
+  }
+  for (const row of input.rows) {
+    connector.configSchema.parse(row.configJson);
+  }
+  return insertSourceRows(
+    input.orgId,
+    input.rows.map(row => ({
+      slug: row.slug,
+      configJson: { ...row.configJson, _connector: input.kind },
+    })),
+  );
+}
+
+/**
+ * Insert source rows inside one transaction, refusing any slug already taken.
+ *
+ * The pre-check exists to produce a message naming the offending slug; the
+ * `(org_id, slug)` unique index is what actually guarantees it, and a row that
+ * slips past the check between the read and the write surfaces as the same
+ * error rather than a database constraint dump.
+ * @param orgId - Org that will own the rows.
+ * @param rows - Slug plus the full `config_json` to store.
+ * @returns The created rows, in the order supplied.
+ */
+async function insertSourceRows(
+  orgId: string,
+  rows: Array<{ slug: string; configJson: Record<string, unknown> }>,
+): Promise<Array<{ id: number; slug: string }>> {
+  const slugs = rows.map(row => row.slug);
+  const duplicateInBatch = slugs.find((slug, index) => slugs.indexOf(slug) !== index);
+  if (duplicateInBatch) {
+    throw new SourceSlugTakenError(duplicateInBatch);
+  }
+
+  return db.transaction(async (tx) => {
+    const alreadyThere = await tx
+      .select({ slug: knowledgeSourceSchema.slug })
+      .from(knowledgeSourceSchema)
+      .where(and(
+        eq(knowledgeSourceSchema.orgId, orgId),
+        inArray(knowledgeSourceSchema.slug, slugs),
+      ));
+    if (alreadyThere[0]) {
+      throw new SourceSlugTakenError(alreadyThere[0].slug);
+    }
+
+    const created: Array<{ id: number; slug: string }> = [];
+    for (const row of rows) {
+      try {
+        const inserted = await tx
+          .insert(knowledgeSourceSchema)
+          .values({
+            orgId,
+            slug: row.slug,
+            kind: 'plugin',
+            configJson: row.configJson,
+          })
+          .returning({ id: knowledgeSourceSchema.id });
+        created.push({ id: inserted[0]!.id, slug: row.slug });
+      } catch (error) {
+        // Only a slug another writer took between the check and this insert
+        // is "already exists". Anything else is the database's own failure.
+        if (isUniqueViolation(error)) {
+          throw new SourceSlugTakenError(row.slug);
+        }
+        throw error;
+      }
+    }
+    return created;
+  });
 }
 
 /**
