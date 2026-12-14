@@ -79,6 +79,16 @@ refused with "its details were removed by the retention period": either would
 act on an input that is no longer the one a person decided on. Inside the
 period both work as before.
 
+The candidate extractor's list of records it already knows (`known`, the
+upcoming approved cards it shows the model so a repeat date joins its series)
+reads an approved card's date, series wording and series key from the input. A
+card approved longer ago than the period, for a record still ahead, keeps only
+its identity fields. It stays on that list only when the date field is one of
+them, and then without its series wording or key, so a new date of that series
+can start a group of its own. The record itself is still never proposed again.
+A deployment that files records many months ahead should set the period
+longer than that lead time.
+
 Screens that show an old decided card show it without the proposer's argument
 and, for most actions, without its payload. The decision ledger
 (`decision_alignment`), which the agreement and decided-review reads use, is a
