@@ -85,6 +85,22 @@ const config: McpConfig = {
 const cardActionRuns: Array<{ input: unknown; caller: unknown }> = [];
 const CARD_ACTION_ID = 'test.card_ticket';
 const OWNS_KEY_ACTION_ID = 'test.card_owns_key';
+const TAP_ONLY_ACTION_ID = 'test.card_tap_only';
+
+// Runs only for the end user who tapped it, like `third_party_live_chat.start`.
+registerAction({
+  id: TAP_ONLY_ACTION_ID,
+  name: 'Test tap-only chat',
+  description: 'A test-only action that runs only from an end user\'s tap.',
+  inputSchema: z.object({}).strict(),
+  grant: 'test_card',
+  external: false,
+  cardRunnable: { callerSchema: CardCallerSchema, tapIsApproval: true, tapOnly: true },
+  execute: async (ctx, input) => {
+    cardActionRuns.push({ input, caller: ctx.caller });
+    return { chatFor: ctx.caller?.id ?? null };
+  },
+});
 
 registerAction({
   id: CARD_ACTION_ID,
@@ -468,6 +484,21 @@ describe('ask_workspace without end_user_cards', () => {
 
       expect(stored).toMatchObject({ label: 'Open a ticket', state: expect.stringMatching(/^(filed|decided)$/) });
       expect(stored).not.toHaveProperty('endUser');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('files nothing for a card only an end user\'s tap can run, and leaves it on the conversation as unfiled with the reason', async () => {
+    scriptedCardTurn({}, TAP_ONLY_ACTION_ID);
+    const { client, server } = await setup();
+    try {
+      const out = await askWithoutCards(client);
+      const [stored] = await storedCardsOf(out.conversationId);
+
+      expect(out).not.toHaveProperty('cards');
+      expect(await db.select().from(actionRunSchema)).toEqual([]);
+      expect(stored).toMatchObject({ actionId: TAP_ONLY_ACTION_ID, state: 'unfiled', reason: expect.stringContaining('runs only when an end user taps it') });
     } finally {
       await server.close();
     }

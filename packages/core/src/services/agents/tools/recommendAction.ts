@@ -11,6 +11,7 @@
 
 import type { RuntimeContext } from '../types';
 import type { SuggestedDecision } from '@/libs/actions/suggestedDecision';
+import type { Action } from '@/libs/actions/types';
 import { tool } from '@langchain/core/tools';
 import { z } from 'zod';
 import { actionOffered } from '@/libs/actions/availability';
@@ -58,6 +59,31 @@ export async function cardHref(orgId: string | undefined, input: Record<string, 
   } catch {
     return null;
   }
+}
+
+/**
+ * Why a card an end user taps (`cardRunnable`) could not run if it were put
+ * up now, or null when it could. Two reasons: the action runs only from a tap
+ * (`cardRunnable.tapOnly`) and this turn hands nobody cards to tap
+ * (`ctx.endUserCards` unset: the dashboard, Slack, email, a mission, or an
+ * app's `ask_workspace` turn that did not ask for `end_user_cards`); or the
+ * action's own `precheck` refuses with the workspace alone (`third_party_live_chat.start`
+ * with third-party live chat off, the same call `judgeCard` makes after the turn). Said to
+ * the model at once, so its reply never promises a button that will not come.
+ * @param ctx - The turn.
+ * @param action - The card's action.
+ * @param input - The card's checked input.
+ */
+async function tapCardRefusal(ctx: RuntimeContext, action: Action, input: Record<string, unknown>): Promise<string | null> {
+  const cardRunnable = cardRunnableOf(action);
+  if (!cardRunnable) {
+    return null;
+  }
+  if (cardRunnable.tapOnly && ctx.endUserCards !== true) {
+    return `${action.name} runs only when an end user taps it in an app's chat, and nobody can tap a card in this conversation.`;
+  }
+  const refusal = action.precheck ? await action.precheck({ orgId: ctx.orgId }, input) : undefined;
+  return refusal || null;
 }
 
 /**
@@ -166,6 +192,14 @@ export function recommendActionTool(ctx: RuntimeContext, opts: { actionIds?: rea
           const issues = check.error.issues.map(i => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ');
           console.warn('recommend_action refused: invalid input', { agentSlug: ctx.agentSlug, actionId: action_id, label, issues });
           return JSON.stringify({ ok: false, error: `action_input for ${action_id} is invalid — ${issues}. Fill those fields from what you know, or recommend without an action id.` });
+        }
+        // A TAP CARD THAT COULD NOT RUN IS NOT PUT UP, and the model hears why
+        // while it can still say something true: third-party live chat off, or a mission
+        // with nobody to tap (`tapCardRefusal`).
+        const tapRefusal = await tapCardRefusal(ctx, action, check.data as Record<string, unknown>);
+        if (tapRefusal) {
+          console.warn('recommend_action refused: tap card cannot run', { agentSlug: ctx.agentSlug, actionId: action_id, label });
+          return JSON.stringify({ ok: false, error: `${tapRefusal} Do not offer "${written}"; tell the person in words what they can do instead.` });
         }
         // A FILING CARD MEETS THE DOOR NOW, with this turn's reads: the card
         // is filed after the turn, where nobody can say what the turn opened,

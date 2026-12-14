@@ -3,10 +3,10 @@ import { scheduleJob, unscheduleJob } from '@/libs/durable/jobs';
 import {
   ARTIFACT_IMAGE_SWEEP_SCHEDULE_ID,
   LANGFUSE_RETENTION_SCHEDULE_ID,
-  LIVE_CHAT_SWEEP_SCHEDULE_ID,
   MISSION_RUN_REAPER_SCHEDULE_ID,
   NEEDS_YOU_SWEEP_SCHEDULE_ID,
   PERSONAL_RHYTHM_SWEEP_SCHEDULE_ID,
+  THIRD_PARTY_LIVE_CHAT_SWEEP_SCHEDULE_ID,
   WORKER_RUN_REAPER_SCHEDULE_ID,
 } from '@/libs/durable/scheduleIds';
 import { usageReviewOperators, usageRollupObservers } from '@/libs/extensions';
@@ -36,11 +36,11 @@ import { JOB } from './catalog';
  *     and the resume of runs parked on questions that are now answered.
  *   - Personal rhythm sweep, every five minutes: each person's morning brief
  *     and evening wrap that are due, at their own local times.
- *   - Live chat sweep, every two minutes: ends live chats past their idle
+ *   - Third-party live chat sweep, every two minutes: ends third-party live chats past their idle
  *     or waiting window, fails starts and messages a crash cut off, and closes
  *     ended chats on their provider. It never asks a provider about an open
  *     chat: a few indexed bulk statements when nothing is due, so it runs
- *     everywhere rather than only where a workspace turned live chat on.
+ *     everywhere rather than only where a workspace turned third-party live chat on.
  *   - Usage review roll-up, 15:00 UTC daily, only where an extension names the
  *     deployment's operator (`usageReview` in `libs/extensions.ts`): every
  *     workspace's daily usage review, gathered for the operator, by then
@@ -59,7 +59,7 @@ export function deploymentSchedules(): { wanted: ScheduleSpec[]; unwanted: strin
     { name: DURABLE_PRUNE_SCHEDULE_ID, cron: '10 4 * * *', job: JOB.durablePrune },
     { name: NEEDS_YOU_SWEEP_SCHEDULE_ID, cron: '*/5 * * * *', job: JOB.needsYouSweep },
     { name: PERSONAL_RHYTHM_SWEEP_SCHEDULE_ID, cron: '*/5 * * * *', job: JOB.personalRhythmSweep },
-    { name: LIVE_CHAT_SWEEP_SCHEDULE_ID, cron: '*/2 * * * *', job: JOB.liveChatSweep },
+    { name: THIRD_PARTY_LIVE_CHAT_SWEEP_SCHEDULE_ID, cron: '*/2 * * * *', job: JOB.thirdPartyLiveChatSweep },
   ];
   const unwanted: string[] = [];
   if (externalWorkersEnabled()) {

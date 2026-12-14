@@ -51,6 +51,13 @@ export type TenantClaim = {
    */
   personTurn?: boolean;
   /**
+   * The turn hands its caller cards to tap (`ask_workspace` with `end_user_cards`):
+   * the endpoint's tools offer and accept a card only a tap can run
+   * (`cardRunnable.tapOnly`) only then. Signed, so the container can carry it but
+   * never set it.
+   */
+  endUserCards?: boolean;
+  /**
    * The Project this invocation works for (`services/connect/connectionScope.ts`):
    * the endpoint runs each tool as that project's work, so it reaches that
    * project's connections and no other's. Signed, so the container can carry

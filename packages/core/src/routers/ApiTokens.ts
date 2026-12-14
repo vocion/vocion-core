@@ -214,7 +214,7 @@ export const listPlatformsRoute = os.handler(async () => {
       secret: field.secret,
       // Sent so the form does not demand a value the credential is complete
       // without, like the Conversations API key on a Zendesk credential that
-      // is not used for live chat.
+      // is not used for third-party live chat.
       optional: field.optional === true,
       help: field.help ?? null,
     })),

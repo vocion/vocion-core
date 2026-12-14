@@ -111,7 +111,7 @@ type PlatformField = {
   shapeHint: string;
   /** A non-secret field (an AWS access key id) is shown back in full. */
   secret: boolean;
-  /** A credential is complete without it, like Zendesk's live chat key: the form must not demand it. */
+  /** A credential is complete without it, like Zendesk's third-party live chat key: the form must not demand it. */
   optional?: boolean;
   /** One line saying what the field is for, when the registry has one. */
   help?: string | null;

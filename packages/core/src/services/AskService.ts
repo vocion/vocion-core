@@ -2,6 +2,7 @@ import type { AskKind, AskObjectRef, AskOption, AskOutcomes, AskRisk } from '@/m
 import type { WorkspaceAddress } from '@/services/ProjectService';
 import { and, asc, desc, eq, inArray, isNull, like, lte, or, sql } from 'drizzle-orm';
 import { verbosityHints } from '@/features/dashboard/inbox/askText';
+import { getAction } from '@/libs/actions/registry';
 import { slugifyOption } from '@/libs/asks/optionId';
 import { db } from '@/libs/DB';
 import { workspaceUrl } from '@/libs/links';
@@ -99,9 +100,25 @@ export function isAskStatus(value: unknown): value is AskStatus {
 export { slugifyOption };
 
 /**
+ * Refuse an option whose effect is an action only an end user's tap can run
+ * (`cardRunnable.tapOnly`, such as `third_party_live_chat.start`). A person choosing it
+ * here has no tap behind the choice, so the run could only be refused
+ * (`proposeAction`): the option would be an answer that can only fail.
+ * @param optionId - The option.
+ * @param actionId - Its effect's action.
+ */
+function refuseTapOnlyEffect(optionId: string, actionId: string): void {
+  const action = getAction(actionId);
+  if (action?.cardRunnable?.tapOnly) {
+    throw new AskError('VALIDATION_FAILED', `option "${optionId}" cannot run ${action.name}: it runs only when an end user taps it in an app's chat, so choosing it here could only fail. Offer it as a card in that app's chat instead, or leave this option without an effect.`, 400);
+  }
+}
+
+/**
  * Normalise what a caller sent as `options` — bare strings, objects, or a mix —
  * into `AskOption[]`. Throws a 400 `AskError` on anything that is not one of
- * those, on a duplicate id, or on more than one `recommended`.
+ * those, on a duplicate id, on more than one `recommended`, or on an effect
+ * only an end user's tap can run.
  * @param raw
  */
 export function normaliseOptions(raw: unknown): AskOption[] {
@@ -138,6 +155,7 @@ export function normaliseOptions(raw: unknown): AskOption[] {
       const act = o.action as { id?: unknown; input?: unknown } | undefined;
       if (act && typeof act === 'object' && typeof act.id === 'string' && act.id.trim()) {
         option.action = { id: act.id.trim(), input: act.input && typeof act.input === 'object' && !Array.isArray(act.input) ? act.input as Record<string, unknown> : {} };
+        refuseTapOnlyEffect(id, option.action.id);
       }
       // A link option opens an in-app flow (a login, a token form); only an
       // in-app path is kept, so an option can never send a person off-site.

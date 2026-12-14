@@ -255,7 +255,7 @@ describe('GET /rpc/sources/[id]/credentials — credentials to pick from', () =>
     );
 
     expect(body.platform).toBe('zendesk');
-    expect(helpByField.conversationsKeySecret).toBe('Live chat only. Zendesk shows it once; a lost secret means making a new key.');
+    expect(helpByField.conversationsKeySecret).toBe('Third-party live chat only. Zendesk shows it once; a lost secret means making a new key.');
     // A field the registry gives no help sends null, so the form shows none.
     expect(helpByField.subdomain).toBeNull();
   });

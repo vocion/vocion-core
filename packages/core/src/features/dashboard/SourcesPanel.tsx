@@ -1018,7 +1018,7 @@ function PickedCredentialSection({
  * A picked credential can be edited here too (Edit this credential): its
  * fields open with the stored values, read through the same logged reveal API
  * credentials uses (`StoredCredentialEdit.tsx`), and only the fields changed
- * are sent, so adding Zendesk's live chat fields never asks for the OAuth
+ * are sent, so adding Zendesk's third-party live chat fields never asks for the OAuth
  * client secret again. Show values reads it through that reveal too. Neither
  * is offered when the field list did not load, since the fallback field names
  * are not the platform's and the server would refuse them. Only admins reach

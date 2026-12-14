@@ -515,7 +515,7 @@ describe('connector platforms', () => {
       subdomain: false,
       clientId: false,
       clientSecret: true,
-      // Live chat's Conversations API key: ids shown, secrets hidden, all optional.
+      // Third-party live chat's Conversations API key: ids shown, secrets hidden, all optional.
       conversationsAppId: false,
       conversationsKeyId: false,
       conversationsKeySecret: true,

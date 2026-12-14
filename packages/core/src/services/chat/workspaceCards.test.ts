@@ -38,7 +38,7 @@ const { actionRunSchema, agentSchema, autonomyPolicySchema, conversationMessageS
 const { executeAction } = await import('@/services/ActionService');
 const { appendMessage, createConversation, getConversation, markCardRun } = await import('@/services/ConversationService');
 const { withAdvisoryLock } = await import('@/libs/advisoryLock');
-const { CARD_RETURNED_MESSAGE, CARD_RUN_STATUSES, cardRunStatusOf, CARD_RUN_FAILED_MESSAGE, CARD_RUN_RETRYABLE_MESSAGE, cardTapPrincipal, judgeCard, runWorkspaceCard, WorkspaceCardError, workspaceCardDedupKey, workspaceCardsOf } = await import('./workspaceCards');
+const { CARD_RETURNED_MESSAGE, CARD_RUN_STATUSES, cardRunStatusOf, CARD_RUN_FAILED_MESSAGE, CARD_RUN_RETRYABLE_MESSAGE, cardTapPrincipal, judgeCard, runWorkspaceCard, TAP_ONLY_FAILURE_WORDING, WorkspaceCardError, workspaceCardDedupKey, workspaceCardsOf } = await import('./workspaceCards');
 
 const ORG = 'org_cards';
 const OTHER_ORG = 'org_cards_other';
@@ -47,6 +47,7 @@ const INTERNAL_ACTION_ID = 'test.card_internal_only';
 const OWNS_KEY_ACTION_ID = 'test.card_owns_dedup_key';
 const TAP_APPROVAL_ACTION_ID = 'test.card_tap_is_approval';
 const NEVER_AUTO_TAP_ACTION_ID = 'test.card_tap_never_auto';
+const TAP_ONLY_ACTION_ID = 'test.card_tap_only';
 
 /** What the test action saw when it ran: the input, and who `ctx.caller` said tapped. */
 const executed: Array<{ input: unknown; caller: unknown }> = [];
@@ -95,6 +96,21 @@ registerAction({
     return { noteFor: ctx.caller?.email ?? null };
   },
 });
+/** What the prechecked action's `precheck` answers next: a sentence refuses, null lets it through. */
+let precheckRefusal: string | null = null;
+const PRECHECKED_ACTION_ID = 'test.card_prechecked';
+// A card whose tap the workspace's state can refuse, like Chat with a rep with third-party live chat off.
+registerAction({
+  id: PRECHECKED_ACTION_ID,
+  name: 'Test prechecked card',
+  description: 'A test-only card action whose precheck reads the workspace.',
+  inputSchema: z.object({}).strict(),
+  grant: 'test_card',
+  external: false,
+  cardRunnable: { callerSchema: CardCallerSchema, tapIsApproval: true },
+  precheck: async () => precheckRefusal ?? undefined,
+  execute: async () => ({ ok: true }),
+});
 // The end user's tap is the approval (`tapIsApproval`), like Create a ticket.
 registerAction({
   id: TAP_APPROVAL_ACTION_ID,
@@ -113,6 +129,24 @@ registerAction({
     if (busyNextRun) {
       busyNextRun = false;
       throw new Error(BUSY_ERROR);
+    }
+    executed.push({ input, caller: ctx.caller });
+    return { noteFor: ctx.caller?.email ?? null };
+  },
+});
+// Runs only from an end user's tap, the way third_party_live_chat.start does: never left waiting for a person.
+registerAction({
+  id: TAP_ONLY_ACTION_ID,
+  name: 'Test tap only',
+  description: 'A test-only action only an end user\'s tap can run.',
+  inputSchema: z.object({ topic: z.string().min(1), summary: z.string().min(1) }),
+  grant: 'test_card',
+  external: false,
+  cardRunnable: { callerSchema: CardCallerSchema, tapIsApproval: true, tapOnly: true },
+  execute: async (ctx, input) => {
+    if (failNextRun) {
+      failNextRun = false;
+      throw new Error('the downstream system said no');
     }
     executed.push({ input, caller: ctx.caller });
     return { noteFor: ctx.caller?.email ?? null };
@@ -236,6 +270,16 @@ afterEach(async () => {
 describe('judgeCard', () => {
   it('shows a card whose action is card-runnable, on, and whose input passes the action\'s schema', async () => {
     expect(await judgeCard(ORG, { actionId: ACTION_ID, label: 'Create a ticket', input: goodInput })).toEqual({ kind: 'card' });
+  });
+
+  it('drops a card whose tap the action\'s precheck would refuse right now, with the precheck\'s sentence, and shows it once the precheck passes', async () => {
+    precheckRefusal = 'Live chat with a rep is not available right now.';
+    const off = await judgeCard(ORG, { actionId: PRECHECKED_ACTION_ID, label: 'Chat with a rep', input: {} });
+    precheckRefusal = null;
+    const on = await judgeCard(ORG, { actionId: PRECHECKED_ACTION_ID, label: 'Chat with a rep', input: {} });
+
+    expect(off).toEqual({ kind: 'refused', why: 'Live chat with a rep is not available right now.' });
+    expect(on).toEqual({ kind: 'card' });
   });
 
   it('does not hand the caller a card for an action that owns its dedup key, even when it declares cardRunnable', async () => {
@@ -852,6 +896,37 @@ describe('a card is bound to the end user who tapped it first', () => {
     expect(settled.filter(result => result.status === 'fulfilled')).toHaveLength(1);
     expect(settled.filter(result => result.status === 'rejected')).toHaveLength(1);
     expect(await storedRun()).toMatchObject({ originCaller: winner, rows: 1 });
+  });
+});
+
+describe('an action only an end user\'s tap can run', () => {
+  const tapOf = (conversationId: number) => ({ orgId: ORG, actorId: 'token:t1', principal: member, conversationId, cardId: 'card_1', caller });
+  const tapOnlyCard = { id: 'card_1', actionId: TAP_ONLY_ACTION_ID };
+
+  it('tells the app a later tap will not run a failed one, and refuses that tap instead of putting the run in Review', async () => {
+    await setRung('execute-with-approval', TAP_ONLY_ACTION_ID);
+    const conversationId = await seedCard(tapOnlyCard);
+    failNextRun = true;
+    const failed = await runWorkspaceCard(tapOf(conversationId));
+    const again = await runWorkspaceCard(tapOf(conversationId)).catch((error: unknown) => error);
+
+    expect(failed).toMatchObject({ status: 'failed', error: TAP_ONLY_FAILURE_WORDING.failed });
+    expect(failed.error).not.toContain('Review');
+    expect(again).toBeInstanceOf(WorkspaceCardError);
+    expect(again).toMatchObject({ code: 'RUNS_ONLY_ON_TAP' });
+    expect(await db.select({ status: actionRunSchema.status }).from(actionRunSchema)).toEqual([{ status: 'failed' }]);
+    expect(executed).toHaveLength(0);
+  });
+
+  it('refuses the tap when a declared gate would hold it, where another tap-approved card waits in Review', async () => {
+    await setRung('execute-with-approval', TAP_ONLY_ACTION_ID);
+    gateAnswer.hold = 'A lead approves every chat first.';
+    const conversationId = await seedCard(tapOnlyCard);
+    const refused = await runWorkspaceCard(tapOf(conversationId)).catch((error: unknown) => error);
+
+    expect(refused).toMatchObject({ code: 'RUNS_ONLY_ON_TAP' });
+    expect(await db.select().from(actionRunSchema)).toEqual([]);
+    expect(executed).toHaveLength(0);
   });
 });
 

@@ -331,17 +331,19 @@ export default defineConfig<ChromaticConfig>({
           },
         ]
       : []),
-    // Live chat with a rep over real HTTP: start, the rep's webhook reply,
-    // poll, send, end, and the rep closing. The desk is the scripted Zendesk
-    // (`libs/liveChat/scripted.ts`), so the project is defined only when the
-    // server runs it: a plain `npx playwright test` never defines it, and no
-    // run can reach a real Zendesk. `request` fixture only, self-seeding.
-    // Run with: npm run e2e:live-chat
-    ...(process.env.VOCION_LIVE_CHAT_SCRIPT
+    // Third-party live chat with a rep over real HTTP: start, the rep's webhook reply,
+    // poll, send, end, the rep closing, and the agent's Chat with a rep card
+    // tapped into a chat. The desk is the scripted Zendesk
+    // (`libs/thirdPartyLiveChat/scripted.ts`) and the agent the scripted model, so the
+    // project is defined only when the server runs the desk: a plain
+    // `npx playwright test` never defines it, and no run can reach a real
+    // Zendesk or model. `request` fixture only, self-seeding.
+    // Run with: npm run e2e:third-party-live-chat
+    ...(process.env.VOCION_THIRD_PARTY_LIVE_CHAT_SCRIPT
       ? [
           {
-            name: 'live-chat',
-            testDir: './e2e/live-chat',
+            name: 'third-party-live-chat',
+            testDir: './e2e/third-party-live-chat',
             timeout: projectTimeout(120 * 1000, 60 * 1000),
             retries: 0,
           },

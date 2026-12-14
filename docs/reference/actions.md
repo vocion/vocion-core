@@ -2,7 +2,7 @@
 
 <!-- GENERATED FILE. Do not edit by hand. Regenerate with: UPDATE_ACTIONS_REFERENCE=1 npx vitest run --project unit src/libs/actions/actionsReference.test.ts (run from packages/core). -->
 
-This page is generated from the action registry (`packages/core/src/libs/actions/registry.ts`). It lists every registered action: 76 today. To regenerate it after adding or changing an action, run from `packages/core`:
+This page is generated from the action registry (`packages/core/src/libs/actions/registry.ts`). It lists every registered action: 77 today. To regenerate it after adding or changing an action, run from `packages/core`:
 
 ```sh
 UPDATE_ACTIONS_REFERENCE=1 npx vitest run --project unit src/libs/actions/actionsReference.test.ts
@@ -85,6 +85,7 @@ Use it to write grants deny entries: see [Permissions](../guides/permissions.md)
 | `site.publish_page` | `site` | `publish_page` | yes | Publish a signed-off page to its project's site: on GitHub a pull request with the page file (frontmatter in the site's own shape), on Squarespace a draft post saved in the editor, on Webflow a draft item in the blog collection (going live is site.publish_live for both). |
 | `source.connect` | `source` | `manage_workspace` | no | Save a source (GitHub repositories, a Jira site and its projects) from what the person picked, on the login they already made. |
 | `team.hire_agent` | `team` | `manage_workspace` | no | Add a catalog role to this workspace as a working agent, with the daily spend allowance it is hired under. |
+| `third_party_live_chat.start` | `third_party_live_chat` | `start_third_party_live_chat` | yes | Hand the conversation to a person in a third-party live chat: open a chat with a rep on the workspace's support desk for the end user who taps the card, starting with their latest message here. |
 | `tracker.attach_file` | `tracker` | `engineering_write` | yes | Attach an image or PDF — a mockup, an after-shot, a report — to an issue of the connected issue tracker, from an artifact of this workspace (artifactId or its url) or from a URL. |
 | `tracker.comment` | `tracker` | `engineering_write` | yes | Write a comment on an issue of the connected issue tracker — the plan's link, the honest answer, the release it shipped in. |
 | `tracker.create_issue` | `tracker` | `engineering_write` | yes | File an issue on the connected issue tracker (Jira today) in the asker's words, with the Vocion record it mirrors linked in its description. |

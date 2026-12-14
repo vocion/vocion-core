@@ -43,7 +43,7 @@ import type { StructuredToolInterface } from '@langchain/core/tools';
 import type { AgentEvent, RuntimeContext } from './types';
 import type { Action } from '@/libs/actions/types';
 import type { ModelRole } from '@/libs/llm';
-import { actionConnectionGuidance, actionOffered } from '@/libs/actions/availability';
+import { actionConnectionGuidance } from '@/libs/actions/availability';
 import { deniedActionMatch } from '@/libs/actions/denyList';
 import { denialMessage, NO_DENY_LISTS } from '@/libs/actions/denyMatch';
 import { repairActionInput } from '@/libs/actions/repairInput';
@@ -569,14 +569,22 @@ export async function realCardBackstopDeps(opts: { ctx: RuntimeContext; orgId: s
   // own; charged through `chargeModelCall`, never through the trace hook.
   const { handler } = createLangfuseCallback({ feature: FEATURES.CHAT_CARDS, slug: opts.agentSlug, orgId: opts.orgId, userId: opts.userId ?? 'system', metadata: { parentTraceId: opts.ctx.traceId ?? null, conversationId: opts.ctx.conversationId ?? null } });
   const ctx = { ...opts.ctx, orgId: opts.ctx.orgId ?? opts.orgId, agentSlug: opts.ctx.agentSlug ?? opts.agentSlug, emit: opts.emit } as RuntimeContext;
+  // Only what this turn may offer (`offerableActions`): recommend_action would
+  // refuse the rest (`third_party_live_chat.start` in a turn that hands nobody cards, or with
+  // third-party live chat off), so the pass would spend its model calls on a card that
+  // never shows.
+  const { offerableActions } = await import('./offerableActions');
+  const offerable = await offerableActions({ orgId: ctx.orgId, endUserCards: ctx.endUserCards === true, scope: ctx });
+  const offerableIds = new Set(offerable.map(action => action.id));
   return {
     listModel: () => buildChatModelForOrg('classifier', opts.orgId, { temperature: 0, streaming: false, maxTokens: 600 }),
     cardModel: () => buildChatModelForOrg('extractor', opts.orgId, { temperature: 0, streaming: false, maxTokens: 2_000 }),
     tool: actionIds => recommendActionTool(ctx, { actionIds }),
-    actionCatalog: () => registry.listActions().filter(a => actionOffered(a, ctx)).map(a => `${a.id} — ${a.description.split(/(?<=\.)\s/)[0]!.slice(0, 160)}`).join('\n'),
+    actionCatalog: () => offerable.map(a => `${a.id} — ${a.description.split(/(?<=\.)\s/)[0]!.slice(0, 160)}`).join('\n'),
     hasAction: (id) => {
+      // Through the registry, so an alias answers as the action it names.
       const action = id ? registry.getAction(id) : undefined;
-      return !!action && actionOffered(action, ctx);
+      return !!action && offerableIds.has(action.id);
     },
     precheck: async (actionId, input) => {
       const action = registry.getAction(actionId);

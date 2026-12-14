@@ -11,7 +11,7 @@
  *
  * So after a turn, every unread call — the lead's, and each specialist's as
  * it finishes — goes out as the `tool_error` event core already logs and
- * records on the saved turn as a failed tool run (the live chat trace shows
+ * records on the saved turn as a failed tool run (the third-party live chat trace shows
  * nothing, since the call never started), and to this process's stderr for
  * whoever is reading container logs. The message is fixed text and the
  * arguments are never included: they are the model's words and may quote the

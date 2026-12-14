@@ -478,6 +478,12 @@ export type RuntimeContext = {
   /** Persisted conversation this turn belongs to — stamped on tool_call rows. */
   conversationId?: number;
   /**
+   * The turn hands its caller cards to tap (`ask_workspace` with `end_user_cards`,
+   * `services/chat/workspaceTurn.ts`). Only such a turn offers or accepts a card for
+   * an action only an end user's tap can run (`cardRunnable.tapOnly`).
+   */
+  endUserCards?: boolean;
+  /**
    * The Project this turn's work is for (a `data_room` record's id), or null
    * for none (`services/connect/connectionScope.ts` `workProjectFor`). The
    * agent's sources are already narrowed to what this work may use; the

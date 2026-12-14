@@ -169,6 +169,16 @@ describe('executeToolCall — the context a container turn gets back', () => {
     expect(JSON.parse((result as { output: string }).output)).toMatchObject({ present: true, path: '/dashboard/p/feature/40' });
   });
 
+  it('accepts a card only a tap can run only under a claim signed for a turn that hands its end user cards', async () => {
+    const card = { action_id: 'third_party_live_chat.start', action_input: {}, label: 'Chat with a rep', rationale: 'The person asked for someone to talk to.', confidence: 0.9 };
+    const withoutCards = await executeToolCall({ token: signClaim({ orgId: ORG_A, agentSlug: 'helper', conversationId: 31 }), tool: 'recommend_action', input: card });
+    const withCards = await executeToolCall({ token: signClaim({ orgId: ORG_A, agentSlug: 'helper', conversationId: 31, endUserCards: true }), tool: 'recommend_action', input: card });
+
+    expect(JSON.parse((withoutCards as { output: string }).output).error).toContain('nobody can tap a card in this conversation');
+    // Past the tap check, the next refusal is the workspace's: it has no third-party live chat set up.
+    expect(JSON.parse((withCards as { output: string }).output).error).toContain('Live chat with a rep is not available right now.');
+  });
+
   it('records the call against the mission run the claim names', async () => {
     const { toolCallSchema } = await import('@/models/Schema');
     await db.delete(toolCallSchema);

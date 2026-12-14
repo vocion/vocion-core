@@ -927,7 +927,7 @@ const CREDENTIAL_EDIT_ATTEMPTS = 3;
  *
  * A field left out of `edits` keeps its stored value. That is what lets two
  * admins edit different fields of one credential at the same time without
- * either undoing the other, and what lets an admin add Zendesk's four live chat
+ * either undoing the other, and what lets an admin add Zendesk's four third-party live chat
  * fields without pasting the OAuth client secret again.
  *
  * There is no rule for fields that depend on each other: the field that was

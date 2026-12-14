@@ -1548,6 +1548,20 @@
       "when": 1796790060000,
       "tag": "0239_project_grants_deny",
       "breakpoints": true
+    },
+    {
+      "idx": 240,
+      "version": "7",
+      "when": 1796880000000,
+      "tag": "0240_live_chat_author_name_and_conversation",
+      "breakpoints": true
+    },
+    {
+      "idx": 241,
+      "version": "7",
+      "when": 1796880060000,
+      "tag": "0241_third_party_live_chat",
+      "breakpoints": true
     }
   ]
 }

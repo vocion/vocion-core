@@ -581,7 +581,7 @@ describe('revealPlatformKey', () => {
   });
 });
 
-/** A Zendesk credential as first saved: the OAuth client, no live chat fields. */
+/** A Zendesk credential as first saved: the OAuth client, no third-party live chat fields. */
 const ZENDESK = { subdomain: 'northwind', clientId: 'northwind_vocion', clientSecret: 'zd-oauth-secret-1111' };
 
 /** Save {@link ZENDESK} as an admin and return its row id. */

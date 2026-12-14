@@ -73,6 +73,7 @@ export async function executeToolCall(opts: {
     ...(followingMcp.length > 0 ? { followingMcp } : {}),
     // The work's project comes from the signed claim alone; none is none.
     workProjectId: claim.workProjectId ?? null,
+    ...(claim.endUserCards ? { endUserCards: true } : {}),
     userId: claim.userId,
     allowedSourceSlugs: claim.allowedSourceSlugs,
     missionSlug: claim.missionSlug,
