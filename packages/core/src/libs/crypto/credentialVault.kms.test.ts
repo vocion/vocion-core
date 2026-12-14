@@ -23,6 +23,9 @@ const inner = {
 const factory = vi.fn(() => inner);
 
 vi.mock('./kmsVault', () => ({ kmsVault: factory }));
+// The vault checks the stored data keys before its first call; an empty
+// database is a fresh install, which passes.
+vi.mock('@/libs/DB');
 
 const { buildCredentialVault, resetCredentialVault } = await import('./credentialVault');
 

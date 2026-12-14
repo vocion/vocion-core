@@ -24,6 +24,9 @@
  * `VOCION_CREDENTIAL_VAULT`:
  *   - `kms` → kmsVault (requires `VOCION_KMS_KEY_ARN`)
  *   - anything else / unset → localVault
+ * and refuses to use either while the database holds keys of the other kind
+ * (`vaultConsistency.ts`). Moving local → kms is the re-wrap migration
+ * (`services/CredentialVaultRewrap.ts`); kms → local is refused.
  *
  * Crypto choice: AES-256-GCM. 12-byte random nonce per encryption;
  * 16-byte auth tag stored separately. Nonces are never reused (we
@@ -35,6 +38,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import process from 'node:process';
 import { kmsVault } from './kmsVault';
 import { localVault } from './localVault';
+import { assertVaultMatchesStoredKeys } from './vaultConsistency';
 
 export type EncryptResult = {
   ciphertext: string; // base64
@@ -84,6 +88,22 @@ export class VaultDecryptionError extends Error {
   }
 }
 
+/**
+ * The vault this process selected cannot read the keys the database holds:
+ * `kms` with credentials still on local keys, or `local` with KMS-wrapped keys
+ * present (`vaultConsistency.ts`).
+ *
+ * A `VaultDecryptionError` because it keeps the same promise: the message names
+ * the variables and the command that fix it, and no secret, ciphertext or
+ * infrastructure detail, so the screen that hit it can say why.
+ */
+export class CredentialVaultMismatchError extends VaultDecryptionError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CredentialVaultMismatchError';
+  }
+}
+
 /** Stable AES-256-GCM parameters. */
 export const AES_ALGORITHM = 'aes-256-gcm';
 export const AES_KEY_BYTES = 32;
@@ -93,8 +113,8 @@ export const AES_TAG_BYTES = 16;
 /**
  * Low-level AES-GCM helper shared by both vault implementations.
  * `key` MUST be 32 bytes; throws otherwise.
- * @param key
- * @param plaintext
+ * @param key - The 32-byte data key.
+ * @param plaintext - The bytes to seal.
  */
 export function aesEncrypt(key: Buffer, plaintext: Buffer): { ciphertext: Buffer; nonce: Buffer; authTag: Buffer } {
   if (key.length !== AES_KEY_BYTES) {
@@ -174,6 +194,52 @@ export function lazyKmsVault(kmsKeyArn: string): CredentialVault {
   };
 }
 
+/**
+ * `vault`, refusing every call until the stored keys are known to be of its
+ * kind (`assertVaultMatchesStoredKeys`).
+ *
+ * Checked on first use rather than at boot because nothing builds a vault at
+ * boot; either way the refusal comes before any credential is read or written.
+ * A pass is remembered for the life of the process. A refusal is not, so a
+ * process left running while the operator runs the migration recovers on its
+ * next call instead of needing a restart.
+ * @param vault - The vault the environment selected.
+ */
+function checkedOnFirstUse(vault: CredentialVault): CredentialVault {
+  let passed: Promise<void> | null = null;
+  const ready = (): Promise<void> => {
+    if (!passed) {
+      passed = assertVaultMatchesStoredKeys(vault.kind);
+      passed.catch((error: unknown) => {
+        passed = null;
+        if (error instanceof CredentialVaultMismatchError) {
+          console.error(`[vault] ${error.message}`);
+        }
+      });
+    }
+    return passed;
+  };
+  return {
+    kind: vault.kind,
+    encrypt: async (orgId, plaintext) => {
+      await ready();
+      return vault.encrypt(orgId, plaintext);
+    },
+    decrypt: async (orgId, ciphertext, nonce, authTag, dekId) => {
+      await ready();
+      return vault.decrypt(orgId, ciphertext, nonce, authTag, dekId);
+    },
+    ...(vault.rotateDek
+      ? {
+          rotateDek: async (orgId: string) => {
+            await ready();
+            return vault.rotateDek!(orgId);
+          },
+        }
+      : {}),
+  };
+}
+
 export function buildCredentialVault(): CredentialVault {
   if (_vault) {
     return _vault;
@@ -183,7 +249,7 @@ export function buildCredentialVault(): CredentialVault {
     if (!process.env.VOCION_KMS_KEY_ARN) {
       throw new Error('VOCION_CREDENTIAL_VAULT=kms requires VOCION_KMS_KEY_ARN to be set');
     }
-    _vault = lazyKmsVault(process.env.VOCION_KMS_KEY_ARN);
+    _vault = checkedOnFirstUse(lazyKmsVault(process.env.VOCION_KMS_KEY_ARN));
     return _vault;
   }
   // Default to localVault. Warn in production.
@@ -196,7 +262,7 @@ export function buildCredentialVault(): CredentialVault {
   // module under Turbopack's ESM server bundle ("localVault is not a
   // function"). localVault is dependency-light so eager loading is free;
   // only the KMS path (heavy AWS SDK) stays lazy.
-  _vault = localVault();
+  _vault = checkedOnFirstUse(localVault());
   return _vault;
 }
 
