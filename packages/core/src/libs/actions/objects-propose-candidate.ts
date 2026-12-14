@@ -1002,6 +1002,17 @@ export const objectProposeCandidateAction: Action<typeof candidateInput> = {
   dedupKeyFor(input) {
     return candidateDedupKey(input);
   },
+  // A decided card past the retention period keeps its identity: the
+  // extractor re-reads the page and copies a decided card's identity fields
+  // onto a record it re-read differently (`candidateExtractor/identity.ts`).
+  // Without them that record would key as a new one and a rejected record
+  // would come back to the queue.
+  keptOnTrim: input => ({
+    objectType: input.objectType,
+    title: input.title,
+    dedupOn: input.dedupOn ?? [],
+    fields: Object.fromEntries((input.dedupOn ?? []).filter(name => name in (input.fields ?? {})).map(name => [name, input.fields[name]])),
+  }),
   // Its own ledger per object type, so an internal type (a factory request)
   // can file done-for-you while an extracted record stays a person's read.
   policyKeyFor: input => `${CANDIDATE_ACTION_ID}.${input.objectType}`,

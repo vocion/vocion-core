@@ -17,6 +17,7 @@
  */
 
 import { decidedByMachine } from './decider';
+import { retentionTrimmedAt, trimmedRunRefusal } from './retention';
 
 /** `libs/needsYou/deadlines.ts` `DEFAULT_DECIDER`, repeated so this module imports no service. */
 const DECLINED_BY_DEFAULT = 'by-default';
@@ -27,6 +28,8 @@ export type ReopenSubject = {
   decidedBy: string | null;
   result: Record<string, unknown> | null;
   expiresAt: Date | null;
+  /** The envelope; read only for the retention stamp. */
+  proposal?: Record<string, unknown> | null;
 };
 
 /** Why a run cannot be reopened, as the route reports it. */
@@ -66,6 +69,11 @@ export function reopenRefusal(runId: number, run: ReopenSubject, action: ReopenH
   // pending would offer to run it again.
   if (run.result !== null) {
     return { code: 'NOT_REOPENABLE', message: `action_run ${runId} executed before it was rejected — it cannot be reopened` };
+  }
+  // Past the retention period the input is no longer the one a person rejected.
+  const trimmedAt = retentionTrimmedAt(run.proposal);
+  if (trimmedAt) {
+    return { code: 'NOT_REOPENABLE', message: trimmedRunRefusal(runId, trimmedAt, 'reopened') };
   }
   if (!action) {
     return { code: 'NOT_REOPENABLE', message: `action_run ${runId}'s action is no longer registered — it cannot be reopened` };

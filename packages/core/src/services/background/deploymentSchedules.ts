@@ -6,9 +6,11 @@ import {
   MISSION_RUN_REAPER_SCHEDULE_ID,
   NEEDS_YOU_SWEEP_SCHEDULE_ID,
   PERSONAL_RHYTHM_SWEEP_SCHEDULE_ID,
+  RUN_RETENTION_SCHEDULE_ID,
   WORKER_RUN_REAPER_SCHEDULE_ID,
 } from '@/libs/durable/scheduleIds';
 import { langfuseConfig } from '@/libs/Langfuse';
+import { resolveRunRetentionConfig } from '@/libs/retention/config';
 import { externalWorkersEnabled } from '@/services/WorkerRunService';
 import { JOB } from './catalog';
 
@@ -27,6 +29,9 @@ import { JOB } from './catalog';
  *     the store failed while its presigned link is still valid.
  *   - Langfuse retention, 03:20 UTC daily, only while a retention period is
  *     set: prunes expired traces outside working hours in US time zones.
+ *   - Run retention, 03:40 UTC daily, only while a proposal or mission-run
+ *     retention period is set: trims decided proposals and finished runs
+ *     past it (`services/RunRetentionService.ts`).
  *   - Durable prune, 04:10 UTC daily: deletes finished job runs older than a
  *     week so the durable tables do not grow with every tick.
  *   - Needs-you sweep, every five minutes: the clock on every decision
@@ -38,7 +43,22 @@ import { JOB } from './catalog';
 
 export const DURABLE_PRUNE_SCHEDULE_ID = 'durable-prune';
 
-/** Every schedule this deployment should have, and those it should not. Pure. */
+/**
+ * Whether either retention period is set. An invalid value schedules nothing
+ * and says why, rather than throwing: one bad setting must not stop every
+ * other deployment schedule from being applied.
+ */
+function runRetentionWanted(): boolean {
+  try {
+    const config = resolveRunRetentionConfig();
+    return config.proposalDays !== null || config.missionRunDays !== null;
+  } catch (err) {
+    console.error(`[durable] run retention is not scheduled: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
+}
+
+/** Every schedule this deployment should have, and those it should not. Pure, but for the log line an invalid retention setting writes. */
 export function deploymentSchedules(): { wanted: ScheduleSpec[]; unwanted: string[] } {
   const wanted: ScheduleSpec[] = [
     { name: MISSION_RUN_REAPER_SCHEDULE_ID, cron: '*/5 * * * *', job: JOB.missionRunReaper },
@@ -58,6 +78,11 @@ export function deploymentSchedules(): { wanted: ScheduleSpec[]; unwanted: strin
     wanted.push({ name: LANGFUSE_RETENTION_SCHEDULE_ID, cron: '20 3 * * *', job: JOB.langfuseRetention });
   } else {
     unwanted.push(LANGFUSE_RETENTION_SCHEDULE_ID);
+  }
+  if (runRetentionWanted()) {
+    wanted.push({ name: RUN_RETENTION_SCHEDULE_ID, cron: '40 3 * * *', job: JOB.runRetention });
+  } else {
+    unwanted.push(RUN_RETENTION_SCHEDULE_ID);
   }
   return { wanted, unwanted };
 }

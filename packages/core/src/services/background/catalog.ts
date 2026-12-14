@@ -12,6 +12,7 @@ export const JOB = {
   missionCheck: 'mission.check',
   automationFire: 'automation.fire',
   langfuseRetention: 'langfuse.retention',
+  runRetention: 'run.retention',
   workerRunReaper: 'worker-run.reap',
   missionRunReaper: 'mission-run.reap',
   artifactImageSweep: 'artifact-image.sweep',
@@ -53,6 +54,14 @@ defineJob(JOB.langfuseRetention, async () => {
   const { pruneLangfuseTracesActivity } = await import('./langfuseRetention');
   return pruneLangfuseTracesActivity();
 }, { retry: { attempts: 3, intervalSeconds: 10, backoff: 2 } });
+
+// Decided proposals and finished mission runs past the deployment's retention
+// periods (`services/RunRetentionService.ts`). Safe to retry: a trimmed row is
+// stamped and never read for trimming again.
+defineJob(JOB.runRetention, async () => {
+  const { applyRunRetentionActivity } = await import('./runRetention');
+  return applyRunRetentionActivity();
+}, { retry: twice });
 
 defineJob(JOB.workerRunReaper, async () => {
   const { reapWorkerRunsActivity } = await import('./reapWorkerRuns');

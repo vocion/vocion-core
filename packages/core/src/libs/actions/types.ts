@@ -473,6 +473,19 @@ export type Action<S extends z.ZodType = z.ZodType> = {
    */
   internalInput?: readonly string[];
   /**
+   * The part of a decided run's input that survives retention
+   * (`docs/deployment/run-retention.md`). Only a deployment that sets
+   * `VOCION_PROPOSAL_RETENTION_DAYS` ever trims; there, a run decided longer
+   * ago than that keeps this and loses the rest of its input.
+   *
+   * Return what any reader needs to recognise the same record again once the
+   * payload is gone — for an extracted candidate, its identity fields, which
+   * the extractor copies from a decided card when it re-reads the page.
+   * Omit it and the trimmed input is empty, which is right for every action
+   * whose decided runs are only matched on their dedup key.
+   */
+  keptOnTrim?: (input: z.infer<S>) => Record<string, unknown>;
+  /**
    * Collapse a repeat proposal into an already-DECIDED run as well as a
    * pending one. Off unless the action sets it, because for most actions the
    * dedup key names a target rather than a one-off record: `gmail.send` keys
