@@ -10,8 +10,10 @@
  * decrypt, one request at a time, with an error that named neither cause nor
  * fix (vocion-core#204).
  *
- * So the first use of the vault asks the database how the stored credentials
- * were sealed, and refuses to go on when the selected vault cannot read them:
+ * So the vault asks the database how the stored credentials were sealed, and
+ * refuses to go on when the vault this process selected cannot read them. It
+ * asks once at boot, which only reports (`instrumentation.ts`), and on the
+ * first use of the vault, which refuses:
  *
  *   - `kms` selected: refused while any credential is sealed with a local key —
  *     one pointing at a local data key, or one the local vault sealed but
@@ -28,8 +30,9 @@
  *
  * A fresh install has no data keys and passes either way, as does a healthy
  * install of either kind. The only scan is over credentials on KMS data keys,
- * and only when a local key exists to try: an install that never ran the local
- * vault, and a local install that never ran kms, read no ciphertext here.
+ * and only when a local key exists to try (a stored local data key, or
+ * `VOCION_CREDENTIAL_VAULT_KEY` still set): a kms install that holds neither,
+ * and a local install that never ran kms, read no ciphertext here.
  */
 
 import type { StoredCredential } from './storedCredentials';
@@ -69,6 +72,10 @@ async function countCredentialsOn(dekIds: number[]): Promise<number> {
  */
 async function countByLocalKey(dekIds: number[], opens: boolean): Promise<number> {
   const keys = await localVaultKeys(db);
+  if (keys.length === 0) {
+    // No local key to try, so nothing opens: no ciphertext needs reading.
+    return opens ? 0 : countCredentialsOn(dekIds);
+  }
   const matches = (row: StoredCredential): boolean => (openWithAny(row, keys) !== null) === opens;
   let n = 0;
   for await (const row of storedCredentialsOn(db, dekIds)) {
