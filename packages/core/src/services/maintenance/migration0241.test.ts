@@ -177,6 +177,13 @@ describe('migration 0241', () => {
     expect(await oldReleaseStart('k-connected-rest', null, 'golfer-3')).toHaveLength(1);
   });
 
+  it('counts a connected REST chat as open: a second REST start for the same person opens nothing', async () => {
+    await rowsOf(`insert into third_party_live_chat (org_id, caller_id, idempotency_key, provider, source_slug, state, idle_minutes, waiting_minutes, conversation_id)
+      values ('proj-kestrel', 'golfer-4', 'k-rest-connected', 'zendesk', 'desk', 'connected', 10, 10, null)`);
+
+    expect(await oldReleaseStart('k-rest-connected-again', null, 'golfer-4')).toEqual([]);
+  });
+
   it('runs again on a database it already changed without an error, and changes nothing (CONVENTIONS.md, section 3)', async () => {
     const before = await rowsOf(`select id, state, conversation_id from third_party_live_chat order by id`);
     // An admin changed the new key after the first run; a rerun must not copy the stale liveChat over it.
