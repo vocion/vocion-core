@@ -206,6 +206,29 @@ describe('hire_agent and adopt_rule', () => {
 
     expect((await getNamespace(ORG, 'global')).rules).toEqual([]);
   });
+
+  it('refuses a rule over the workspace\'s limit (600 when it set none), naming the limit, and adopts nothing', async () => {
+    await db.insert(memoryNamespaceSchema).values({ orgId: ORG, name: 'global', path: 'workspace/global', title: 'Global', description: 'Workspace rules' });
+    const long = `Keep a first-touch email short. ${'Name the one ask. '.repeat(40)}`.slice(0, 601);
+    const input = orgChangeAction.inputSchema.parse({ change: { kind: 'adopt_rule', ruleText: long }, headline: 'Adopt: keep first touches short', reason: 'Too long.', evidence });
+
+    await expect(orgChangeAction.execute(ctx, input)).rejects.toThrow('The rule is 601 characters; this workspace allows at most 600.');
+    expect((await getNamespace(ORG, 'global')).rules).toEqual([]);
+  });
+
+  it('adopts a long rule once the workspace raised its limit to cover it', async () => {
+    await db.insert(memoryNamespaceSchema).values({ orgId: ORG, name: 'global', path: 'workspace/global', title: 'Global', description: 'Workspace rules' });
+    await db.update(projectSchema).set({ learningRuleMaxChars: 1000 }).where(eq(projectSchema.id, ORG));
+    try {
+      const long = `Keep a first-touch email short. ${'Name the one ask. '.repeat(60)}`.slice(0, 1000);
+      const input = orgChangeAction.inputSchema.parse({ change: { kind: 'adopt_rule', ruleText: long }, headline: 'Adopt: keep first touches short', reason: 'Too long.', evidence });
+
+      expect(await orgChangeAction.execute(ctx, input)).toMatchObject({ kind: 'adopt_rule', outcome: 'adopted' });
+      expect((await getNamespace(ORG, 'global')).rules.map(r => r.ruleText.length)).toEqual([1000]);
+    } finally {
+      await db.update(projectSchema).set({ learningRuleMaxChars: null }).where(eq(projectSchema.id, ORG));
+    }
+  });
 });
 
 describe('the card', () => {

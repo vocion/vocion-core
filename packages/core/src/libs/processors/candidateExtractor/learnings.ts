@@ -17,6 +17,11 @@
  *   - **Every rule is stripped and capped.** A rule is auto-generated text that
  *     embeds field names and phrases lifted from pages, so it is semi-trusted:
  *     no code fences, no closing-tag openers, one line each.
+ *
+ * The block stops at `RULES_MAX` rules or `RULES_CHAR_CAP` characters. Rules
+ * past either never reach the model, and that is never silent: they come back
+ * in `dropped`, the render logs one warning naming them by id (never their
+ * text), and the run carries a note.
  */
 
 import { RULES_CHAR_CAP, RULES_MAX } from './prompt';
@@ -33,6 +38,8 @@ export type RenderedLearnings = {
   rules: Array<{ id: string; text: string }>;
   /** Steps that could not be read, for the notes. */
   failedSteps: string[];
+  /** Adopted rules left out because the block was full, by `step#id`. */
+  dropped: string[];
 };
 
 /** One rule, flattened out of a step's payload. */
@@ -57,7 +64,7 @@ function scrubRule(text: string): string {
  */
 export async function renderLearnings(orgId: string, steps: string[] | undefined): Promise<RenderedLearnings> {
   if (!steps || steps.length === 0) {
-    return { text: '', ids: [], rules: [], failedSteps: [] };
+    return { text: '', ids: [], rules: [], failedSteps: [], dropped: [] };
   }
   const { getNamespace } = await import('@/services/MemoryService');
 
@@ -98,6 +105,17 @@ export async function renderLearnings(orgId: string, steps: string[] | undefined
     rendered.push({ id: `${rule.step}#${rule.id}`, text: rule.text });
     chars += line.length + 1;
   }
+  const dropped = rules.slice(lines.length).map(rule => `${rule.step}#${rule.id}`);
+  if (dropped.length > 0) {
+    console.warn('[candidateExtractor] adopted learning rules left out of the extraction prompt', {
+      orgId,
+      dropped: dropped.length,
+      droppedIds: dropped,
+      rendered: lines.length,
+      charCap: RULES_CHAR_CAP,
+      maxRules: RULES_MAX,
+    });
+  }
 
-  return { text: lines.join('\n'), ids, rules: rendered, failedSteps };
+  return { text: lines.join('\n'), ids, rules: rendered, failedSteps, dropped };
 }

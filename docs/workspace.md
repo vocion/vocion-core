@@ -231,6 +231,38 @@ Every adopted rule lands in the agent's own learning step and shows in
 Review › Decided with **Undo**; undoing removes the rule from the store, so
 the agent stops reading it on its next run.
 
+## How long one learning rule may be (`defaults.learningRuleMaxChars`)
+
+```yaml
+# workspace.yaml
+defaults:
+  learningRuleMaxChars: 5000 # 600–5000. Omit for 600.
+```
+
+A learning rule is a standing instruction an agent reads before every piece of
+work, so it is short by default: **600 characters**. A workspace whose rules have
+to carry more — a policy with its exceptions written out — raises the limit. The
+setting can only raise it (600 to 5,000); it lands on `project.learning_rule_max_chars`
+on apply, and removing the key puts the workspace back on 600.
+
+The limit is checked wherever a person or an agent writes rule text: adding a
+rule (`POST /api/v1/learning-candidates`, `POST /api/v1/learnings/:step/rules`),
+rewording one (`PATCH` on either), the agent tools `add_learning` and
+`update_learning`, `learning.adopt_rule`, an org review's `adopt_rule`, and the
+rules drafted from a chat correction. A refusal is a 400 that names the limit
+(`ruleText must be 1–5000 characters`, `details.maxChars`). `GET
+/api/v1/learnings` returns the limit as `ruleMaxChars`, so a client can count
+against the same number.
+
+Two writes are not checked: a seed rule in `learnings/*.yaml` (authored and
+reviewed in the repo), and a proposed rule a person approves without changing
+its words (nobody typed it who could shorten it). A reworded proposal is checked.
+
+Longer rules take more of the prompt. The event extractor's rule block keeps
+its caps (40 rules, 20,000 characters); a rule past either is left out of the
+prompt, never silently — the run carries a note naming the rules by id, and
+the server logs one warning per sync with the ids and counts (never the text).
+
 ## Plugins — capability you turn on (`plugins:`)
 
 A **plugin** is a bundle of agents, skills, object types, missions, automations,

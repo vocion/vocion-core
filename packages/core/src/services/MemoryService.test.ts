@@ -5,6 +5,7 @@
  * pre-rendered content with `last_used_at` stamped but `updated_at` untouched,
  * and the migration fidelity property (a copied rule reads back byte-for-byte).
  */
+import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/libs/DB');
@@ -12,7 +13,7 @@ vi.mock('@/services/adoption/track', () => ({ track: vi.fn() }));
 vi.mock('@/services/adoption/attribution', () => ({ agentSlugFromPrincipal: vi.fn(() => undefined) }));
 
 const { db } = await import('@/libs/DB');
-const { memoryNamespaceSchema, memorySchema } = await import('@/models/Schema');
+const { memoryNamespaceSchema, memorySchema, projectSchema, tenantAccountSchema } = await import('@/models/Schema');
 const {
   addRule,
   assembleMemoryFiles,
@@ -146,5 +147,60 @@ describe('runtime assembly', () => {
     const files = await assembleMemoryFiles(ORG, ['global']);
 
     expect(Object.values(files).join('\n')).not.toContain('Their secret playbook.');
+  });
+});
+
+describe('the workspace rule limit (defaults.learningRuleMaxChars)', () => {
+  const LIMITED = 'proj-memory-rule-limit';
+
+  async function withLimit(limit: number | null) {
+    await db.delete(projectSchema).where(eq(projectSchema.id, LIMITED));
+    await db.delete(tenantAccountSchema).where(eq(tenantAccountSchema.id, 'acct-memory-rule-limit'));
+    await db.insert(tenantAccountSchema).values({ id: 'acct-memory-rule-limit', name: 'Bellwater Hall', slug: 'bellwater-memory-rule-limit' });
+    await db.insert(projectSchema).values({ id: LIMITED, accountId: 'acct-memory-rule-limit', slug: 'events', name: 'Bellwater Events', learningRuleMaxChars: limit });
+    await db.insert(memoryNamespaceSchema).values({ orgId: LIMITED, name: 'global', path: 'workspace/global', title: 'Global', description: 'Rules' });
+  }
+
+  const text = (n: number, seed = 'Check the venue first. ') => seed.repeat(Math.ceil(n / seed.length)).slice(0, n).replace(/ $/, '.');
+
+  it('refuses an added rule over 600 when the workspace set nothing, naming the limit, and writes nothing', async () => {
+    await withLimit(null);
+
+    const r = await addRule({ orgId: LIMITED, stepName: 'global', ruleText: text(601) });
+
+    expect(r).toMatchObject({ ok: false, error: 'too_long', maxChars: 600, length: 601 });
+    expect((await getNamespace(LIMITED, 'global')).rules).toEqual([]);
+  });
+
+  it('counts the trimmed text, so surrounding whitespace never tips a rule over', async () => {
+    await withLimit(null);
+
+    expect((await addRule({ orgId: LIMITED, stepName: 'global', ruleText: `  ${text(600)}\n` })).ok).toBe(true);
+  });
+
+  it('holds to the raised limit exactly: 5000 is in, 5001 is out', async () => {
+    await withLimit(5000);
+
+    expect((await addRule({ orgId: LIMITED, stepName: 'global', ruleText: text(5000) })).ok).toBe(true);
+    expect(await addRule({ orgId: LIMITED, stepName: 'global', ruleText: text(5001, 'Name the exception. ') })).toMatchObject({ ok: false, error: 'too_long', maxChars: 5000 });
+  });
+
+  it('lets an exempt write through whatever its length (a seed rule, a proposal approved as proposed)', async () => {
+    await withLimit(null);
+
+    const r = await addRule({ orgId: LIMITED, stepName: 'global', ruleText: text(2000), lengthLimit: 'exempt' });
+
+    expect(r.ok).toBe(true);
+    expect((await getNamespace(LIMITED, 'global')).rules[0]?.ruleText).toHaveLength(2000);
+  });
+
+  it('holds a rewrite to the limit and leaves the rule as it was', async () => {
+    await withLimit(800);
+    const added = await addRule({ orgId: LIMITED, stepName: 'global', ruleText: 'Check the venue first.' });
+    const key = added.ok ? added.rule.key : '';
+
+    expect(await updateRule({ orgId: LIMITED, key, ruleText: text(801) })).toMatchObject({ ok: false, error: 'too_long', maxChars: 800 });
+    expect((await getNamespace(LIMITED, 'global')).rules[0]?.ruleText).toBe('Check the venue first.');
+    expect((await updateRule({ orgId: LIMITED, key, ruleText: text(800) })).ok).toBe(true);
   });
 });

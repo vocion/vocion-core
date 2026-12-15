@@ -39,7 +39,7 @@ import { renderLearnings } from './learnings';
 import { extractRecords, SKIP_OUTCOME } from './model';
 import { entryDateText, LOOKAHEAD_DAYS, nextOccurrence, wallZoneOf } from './occurrences';
 import { oncePerSync } from './oncePerSync';
-import { buildExtractionPrompt } from './prompt';
+import { buildExtractionPrompt, RULES_CHAR_CAP, RULES_MAX } from './prompt';
 import { PROPOSAL_CAP_HIT_NOTE, proposeRecords } from './propose';
 import { proposeRelatedObjects, resolveRecords } from './resolve';
 import { calendarToday, validateRecords } from './validate';
@@ -231,6 +231,9 @@ export const run: DocumentProcessor['run'] = async (ctx): Promise<ProcessorResul
   ]);
   if (rules.failedSteps.length > 0) {
     notes.push(`learning steps that could not be read: ${rules.failedSteps.join(', ')}`);
+  }
+  if (rules.dropped.length > 0) {
+    notes.push(`learning rules left out of the prompt (over ${RULES_MAX} rules or ${RULES_CHAR_CAP} characters): ${rules.dropped.join(', ')}`);
   }
 
   // Under `occurrenceFields` a series the expander reads is written from its

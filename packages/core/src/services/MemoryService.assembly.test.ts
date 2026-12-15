@@ -84,9 +84,11 @@ describe('assembleAgentMemory — budget', () => {
   it('keeps higher layers and better-evidenced rules when over budget', async () => {
     const agentNs = await ensureScopedNamespace(ORG, 'agent', 'revenue-lead');
     // A workspace rule big enough to squeeze the budget (24k chars).
-    await addRule({ orgId: ORG, stepName: 'global', ruleText: `IMPORTANT-WORKSPACE ${'x'.repeat(22_000)}`, occurrenceCount: 5 });
-    await addRule({ orgId: ORG, stepName: agentNs.name, ruleText: `AGENT-WELL-EVIDENCED ${'y'.repeat(1_000)}`, occurrenceCount: 9 });
-    await addRule({ orgId: ORG, stepName: agentNs.name, ruleText: `AGENT-BULKY-ONCE-ASKED ${'z'.repeat(3_000)}`, occurrenceCount: 1 });
+    // Rules this long reach the store only through writes exempt from the
+    // workspace's rule limit (a YAML seed, a proposal approved unedited).
+    await addRule({ orgId: ORG, stepName: 'global', ruleText: `IMPORTANT-WORKSPACE ${'x'.repeat(22_000)}`, occurrenceCount: 5, lengthLimit: 'exempt' });
+    await addRule({ orgId: ORG, stepName: agentNs.name, ruleText: `AGENT-WELL-EVIDENCED ${'y'.repeat(1_000)}`, occurrenceCount: 9, lengthLimit: 'exempt' });
+    await addRule({ orgId: ORG, stepName: agentNs.name, ruleText: `AGENT-BULKY-ONCE-ASKED ${'z'.repeat(3_000)}`, occurrenceCount: 1, lengthLimit: 'exempt' });
 
     const files = await assembleAgentMemory(ORG, { agentSlug: 'revenue-lead', workspaceSteps: ['global'] });
     const mounted = Object.values(files).join('\n');

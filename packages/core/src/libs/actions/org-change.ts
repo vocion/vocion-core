@@ -40,6 +40,7 @@
 
 import type { Action, ActionContext } from './types';
 import { z } from 'zod';
+import { LEARNING_RULE_MAX_CHARS_CEILING } from '@/libs/learnings/ruleLimit';
 import { learningAdoptRuleAction } from './learning-adopt-rule';
 import { teamHireAgentAction } from './team-hire-agent';
 
@@ -80,7 +81,8 @@ export const orgChangeSchema = z.discriminatedUnion('kind', [
     /** The agent the rule is about; its own first learning step receives it. */
     agentSlug: slug.optional(),
     stepName: z.string().min(1).max(120).optional(),
-    ruleText: z.string().min(8).max(600),
+    /** Held to the workspace's own rule limit when it runs (`learning.adopt_rule`). */
+    ruleText: z.string().min(8).max(LEARNING_RULE_MAX_CHARS_CEILING),
   }),
 ]);
 export type OrgChange = z.infer<typeof orgChangeSchema>;

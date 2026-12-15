@@ -1181,6 +1181,9 @@ async function applyWorkspaceLeadConfig(
   // nothing", which reads as the shipped default of 7 — a stored 7 is a
   // workspace that chose it, and the two must stay tellable apart.
   const learningEagerness = loaded.manifest.defaults?.learningEagerness ?? null;
+  // How long one learning rule may be. Null is "authored nothing" and reads as
+  // the shipped 600 (`libs/learnings/ruleLimit.ts`); removing the key clears it.
+  const learningRuleMaxChars = loaded.manifest.defaults?.learningRuleMaxChars ?? null;
   // The weekly org review's settings, declarative like the rest: the authored
   // block lands whole and an omitted one clears the column, which reads as the
   // shipped defaults (`libs/orgReview/config.ts`).
@@ -1213,6 +1216,7 @@ async function applyWorkspaceLeadConfig(
           regenerateSkills: projectSchema.regenerateSkills,
           clientFacingPlaybooks: projectSchema.clientFacingPlaybooks,
           learningEagerness: projectSchema.learningEagerness,
+          learningRuleMaxChars: projectSchema.learningRuleMaxChars,
           orgReview: projectSchema.orgReview,
           voiceRules: projectSchema.voiceRules,
           operatingIntent: projectSchema.operatingIntent,
@@ -1255,7 +1259,7 @@ async function applyWorkspaceLeadConfig(
     if (mode.offline) {
       return;
     }
-    if (lead !== null || loaded.manifest.accountableUser !== undefined || enabledSurfaces.length > 0 || enabledPlugins.length > 0 || embeddingConfig !== null || regenerateSkills !== null || clientFacingPlaybooks !== null || learningEagerness !== null || orgReview !== null || voiceRules !== null || operatingIntent !== null || goal !== null || mailboxEnabled) {
+    if (lead !== null || loaded.manifest.accountableUser !== undefined || enabledSurfaces.length > 0 || enabledPlugins.length > 0 || embeddingConfig !== null || regenerateSkills !== null || clientFacingPlaybooks !== null || learningEagerness !== null || learningRuleMaxChars !== null || orgReview !== null || voiceRules !== null || operatingIntent !== null || goal !== null || mailboxEnabled) {
       console.warn(`[workspace:apply] no project row matches org "${orgId}" — workspace lead/accountableUser/surfaces/embedding defaults NOT applied. Pass --project <id|slug> so they land on a real project.`);
     }
     return;
@@ -1295,6 +1299,7 @@ async function applyWorkspaceLeadConfig(
     && regenerateUnchanged
     && clientFacingUnchanged
     && (project.learningEagerness ?? null) === learningEagerness
+    && (project.learningRuleMaxChars ?? null) === learningRuleMaxChars
     && orgReviewUnchanged
     && voiceUnchanged
     && operatingIntentUnchanged
@@ -1308,7 +1313,7 @@ async function applyWorkspaceLeadConfig(
   if (!mode.dryRun) {
     await db
       .update(projectSchema)
-      .set({ leadAgentSlug: lead, accountableUserId, enabledSurfaces, enabledPlugins, enabledDurable, embeddingConfig, regenerateSkills, clientFacingPlaybooks, learningEagerness, orgReview, voiceRules, operatingIntent, goal, timeZone, mailboxEnabled, mailboxAddress })
+      .set({ leadAgentSlug: lead, accountableUserId, enabledSurfaces, enabledPlugins, enabledDurable, embeddingConfig, regenerateSkills, clientFacingPlaybooks, learningEagerness, learningRuleMaxChars, orgReview, voiceRules, operatingIntent, goal, timeZone, mailboxEnabled, mailboxAddress })
       .where(eq(projectSchema.id, project.id));
   }
 }
@@ -1872,6 +1877,9 @@ async function seedLearningRules(orgId: string, namespaceName: string, namespace
       source: `workspace:${r.id}`,
       createdBy: 'workspace:apply',
       key: `${namespaceFilePrefix(namespacePath)}ws-${r.id}.md`,
+      // Authored in the repo and reviewed there, so the workspace's rule
+      // limit (a guard on what people and agents type) does not apply.
+      lengthLimit: 'exempt',
     });
     if (!result.ok) {
       // A seed rule that near-duplicates an adopted rule is an authoring

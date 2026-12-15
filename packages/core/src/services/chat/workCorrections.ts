@@ -33,6 +33,7 @@
  *      card carrying their own words. Approval gates are debt.
  */
 
+import { DEFAULT_LEARNING_RULE_MAX_CHARS } from '@/libs/learnings/ruleLimit';
 import { proposeAction } from '@/services/ActionService';
 
 /**
@@ -275,7 +276,8 @@ export function draftWithModel(orgId: string): DraftFn {
       { role: 'user', content: directives.map(d => `- ${d.text}`).join('\n') },
     ]);
     const text = typeof res.content === 'string' ? res.content : JSON.stringify(res.content);
-    return parseDraftedRules(text);
+    const { learningRuleMaxCharsFor } = await import('@/services/learnings/ruleLimit');
+    return parseDraftedRules(text, await learningRuleMaxCharsFor(orgId));
   };
 }
 
@@ -283,8 +285,9 @@ export function draftWithModel(orgId: string): DraftFn {
  * The model's answer, read defensively. Exported because the shape is the
  * contract, and a shape test is cheaper than a live model.
  * @param text - Whatever came back.
+ * @param maxChars - The workspace's rule limit (`defaults.learningRuleMaxChars`); a longer rule is dropped.
  */
-export function parseDraftedRules(text: string): DraftedRule[] {
+export function parseDraftedRules(text: string, maxChars: number = DEFAULT_LEARNING_RULE_MAX_CHARS): DraftedRule[] {
   const a = text.indexOf('{');
   const b = text.lastIndexOf('}');
   if (a === -1 || b <= a) {
@@ -303,7 +306,7 @@ export function parseDraftedRules(text: string): DraftedRule[] {
   const out: DraftedRule[] = [];
   for (const r of rules) {
     const rule = typeof (r as { rule?: unknown })?.rule === 'string' ? (r as { rule: string }).rule.trim() : '';
-    if (rule.length < 8 || rule.length > 600) {
+    if (rule.length < 8 || rule.length > maxChars) {
       continue;
     }
     out.push({ rule, generalises: (r as { generalises?: unknown })?.generalises !== false });

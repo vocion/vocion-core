@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { ruleTooLongMessage } from '@/libs/learnings/ruleLimit';
 import { getCandidate, updateCandidate } from '@/services/LearningCandidateService';
 import { authApi, isErrorResponse, jsonError, readIdParam, readJsonBody } from '../../_shared';
 
@@ -36,7 +37,9 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
  * workspace scope).
  *
  * The original `ruleText` is never overwritten, so what the classifier actually
- * proposed stays on the record. A candidate that has already been decided
+ * proposed stays on the record. `editedRuleText` is held to the workspace's
+ * rule limit (`defaults.learningRuleMaxChars`, 600 unless raised): over it is a
+ * 400 naming the limit, with `details.maxChars`. A candidate that has already been decided
  * cannot be edited — that would rewrite history.
  * Auth: tenant API token or dashboard session.
  * @param req
@@ -76,6 +79,9 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   }
   if (result.error === 'already_decided') {
     return jsonError('CONFLICT', 'This candidate has already been decided and cannot be edited', 409);
+  }
+  if (result.error === 'rule_text_too_long') {
+    return jsonError('VALIDATION_FAILED', ruleTooLongMessage(result.maxChars, 'editedRuleText'), 400, { maxChars: result.maxChars });
   }
   return jsonError('VALIDATION_FAILED', 'editedRuleText must not be empty', 400);
 }

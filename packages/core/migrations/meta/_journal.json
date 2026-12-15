@@ -1345,6 +1345,13 @@
       "when": 1792300210000,
       "tag": "0210_cut_turn_link",
       "breakpoints": true
+    },
+    {
+      "idx": 211,
+      "version": "7",
+      "when": 1792300211000,
+      "tag": "0211_project_learning_rule_max_chars",
+      "breakpoints": true
     }
   ]
 }
