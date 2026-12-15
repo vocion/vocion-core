@@ -33,7 +33,7 @@ async function resolveKey(orgId: string, step: string, ruleId: string): Promise<
  * rule's whole body — this is not a merge. 404 when the step is not a
  * namespace in this org, or the rule is not in it. 400 with `details.maxChars`
  * when the text is over the workspace's rule limit
- * (`defaults.learningRuleMaxChars`, 600 unless raised).
+ * (`defaults.learningRuleMaxChars`), checked only once the workspace set it.
  * @param req - Request.
  * @param context - Route params.
  * @param context.params

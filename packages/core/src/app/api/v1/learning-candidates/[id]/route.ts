@@ -38,8 +38,9 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
  *
  * The original `ruleText` is never overwritten, so what the classifier actually
  * proposed stays on the record. `editedRuleText` is held to the workspace's
- * rule limit (`defaults.learningRuleMaxChars`, 600 unless raised): over it is a
- * 400 naming the limit, with `details.maxChars`. A candidate that has already been decided
+ * rule limit (`defaults.learningRuleMaxChars`) once the workspace set it: over
+ * it is a 400 naming the limit, with `details.maxChars`. Without the setting it
+ * takes any length, as it always has. A candidate that has already been decided
  * cannot be edited — that would rewrite history.
  * Auth: tenant API token or dashboard session.
  * @param req

@@ -1,8 +1,9 @@
 /**
  * The workspace's learning rule limit on `/api/v1/learnings`: the index says
- * what the limit is (`ruleMaxChars`), and adding or rewriting a rule is held
- * to it — 600 for a workspace that set nothing, the raised number for one
- * that set it, with the refusal naming the number. PGlite; auth stubbed.
+ * what the limit is (`ruleMaxChars`, 600 when nothing is set), and adding or
+ * rewriting a rule is held to it once the workspace set one, with the refusal
+ * naming the number. Without the setting these routes take any length, as
+ * they always did. PGlite; auth stubbed.
  */
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -112,7 +113,16 @@ describe('GET /api/v1/learnings', () => {
 });
 
 describe('POST /api/v1/learnings/:step/rules', () => {
-  it('with no setting, adds 600 characters and refuses 601 with a 400 naming 600', async () => {
+  it('with no setting, adds a 1000-character rule as it always did (this route never had a limit)', async () => {
+    const res = await add(words(1000, 'a'));
+
+    expect(res.status).toBe(201);
+    expect(await storedTexts()).toEqual([words(1000, 'a')]);
+  });
+
+  it('with the limit set to 600, adds 600 characters and refuses 601 with a 400 naming 600', async () => {
+    await setLimit(600);
+
     expect((await add(words(600, 'a'))).status).toBe(201);
 
     const res = await add(words(601, 'b'));
@@ -135,7 +145,15 @@ describe('POST /api/v1/learnings/:step/rules', () => {
 });
 
 describe('PATCH /api/v1/learnings/:step/rules/:ruleId', () => {
-  it('with no setting, rewrites to 600 characters and refuses 601, leaving the rule as it was', async () => {
+  it('with no setting, rewrites a rule to 1000 characters as it always did', async () => {
+    const created = await (await add('Check the venue before approving an event.')).json();
+
+    expect((await rewrite(ruleIdOf(created.key), words(1000, 'e'))).status).toBe(200);
+    expect(await storedTexts()).toEqual([words(1000, 'e')]);
+  });
+
+  it('with the limit set to 600, rewrites to 600 characters and refuses 601, leaving the rule as it was', async () => {
+    await setLimit(600);
     const created = await (await add('Check the venue before approving an event.')).json();
     const id = ruleIdOf(created.key);
 
@@ -157,7 +175,11 @@ describe('PATCH /api/v1/learnings/:step/rules/:ruleId', () => {
     expect((await rewrite(id, words(5001, 'h'))).status).toBe(400);
   });
 
-  it('still answers 404 for a rule that is not there, whatever its length', async () => {
+  it('answers 404 for a rule that is not there, even when the text is over the limit', async () => {
     expect((await rewrite('r-missing', 'Check the venue.')).status).toBe(404);
+
+    await setLimit(600);
+
+    expect((await rewrite('r-missing', words(601, 'm'))).status).toBe(404);
   });
 });

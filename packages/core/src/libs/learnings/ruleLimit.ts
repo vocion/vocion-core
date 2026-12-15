@@ -13,10 +13,18 @@
  * shrinking the limit under them. The ceiling keeps one rule from crowding
  * the others out of a prompt (`RULES_CHAR_CAP` in the extractor is 20,000).
  *
- * Applied where a person or an agent writes rule text. A rule seeded from
- * workspace YAML and a machine-proposed rule approved unedited are not
- * checked: the first is authored in the repo, the second was never typed by
- * anyone who could shorten it.
+ * Where it applies (backward compatible for a workspace that set nothing):
+ * - The surfaces that always refused text over 600 — adding a rule through
+ *   `POST /api/v1/learning-candidates`, `learning.adopt_rule`, an org change's
+ *   `adopt_rule`, rules drafted from a chat correction — hold to the resolved
+ *   limit, so 600 unless raised.
+ * - The surfaces that never had a limit — the rules routes, the oRPC rules
+ *   router, `add_learning` / `update_learning`, rewording a candidate — hold
+ *   to it only once the workspace authored the setting. Without it they behave
+ *   exactly as before.
+ * - A rule seeded from workspace YAML and a machine-proposed rule approved
+ *   unedited are never checked: the first is authored in the repo, the second
+ *   was never typed by anyone who could shorten it.
  */
 
 /** The limit a workspace gets when it authored no `defaults.learningRuleMaxChars`. */
@@ -42,6 +50,19 @@ export function resolveRuleMaxChars(stored: number | null | undefined): number {
     return DEFAULT_LEARNING_RULE_MAX_CHARS;
   }
   return stored;
+}
+
+/** A workspace's limit, and whether it authored one (`authored` false = nothing set, the 600 default). */
+export type RuleLimit = { maxChars: number; authored: boolean };
+
+/**
+ * The limit a stored setting resolves to, and whether the workspace set it.
+ * A value outside the accepted range counts as not set.
+ * @param stored - `project.learning_rule_max_chars`, or null.
+ */
+export function ruleLimitOf(stored: number | null | undefined): RuleLimit {
+  const maxChars = resolveRuleMaxChars(stored);
+  return { maxChars, authored: stored === maxChars };
 }
 
 /**

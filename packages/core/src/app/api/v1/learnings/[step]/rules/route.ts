@@ -37,7 +37,8 @@ export async function GET(req: Request, context: { params: Promise<{ step: strin
  * or a 409 with `error.code = NEAR_DUPLICATE` when the rule is too close to one
  * already on file (trigram-Jaccard check in the service), or a 400 with
  * `details.maxChars` when it is over the workspace's rule limit
- * (`defaults.learningRuleMaxChars`, 600 unless raised).
+ * (`defaults.learningRuleMaxChars`). Checked only once the workspace set it:
+ * without the setting this route takes a rule of any length, as it always has.
  * Auth: tenant API token or dashboard session.
  * @param req
  * @param context

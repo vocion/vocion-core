@@ -41,7 +41,7 @@
 import type { Action, ActionContext } from './types';
 import { z } from 'zod';
 import { LEARNING_RULE_MAX_CHARS_CEILING } from '@/libs/learnings/ruleLimit';
-import { learningAdoptRuleAction } from './learning-adopt-rule';
+import { learningAdoptRuleAction, ruleLimitRefusal } from './learning-adopt-rule';
 import { teamHireAgentAction } from './team-hire-agent';
 
 /** What raised a proposal — the review's typed finding, never a word match. */
@@ -81,7 +81,7 @@ export const orgChangeSchema = z.discriminatedUnion('kind', [
     /** The agent the rule is about; its own first learning step receives it. */
     agentSlug: slug.optional(),
     stepName: z.string().min(1).max(120).optional(),
-    /** Held to the workspace's own rule limit when it runs (`learning.adopt_rule`). */
+    /** Held to the workspace's own rule limit when proposed and again when it runs (`learning.adopt_rule`). */
     ruleText: z.string().min(8).max(LEARNING_RULE_MAX_CHARS_CEILING),
   }),
 ]);
@@ -234,6 +234,8 @@ export const orgChangeAction: Action<typeof orgChangeInput> = {
         return (await agentRow(ctx.orgId, change.agentSlug)) ? undefined : `no agent "${change.agentSlug}" in this workspace`;
       case 'hire_agent':
         return teamHireAgentAction.precheck ? teamHireAgentAction.precheck(ctx, hireInput(input, change)) : undefined;
+      case 'adopt_rule':
+        return ruleLimitRefusal(ctx.orgId, change.ruleText);
       default:
         return undefined;
     }

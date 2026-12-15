@@ -19,7 +19,7 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import { db } from '@/libs/DB';
 import { mergedOccurrenceCount, ruleChangeKind } from '@/libs/learning/ruleChange';
 import { learningCandidateSchema, learningFeedbackOccurrenceSchema } from '@/models/Schema';
-import { learningRuleMaxCharsFor } from '@/services/learnings/ruleLimit';
+import { learningRuleLimitFor } from '@/services/learnings/ruleLimit';
 import { addRule, checkDedup, ensureScopedNamespace, markRetiredInto, restoreRules, retireRules, ruleSnapshots } from '@/services/MemoryService';
 
 export type LearningCandidate = typeof learningCandidateSchema.$inferSelect;
@@ -208,9 +208,11 @@ export async function updateCandidate(opts: {
     if (!trimmed) {
       return { ok: false, error: 'empty_rule_text' };
     }
-    // A reworded rule is a person typing, so the workspace's limit applies.
-    const maxChars = await learningRuleMaxCharsFor(opts.orgId);
-    if (trimmed.length > maxChars) {
+    // A reworded rule is a person typing, so the workspace's limit applies
+    // once it set one. Rewording never had a limit before the setting, so a
+    // workspace without it keeps rewording as it always did.
+    const { maxChars, authored } = await learningRuleLimitFor(opts.orgId);
+    if (authored && trimmed.length > maxChars) {
       return { ok: false, error: 'rule_text_too_long', maxChars };
     }
     patch.editedRuleText = trimmed;
@@ -351,8 +353,9 @@ export async function decideCandidate(opts: {
       mergedFrom: originals.map(o => ({ key: o.key, text: o.text, occurrenceCount: o.occurrenceCount, source: o.source, adoptedAt: o.adoptedAt })),
       // Proposed text approved as proposed was never typed by anyone who
       // could shorten it, so the limit is not held against it. A reviewer's
-      // rewording was checked when it was saved, and is checked again here.
-      lengthLimit: candidate.editedRuleText?.trim() ? 'enforce' : 'exempt',
+      // rewording was checked when it was saved, and is checked again here
+      // (once the workspace set a limit, as on the save).
+      lengthLimit: candidate.editedRuleText?.trim() ? 'when_set' : 'exempt',
     });
   } catch (error) {
     await restoreRules({ orgId: opts.orgId, keys: replaces });
@@ -760,6 +763,8 @@ export async function addManualLearning(opts: {
       createdBy: opts.decidedBy,
       polarity,
       type: opts.memoryType ?? undefined,
+      // This surface always refused a rule over 600; it keeps that, raised by the setting.
+      lengthLimit: 'enforce',
     });
   } catch (error) {
     // addRule throws only for an unknown namespace; anything else is a real fault.
