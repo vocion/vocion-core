@@ -23,6 +23,7 @@ export const FIELD_CLASS = 'mt-1 w-full rounded-md border border-input bg-backgr
  * @param root0.submitLabel
  * @param root0.submitting
  * @param root0.canSubmit
+ * @param root0.showCancel
  * @param root0.onClose
  * @param root0.onSubmit
  * @param root0.children
@@ -37,6 +38,7 @@ export function AddSourceDialogFrame({
   submitLabel,
   submitting,
   canSubmit,
+  showCancel = true,
   onClose,
   onSubmit,
   children,
@@ -54,6 +56,8 @@ export function AddSourceDialogFrame({
   submitLabel: string;
   submitting: boolean;
   canSubmit: boolean;
+  /** Off once there is nothing left to cancel, e.g. after an import ran. */
+  showCancel?: boolean;
   onClose: () => void;
   onSubmit: (e: React.FormEvent) => void;
   children: React.ReactNode;
@@ -105,13 +109,17 @@ export function AddSourceDialogFrame({
                   )
                 : <span />}
               <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="rounded-full px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground"
-                >
-                  Cancel
-                </button>
+                {showCancel
+                  ? (
+                      <button
+                        type="button"
+                        onClick={onClose}
+                        className="rounded-full px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground"
+                      >
+                        Cancel
+                      </button>
+                    )
+                  : null}
                 {/* The title rides the wrapper, not the button: a disabled button
                     swallows its own hover events, so its tooltip never opens. */}
                 <span title={canSubmit ? undefined : (requirement ?? undefined)}>

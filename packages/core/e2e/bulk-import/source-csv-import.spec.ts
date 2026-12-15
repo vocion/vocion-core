@@ -250,6 +250,53 @@ test('a CSV of web URLs becomes one source per row, and a re-run changes nothing
   await expect(page.getByRole('button', { name: 'Add sources' })).toBeDisabled();
 });
 
+test('an import that left a row out shows what went in and what did not', async ({ page }) => {
+  await openConnectorsPage(page);
+  await openImportTab(page, 'Web URL');
+  await page.getByLabel('CSV file').setInputFiles(csvUpload('race.csv', [
+    ',https://race.example/kept-1,,,',
+    ',https://race.example/taken,,,',
+    ',https://race.example/kept-2,,,',
+  ]));
+
+  await expect(page.getByTestId('import-summary')).toHaveText('3 will be added (3 rows read)');
+
+  // Between the check and the confirm, the same source is added in another tab.
+  const other = await page.context().newPage();
+  await other.goto('/dashboard/connectors');
+
+  await expect(other.getByRole('searchbox', { name: 'Search connectors' })).toBeVisible({ timeout: 30_000 });
+
+  await openImportTab(other, 'Web URL');
+  await other.getByLabel('CSV file').setInputFiles(csvUpload('one.csv', [',https://race.example/taken,,,']));
+  await other.getByRole('button', { name: 'Add 1 source' }).click();
+
+  await expect(other.getByText('Added 1 source.', { exact: true })).toBeVisible();
+
+  await other.close();
+
+  await page.getByRole('button', { name: 'Add 3 sources' }).click();
+
+  await expect(page.getByText('Added 2 sources. 1 row was not added: it changed since the check.', { exact: false })).toBeVisible();
+  // What went in reads as done, not as still to come.
+  await expect(page.getByTestId('import-summary')).toHaveText('2 added · 1 already configured (3 rows read)');
+  await expect(page.getByTestId('import-row-ok')).toHaveCount(2);
+  await expect(page.getByTestId('import-row-ok').filter({ hasText: 'Added' })).toHaveCount(2);
+  await expect(page.getByText('Will be added')).toHaveCount(0);
+  await expect(page.getByTestId('import-row-already-exists')).toContainText('https://race.example/taken');
+  // Nothing is left to cancel or add again: one way out, and it closes.
+  await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Add (\d+ )?sources?$/ })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Done' }).click();
+
+  await expect(page.getByTestId('import-summary')).toHaveCount(0);
+
+  for (const url of ['https://race.example/kept-1', 'https://race.example/taken', 'https://race.example/kept-2']) {
+    await expect(connectedRowFor(page, url)).toBeVisible();
+  }
+});
+
 test('a connector that takes no import is not offered one', async ({ page }) => {
   await openConnectorsPage(page);
   await openConnectorDialog(page, 'Strapi');
