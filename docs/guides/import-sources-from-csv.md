@@ -18,7 +18,8 @@ page takes a CSV with one source per row and creates them in one action.
    closes on "Added N sources." The file is judged again as it goes in, so if
    anything changed since the preview (a source added elsewhere in between),
    the dialog stays open instead, says how many rows were left out, and shows
-   each one's reason.
+   each one's reason. The rows that went in then read **Added**, and **Done**
+   closes the dialog.
 
 Only an admin can import, the same rule as adding one source. A file is at most
 1,000 rows and 1 MB, and has to be text: a spreadsheet saved as .xlsx, a PDF or

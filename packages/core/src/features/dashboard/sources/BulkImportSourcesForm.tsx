@@ -15,23 +15,15 @@
  * type that opts in.
  */
 
-import type { ImportPreview, ImportRow } from './bulkImportOutcome';
+import type { ImportPhase, ImportPreview, ImportRow } from './bulkImportOutcome';
 import { CircleCheck, CircleX, Download, Loader2, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from '@/components/ui/toast';
 import { AddSourceDialogFrame } from './AddSourceDialogFrame';
-import { describeImportOutcome, describeMissingStep, describeSummary, rowName, rowsChangedSinceCheck } from './bulkImportOutcome';
+import { describeImportOutcome, describeMissingStep, describeSummary, rowName, rowsChangedSinceCheck, verdictLabel } from './bulkImportOutcome';
 
 /** Largest file the browser will even send, matching the server's limit. */
 const MAX_UPLOAD_BYTES = 1_048_576;
-
-/** How each verdict reads in the preview table. */
-const VERDICT_LABELS: Record<ImportRow['verdict'], string> = {
-  'ok': 'Will be added',
-  'malformed': 'Not valid',
-  'duplicate-in-file': 'Duplicate',
-  'already-exists': 'Already configured',
-};
 
 export function BulkImportSourcesForm({ kind, connectorName, title, lead, tabs, onClose, onImported }: {
   /** Connector slug the rows belong to. */
@@ -87,6 +79,11 @@ export function BulkImportSourcesForm({ kind, connectorName, title, lead, tabs, 
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
+    // After an import that left rows out, the only thing left to do is close.
+    if (afterImport !== null) {
+      await onImported();
+      return;
+    }
     if (!csvText) {
       return;
     }
@@ -129,9 +126,10 @@ export function BulkImportSourcesForm({ kind, connectorName, title, lead, tabs, 
       tabs={tabs}
       requirement={afterImport === null ? describeMissingStep({ fileChosen: fileName !== null, previewing, willAdd }) : null}
       notice={afterImport}
-      submitLabel={willAdd > 0 ? `Add ${willAdd} ${willAdd === 1 ? 'source' : 'sources'}` : 'Add sources'}
+      submitLabel={afterImport !== null ? 'Done' : willAdd > 0 ? `Add ${willAdd} ${willAdd === 1 ? 'source' : 'sources'}` : 'Add sources'}
       submitting={submitting}
-      canSubmit={willAdd > 0 && !previewing && afterImport === null}
+      canSubmit={afterImport !== null || (willAdd > 0 && !previewing)}
+      showCancel={afterImport === null}
       onClose={afterImport === null ? onClose : () => void onImported()}
       onSubmit={submit}
     >
@@ -169,7 +167,7 @@ export function BulkImportSourcesForm({ kind, connectorName, title, lead, tabs, 
           )
         : null}
 
-      {preview ? <ImportPreviewTable preview={preview} /> : null}
+      {preview ? <ImportPreviewTable preview={preview} phase={afterImport === null ? 'check' : 'imported'} /> : null}
     </AddSourceDialogFrame>
   );
 }
@@ -183,12 +181,13 @@ export function BulkImportSourcesForm({ kind, connectorName, title, lead, tabs, 
  * separate place they have to go looking for.
  * @param root0 - Component props.
  * @param root0.preview - The server's verdict for the uploaded file.
+ * @param root0.phase - Whether the import has run: its passed rows then read "Added".
  */
-function ImportPreviewTable({ preview }: { preview: ImportPreview }) {
+function ImportPreviewTable({ preview, phase }: { preview: ImportPreview; phase: ImportPhase }) {
   return (
     <div className="space-y-2">
       <p className="text-sm font-medium" data-testid="import-summary">
-        {describeSummary(preview.summary)}
+        {describeSummary(preview.summary, phase)}
       </p>
       <div className="max-h-64 overflow-auto rounded-lg border">
         <table className="w-full text-left text-xs">
@@ -212,7 +211,7 @@ function ImportPreviewTable({ preview }: { preview: ImportPreview }) {
                   <span className="font-mono [overflow-wrap:anywhere]">{rowName(row)}</span>
                 </td>
                 <td className="block px-2 pb-1 align-top sm:table-cell sm:py-1.5">
-                  <RowOutcome row={row} />
+                  <RowOutcome row={row} phase={phase} />
                 </td>
               </tr>
             ))}
@@ -227,13 +226,14 @@ function ImportPreviewTable({ preview }: { preview: ImportPreview }) {
  * A row's verdict and, when it is not importable, why.
  * @param root0 - Component props.
  * @param root0.row - The previewed row.
+ * @param root0.phase - Whether the import has run.
  */
-function RowOutcome({ row }: { row: ImportRow }) {
+function RowOutcome({ row, phase }: { row: ImportRow; phase: ImportPhase }) {
   return (
     <span className="flex items-start gap-1.5">
       <VerdictIcon verdict={row.verdict} />
       <span>
-        {VERDICT_LABELS[row.verdict]}
+        {verdictLabel(row.verdict, phase)}
         {row.problem ? <span className="text-muted-foreground">{` — ${row.problem}`}</span> : null}
       </span>
     </span>

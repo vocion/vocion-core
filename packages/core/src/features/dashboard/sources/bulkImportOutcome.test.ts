@@ -7,7 +7,7 @@
  */
 import type { ImportPreview, ImportRow } from './bulkImportOutcome';
 import { describe, expect, it } from 'vitest';
-import { describeImportOutcome, rowName, rowsChangedSinceCheck } from './bulkImportOutcome';
+import { describeImportOutcome, describeSummary, rowName, rowsChangedSinceCheck, verdictLabel } from './bulkImportOutcome';
 
 /**
  * A preview with one row per verdict given, numbered from line 2.
@@ -70,5 +70,25 @@ describe('describeImportOutcome', () => {
   it('says which rows were left out and where to read why', () => {
     expect(describeImportOutcome(3, 2)).toBe('Added 3 sources. 2 rows were not added: they changed since the check. Each one\'s reason is below.');
     expect(describeImportOutcome(0, 1)).toBe('Added 0 sources. 1 row was not added: it changed since the check. Each one\'s reason is below.');
+  });
+});
+
+describe('after an import', () => {
+  it('reads a row the import passed as added, not as still to come', () => {
+    expect(verdictLabel('ok', 'check')).toBe('Will be added');
+    expect(verdictLabel('ok', 'imported')).toBe('Added');
+  });
+
+  it('keeps every other verdict as it was', () => {
+    for (const verdict of ['malformed', 'duplicate-in-file', 'already-exists'] as const) {
+      expect(verdictLabel(verdict, 'imported')).toBe(verdictLabel(verdict, 'check'));
+    }
+  });
+
+  it('counts what was added, not what will be', () => {
+    const summary = { total: 8, willAdd: 2, malformed: 3, duplicateInFile: 1, alreadyExists: 2 };
+
+    expect(describeSummary(summary)).toBe('2 will be added · 3 not valid · 1 duplicated in the file · 2 already configured (8 rows read)');
+    expect(describeSummary(summary, 'imported')).toBe('2 added · 3 not valid · 1 duplicated in the file · 2 already configured (8 rows read)');
   });
 });
