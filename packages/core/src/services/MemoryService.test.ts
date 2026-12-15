@@ -163,17 +163,26 @@ describe('the workspace rule limit (defaults.learningRuleMaxChars)', () => {
 
   const text = (n: number, seed = 'Check the venue first. ') => seed.repeat(Math.ceil(n / seed.length)).slice(0, n).replace(/ $/, '.');
 
-  it('refuses an added rule over 600 when the workspace set nothing, naming the limit, and writes nothing', async () => {
+  it('adds a rule of any length when the workspace set nothing, as it always did', async () => {
     await withLimit(null);
 
-    const r = await addRule({ orgId: LIMITED, stepName: 'global', ruleText: text(601) });
+    const r = await addRule({ orgId: LIMITED, stepName: 'global', ruleText: text(1000) });
+
+    expect(r.ok).toBe(true);
+    expect((await getNamespace(LIMITED, 'global')).rules[0]?.ruleText).toHaveLength(1000);
+  });
+
+  it('holds an `enforce` write to 600 when the workspace set nothing, naming the limit, and writes nothing', async () => {
+    await withLimit(null);
+
+    const r = await addRule({ orgId: LIMITED, stepName: 'global', ruleText: text(601), lengthLimit: 'enforce' });
 
     expect(r).toMatchObject({ ok: false, error: 'too_long', maxChars: 600, length: 601 });
     expect((await getNamespace(LIMITED, 'global')).rules).toEqual([]);
   });
 
   it('counts the trimmed text, so surrounding whitespace never tips a rule over', async () => {
-    await withLimit(null);
+    await withLimit(600);
 
     expect((await addRule({ orgId: LIMITED, stepName: 'global', ruleText: `  ${text(600)}\n` })).ok).toBe(true);
   });
@@ -186,7 +195,7 @@ describe('the workspace rule limit (defaults.learningRuleMaxChars)', () => {
   });
 
   it('lets an exempt write through whatever its length (a seed rule, a proposal approved as proposed)', async () => {
-    await withLimit(null);
+    await withLimit(600);
 
     const r = await addRule({ orgId: LIMITED, stepName: 'global', ruleText: text(2000), lengthLimit: 'exempt' });
 
@@ -202,5 +211,19 @@ describe('the workspace rule limit (defaults.learningRuleMaxChars)', () => {
     expect(await updateRule({ orgId: LIMITED, key, ruleText: text(801) })).toMatchObject({ ok: false, error: 'too_long', maxChars: 800 });
     expect((await getNamespace(LIMITED, 'global')).rules[0]?.ruleText).toBe('Check the venue first.');
     expect((await updateRule({ orgId: LIMITED, key, ruleText: text(800) })).ok).toBe(true);
+  });
+
+  it('rewrites to any length when the workspace set nothing, as it always did', async () => {
+    await withLimit(null);
+    const added = await addRule({ orgId: LIMITED, stepName: 'global', ruleText: 'Check the venue first.' });
+    const key = added.ok ? added.rule.key : '';
+
+    expect((await updateRule({ orgId: LIMITED, key, ruleText: text(1500) })).ok).toBe(true);
+  });
+
+  it('answers not_found for a missing rule before saying the text is too long', async () => {
+    await withLimit(600);
+
+    expect(await updateRule({ orgId: LIMITED, key: '/memories/workspace/global/r-missing.md', ruleText: text(601) })).toEqual({ ok: false, error: 'not_found' });
   });
 });

@@ -245,14 +245,18 @@ to carry more — a policy with its exceptions written out — raises the limit.
 setting can only raise it (600 to 5,000); it lands on `project.learning_rule_max_chars`
 on apply, and removing the key puts the workspace back on 600.
 
-The limit is checked wherever a person or an agent writes rule text: adding a
-rule (`POST /api/v1/learning-candidates`, `POST /api/v1/learnings/:step/rules`),
-rewording one (`PATCH` on either), the agent tools `add_learning` and
-`update_learning`, `learning.adopt_rule`, an org review's `adopt_rule`, and the
-rules drafted from a chat correction. A refusal is a 400 that names the limit
-(`ruleText must be 1–5000 characters`, `details.maxChars`). `GET
-/api/v1/learnings` returns the limit as `ruleMaxChars`, so a client can count
-against the same number.
+Where a person or an agent writes rule text, the limit is checked in one of two
+ways, so a workspace that never sets it behaves exactly as before:
+
+| Surface | Without the setting | With it |
+|---|---|---|
+| `POST /api/v1/learning-candidates`, `learning.adopt_rule` (refused when proposed and again when run), an org review's `adopt_rule`, rules drafted from a chat correction | 600, as always | the set limit |
+| `POST`/`PATCH /api/v1/learnings/:step/rules…`, the dashboard rules router, `add_learning` / `update_learning`, rewording a candidate (`PATCH /api/v1/learning-candidates/:id`) | no limit, as always | the set limit |
+
+A refusal names the limit (`ruleText must be 1–5000 characters`, `details.maxChars`,
+a 400 on the routes). `GET /api/v1/learnings` returns the limit as
+`ruleMaxChars` (600 when nothing is set), so a client can count against the
+same number.
 
 Two writes are not checked: a seed rule in `learnings/*.yaml` (authored and
 reviewed in the repo), and a proposed rule a person approves without changing

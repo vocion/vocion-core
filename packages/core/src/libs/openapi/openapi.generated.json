@@ -2977,7 +2977,7 @@
             }
           }
         },
-        "description": "Reword a pending candidate, point it at a different learning step, change\nits memory type, or re-scope it. Body: `{ editedRuleText?, stepName?,\nmemoryType?, scopeKind?, scopeRef? }` (scopeKind: null clears back to\nworkspace scope).\n\nThe original `ruleText` is never overwritten, so what the classifier actually\nproposed stays on the record. `editedRuleText` is held to the workspace's\nrule limit (`defaults.learningRuleMaxChars`, 600 unless raised): over it is a\n400 naming the limit, with `details.maxChars`. A candidate that has already been decided\ncannot be edited — that would rewrite history.\nAuth: tenant API token or dashboard session.",
+        "description": "Reword a pending candidate, point it at a different learning step, change\nits memory type, or re-scope it. Body: `{ editedRuleText?, stepName?,\nmemoryType?, scopeKind?, scopeRef? }` (scopeKind: null clears back to\nworkspace scope).\n\nThe original `ruleText` is never overwritten, so what the classifier actually\nproposed stays on the record. `editedRuleText` is held to the workspace's\nrule limit (`defaults.learningRuleMaxChars`) once the workspace set it: over\nit is a 400 naming the limit, with `details.maxChars`. Without the setting it\ntakes any length, as it always has. A candidate that has already been decided\ncannot be edited — that would rewrite history.\nAuth: tenant API token or dashboard session.",
         "parameters": [
           {
             "name": "id",
@@ -3269,7 +3269,7 @@
             }
           }
         },
-        "description": "The org's learning steps with a rule count each — the index a client needs\nbefore it can show, add to, or retarget rules. `ruleMaxChars` is the\nworkspace's rule limit (`defaults.learningRuleMaxChars`; 600 when it set\nnone), so a client can count against the number the writes enforce.\nAuth: tenant API token or dashboard session."
+        "description": "The org's learning steps with a rule count each — the index a client needs\nbefore it can show, add to, or retarget rules. `ruleMaxChars` is the\nworkspace's rule limit (`defaults.learningRuleMaxChars`; 600 when it set\nnone), so a client can count against the number the writes enforce. (The\nrules routes hold to it only once the workspace set it; adding a rule\nthrough `POST /api/v1/learning-candidates` always does.)\nAuth: tenant API token or dashboard session."
       }
     },
     "/api/v1/learnings/{step}/rules": {
@@ -3412,7 +3412,7 @@
             }
           }
         },
-        "description": "Add a rule to a step. Body: `{ ruleText, source? }`. Returns the created row,\nor a 409 with `error.code = NEAR_DUPLICATE` when the rule is too close to one\nalready on file (trigram-Jaccard check in the service), or a 400 with\n`details.maxChars` when it is over the workspace's rule limit\n(`defaults.learningRuleMaxChars`, 600 unless raised).\nAuth: tenant API token or dashboard session.",
+        "description": "Add a rule to a step. Body: `{ ruleText, source? }`. Returns the created row,\nor a 409 with `error.code = NEAR_DUPLICATE` when the rule is too close to one\nalready on file (trigram-Jaccard check in the service), or a 400 with\n`details.maxChars` when it is over the workspace's rule limit\n(`defaults.learningRuleMaxChars`). Checked only once the workspace set it:\nwithout the setting this route takes a rule of any length, as it always has.\nAuth: tenant API token or dashboard session.",
         "parameters": [
           {
             "name": "step",
@@ -3585,7 +3585,7 @@
             }
           }
         },
-        "description": "Rewrite one learning rule in place. `ruleText` is required and replaces the\nrule's whole body — this is not a merge. 404 when the step is not a\nnamespace in this org, or the rule is not in it. 400 with `details.maxChars`\nwhen the text is over the workspace's rule limit\n(`defaults.learningRuleMaxChars`, 600 unless raised).",
+        "description": "Rewrite one learning rule in place. `ruleText` is required and replaces the\nrule's whole body — this is not a merge. 404 when the step is not a\nnamespace in this org, or the rule is not in it. 400 with `details.maxChars`\nwhen the text is over the workspace's rule limit\n(`defaults.learningRuleMaxChars`), checked only once the workspace set it.",
         "parameters": [
           {
             "name": "step",

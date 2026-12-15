@@ -9,7 +9,9 @@ import { authApi, isErrorResponse } from '../_shared';
  * The org's learning steps with a rule count each — the index a client needs
  * before it can show, add to, or retarget rules. `ruleMaxChars` is the
  * workspace's rule limit (`defaults.learningRuleMaxChars`; 600 when it set
- * none), so a client can count against the number the writes enforce.
+ * none), so a client can count against the number the writes enforce. (The
+ * rules routes hold to it only once the workspace set it; adding a rule
+ * through `POST /api/v1/learning-candidates` always does.)
  * Auth: tenant API token or dashboard session.
  * @param req
  */

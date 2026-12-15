@@ -95,7 +95,7 @@ export function addLearningTool(ctx: RuntimeContext) {
     },
     {
       name: 'add_learning',
-      description: 'Commit a rule to a learning step — done for you. Call it as soon as you are confident (0.8+) the rule is right and general: a correction the person made, a preference they stated, a check they asked for "next time". Tell them what you committed and that it can be removed in one click on /dashboard/learnings (or with remove_learning). Below that confidence, or when the rule would change what runs without a person, ask first. Rejects near-duplicates of existing rules, and a rule longer than the workspace allows (the refusal names the limit).',
+      description: 'Commit a rule to a learning step — done for you. Call it as soon as you are confident (0.8+) the rule is right and general: a correction the person made, a preference they stated, a check they asked for "next time". Tell them what you committed and that it can be removed in one click on /dashboard/learnings (or with remove_learning). Below that confidence, or when the rule would change what runs without a person, ask first. Rejects near-duplicates of existing rules, and a rule longer than the workspace\'s rule limit when it set one (the refusal names the limit).',
       schema: z.object({
         step: z.string(),
         rule: z.string(),
@@ -114,7 +114,7 @@ export function updateLearningTool(ctx: RuntimeContext) {
     },
     {
       name: 'update_learning',
-      description: 'Replace the text of an existing rule. Preserves the rule key, source, and createdAt. ruleKey is the rule\'s /memories/… path from get_learnings. Text longer than the workspace allows is refused, naming the limit.',
+      description: 'Replace the text of an existing rule. Preserves the rule key, source, and createdAt. ruleKey is the rule\'s /memories/… path from get_learnings. Text longer than the workspace\'s rule limit, when it set one, is refused, naming the limit.',
       schema: z.object({ ruleKey: z.string(), rule: z.string() }),
     },
   );

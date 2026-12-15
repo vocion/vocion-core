@@ -23,7 +23,7 @@ import { and, asc, eq, inArray, isNotNull, like, sql } from 'drizzle-orm';
 import { db } from '@/libs/DB';
 import { MEMORY_STORE_NAMESPACE, pgTextArrayLiteral } from '@/libs/memory/store';
 import { learningFeedbackOccurrenceSchema, memoryNamespaceSchema, memorySchema } from '@/models/Schema';
-import { learningRuleMaxCharsFor } from '@/services/learnings/ruleLimit';
+import { learningRuleLimitFor } from '@/services/learnings/ruleLimit';
 
 const DEDUP_THRESHOLD = 0.72;
 
@@ -298,8 +298,17 @@ export async function checkDedup(
 /* Mutations — every caller is on the approved side of the gate        */
 /* ------------------------------------------------------------------ */
 
-/** Whether a write is held to the workspace's rule limit (`libs/learnings/ruleLimit.ts`). */
-export type RuleLengthLimit = 'enforce' | 'exempt';
+/**
+ * Whether a write is held to the workspace's rule limit (`libs/learnings/ruleLimit.ts`):
+ * - `when_set` (the default): only once the workspace authored
+ *   `defaults.learningRuleMaxChars`. The rules routes, the rules router and the
+ *   agent tools never had a limit, so a workspace without the setting keeps
+ *   writing rules of any length through them, as before.
+ * - `enforce`: always, at 600 unless raised — for a surface that always had the 600.
+ * - `exempt`: never — text no person or agent typed here (a YAML seed, a
+ *   proposed rule approved unedited).
+ */
+export type RuleLengthLimit = 'enforce' | 'when_set' | 'exempt';
 
 /** A write refused because the text is over the workspace's rule limit. */
 export type RuleTooLong = {
@@ -313,13 +322,18 @@ export type RuleTooLong = {
 };
 
 /**
- * The refusal for text over this workspace's rule limit, or null when it fits.
+ * The refusal for text over this workspace's rule limit, or null when it fits
+ * or the write is not held to it.
  * @param orgId - The workspace.
  * @param text - The trimmed rule text.
+ * @param mode - How the write is held to the limit.
  */
-async function overRuleLimit(orgId: string, text: string): Promise<RuleTooLong | null> {
-  const maxChars = await learningRuleMaxCharsFor(orgId);
-  if (text.length <= maxChars) {
+async function overRuleLimit(orgId: string, text: string, mode: RuleLengthLimit): Promise<RuleTooLong | null> {
+  if (mode === 'exempt') {
+    return null;
+  }
+  const { maxChars, authored } = await learningRuleLimitFor(orgId);
+  if (text.length <= maxChars || (mode === 'when_set' && !authored)) {
     return null;
   }
   return {
@@ -352,7 +366,7 @@ function newRuleKey(path: string): string {
  * @param opts.type
  * @param opts.key - Fixed key for idempotent writers (workspace:apply); omitted keys are generated.
  * @param opts.mergedFrom - For a merge: the rules it folds in, kept as provenance.
- * @param opts.lengthLimit - `exempt` skips the workspace's rule limit; only for text no person or agent typed here (a YAML seed, a proposed rule approved unedited).
+ * @param opts.lengthLimit - How the write is held to the workspace's rule limit (`RuleLengthLimit`); `when_set` unless said.
  */
 export async function addRule(opts: {
   orgId: string;
@@ -374,11 +388,9 @@ export async function addRule(opts: {
   if (!text) {
     throw new Error('rule text must not be empty');
   }
-  if (opts.lengthLimit !== 'exempt') {
-    const tooLong = await overRuleLimit(opts.orgId, text);
-    if (tooLong) {
-      return tooLong;
-    }
+  const tooLong = await overRuleLimit(opts.orgId, text, opts.lengthLimit ?? 'when_set');
+  if (tooLong) {
+    return tooLong;
   }
   const ns = await findNamespace(opts.orgId, opts.stepName);
   if (!ns) {
@@ -445,8 +457,9 @@ export async function addRule(opts: {
 }
 
 /**
- * Rewrite one rule's text in place. A rewrite is always a person or an agent
- * typing, so the workspace's rule limit always applies.
+ * Rewrite one rule's text in place. A rewrite is a person or an agent typing,
+ * so it is held to the workspace's rule limit once the workspace set one
+ * (`when_set`). A rule that is not there is `not_found` whatever the length.
  * @param opts - The rewrite.
  * @param opts.orgId - The workspace.
  * @param opts.key - The rule's store key.
@@ -457,9 +470,14 @@ export async function updateRule(opts: { orgId: string; key: string; ruleText: s
   if (!text) {
     throw new Error('rule text must not be empty');
   }
-  const tooLong = await overRuleLimit(opts.orgId, text);
+  const tooLong = await overRuleLimit(opts.orgId, text, 'when_set');
   if (tooLong) {
-    return tooLong;
+    const [exists] = await db
+      .select({ key: memorySchema.key })
+      .from(memorySchema)
+      .where(and(eq(memorySchema.orgId, opts.orgId), eq(memorySchema.key, opts.key)))
+      .limit(1);
+    return exists ? tooLong : { ok: false as const, error: 'not_found' as const };
   }
   const rows = await db.execute(sql`
     UPDATE memory

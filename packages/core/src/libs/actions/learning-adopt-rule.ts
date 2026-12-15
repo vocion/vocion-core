@@ -36,8 +36,9 @@ const adoptRuleInput = z.object({
   stepName: z.string().min(1).max(120).optional(),
   /**
    * The rule itself: imperative, standing, general enough for the next client.
-   * The schema allows the highest limit any workspace may set; `execute` holds
-   * it to this workspace's own (`defaults.learningRuleMaxChars`).
+   * The schema allows the highest limit any workspace may set; `precheck`
+   * (at proposal) and `execute` hold it to this workspace's own
+   * (`defaults.learningRuleMaxChars`, 600 unless raised).
    */
   ruleText: z.string().min(8).max(LEARNING_RULE_MAX_CHARS_CEILING),
   /** `correct` = change this; `reinforce` = keep doing this. */
@@ -65,18 +66,19 @@ function ruleKeyOf(text: string): string {
 }
 
 /**
- * Refuse a rule longer than this workspace allows, before anything is
- * recorded. Thrown, so the run fails with the reason where a person reads it.
+ * Why a rule is too long for this workspace, or nothing when it fits. Read at
+ * proposal (`precheck`, so an over-limit rule is refused at once and never
+ * queued) and again at execution (the limit can change in between).
  * @param orgId - The workspace.
  * @param ruleText - The proposed rule.
  */
-async function assertWithinRuleLimit(orgId: string, ruleText: string): Promise<void> {
+export async function ruleLimitRefusal(orgId: string, ruleText: string): Promise<string | undefined> {
   const { learningRuleMaxCharsFor } = await import('@/services/learnings/ruleLimit');
   const maxChars = await learningRuleMaxCharsFor(orgId);
   const length = ruleText.trim().length;
-  if (length > maxChars) {
-    throw new Error(`The rule is ${length} characters; this workspace allows at most ${maxChars}. Shorten it and propose it again.`);
-  }
+  return length > maxChars
+    ? `The rule is ${length} characters; this workspace allows at most ${maxChars}. Shorten it and propose it again.`
+    : undefined;
 }
 
 export const learningAdoptRuleAction: Action<typeof adoptRuleInput> = {
@@ -92,6 +94,9 @@ export const learningAdoptRuleAction: Action<typeof adoptRuleInput> = {
   // `autoApproveAbove` in trust.yaml for this kind wins over the dial.
   selfImproving: true,
   dedupKeyFor: input => `learning.adopt_rule:${input.stepName ?? 'default'}:${ruleKeyOf(input.ruleText)}`,
+  async precheck(ctx, input) {
+    return ruleLimitRefusal(ctx.orgId, input.ruleText);
+  },
   async reviewCard(_ctx, input) {
     return {
       title: `Adopt a rule: ${input.ruleText.slice(0, 90)}${input.ruleText.length > 90 ? '…' : ''}`,
@@ -112,7 +117,10 @@ export const learningAdoptRuleAction: Action<typeof adoptRuleInput> = {
     const { recordProposedRule } = await import('@/services/feedback/ruleRecorder');
     const { decideCandidate } = await import('@/services/LearningCandidateService');
     const decidedBy = ctx.reviewedBy ?? input.submittedBy ?? ctx.invokedBy ?? 'system';
-    await assertWithinRuleLimit(ctx.orgId, input.ruleText);
+    const tooLong = await ruleLimitRefusal(ctx.orgId, input.ruleText);
+    if (tooLong) {
+      throw new Error(tooLong);
+    }
 
     const recorded = await recordProposedRule({
       orgId: ctx.orgId,

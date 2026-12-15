@@ -121,7 +121,18 @@ describe('POST /api/v1/learning-candidates against the workspace limit', () => {
 });
 
 describe('PATCH /api/v1/learning-candidates/:id editedRuleText against the workspace limit', () => {
-  it('with no setting, refuses a 601-character rewording naming 600 and keeps the candidate as it was', async () => {
+  it('with no setting, takes a 1000-character rewording as it always did (rewording never had a limit)', async () => {
+    const id = await pending('Check the venue before approving an event.');
+
+    expect((await patch(id, words(1000, 'e'))).status).toBe(200);
+
+    const [row] = await db.select().from(learningCandidateSchema).where(eq(learningCandidateSchema.id, id));
+
+    expect(row?.editedRuleText).toBe(words(1000, 'e'));
+  });
+
+  it('with the limit set to 600, refuses a 601-character rewording naming 600 and keeps the candidate as it was', async () => {
+    await setLimit(600);
     const id = await pending('Check the venue before approving an event.');
 
     expect((await patch(id, words(600, 'e'))).status).toBe(200);
@@ -155,17 +166,25 @@ describe('approving a candidate', () => {
     expect(await ruleCount()).toBe(1);
   });
 
+  it('adopts a long rewording in a workspace with no setting, as it always did', async () => {
+    const id = await pending('Check the venue before approving an event.');
+
+    expect((await patch(id, words(1000, 'k'))).status).toBe(200);
+    expect((await approve(id)).status).toBe(200);
+    expect(await ruleCount()).toBe(1);
+  });
+
   it('refuses a reworded candidate once its wording is over a limit that was lowered since, naming the limit', async () => {
     await setLimit(1200);
     const id = await pending('Check the venue before approving an event.');
 
     expect((await patch(id, words(1000, 'j'))).status).toBe(200);
 
-    await setLimit(null);
+    await setLimit(800);
     const res = await approve(id);
 
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toMatchObject({ message: 'ruleText must be 1–600 characters', details: { maxChars: 600 } });
+    expect((await res.json()).error).toMatchObject({ message: 'ruleText must be 1–800 characters', details: { maxChars: 800 } });
     expect(await ruleCount()).toBe(0);
 
     const [row] = await db.select().from(learningCandidateSchema).where(eq(learningCandidateSchema.id, id));

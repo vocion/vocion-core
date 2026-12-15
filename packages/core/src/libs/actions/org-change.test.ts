@@ -22,6 +22,7 @@ vi.mock('@/services/adoption/track', () => ({ track: vi.fn() }));
 const { db } = await import('@/libs/DB');
 const { actionRunSchema, agentBudgetSchema, agentSchema, autonomyPolicySchema, memoryNamespaceSchema, memorySchema, projectSchema, tenantAccountSchema, trustRuleSchema } = await import('@/models/Schema');
 const { orgChangeAction, orgChangeTarget } = await import('./org-change');
+const { learningAdoptRuleAction } = await import('./learning-adopt-rule');
 const { policyKeyForRun } = await import('./policyKey');
 const { proposeAction, undoAction, executeAction } = await import('@/services/ActionService');
 const { getBudget, setLimits } = await import('@/services/BudgetService');
@@ -214,6 +215,20 @@ describe('hire_agent and adopt_rule', () => {
 
     await expect(orgChangeAction.execute(ctx, input)).rejects.toThrow('The rule is 601 characters; this workspace allows at most 600.');
     expect((await getNamespace(ORG, 'global')).rules).toEqual([]);
+  });
+
+  it('refuses an over-limit rule when it is proposed, so it is never queued as a card', async () => {
+    const tooLong = orgChangeAction.inputSchema.parse({ change: { kind: 'adopt_rule', ruleText: 'Name the one ask. '.repeat(40).slice(0, 601) }, headline: 'Adopt: name the ask', reason: 'Too long.', evidence });
+    const fits = orgChangeAction.inputSchema.parse({ change: { kind: 'adopt_rule', ruleText: 'Name the one ask. '.repeat(40).slice(0, 600) }, headline: 'Adopt: name the ask', reason: 'Fits.', evidence });
+
+    expect(await orgChangeAction.precheck!({ orgId: ORG, proposedBy: 'agent:org-review' }, tooLong)).toBe('The rule is 601 characters; this workspace allows at most 600. Shorten it and propose it again.');
+    expect(await orgChangeAction.precheck!({ orgId: ORG, proposedBy: 'agent:org-review' }, fits)).toBeUndefined();
+  });
+
+  it('refuses an over-limit learning.adopt_rule when it is proposed', async () => {
+    const input = learningAdoptRuleAction.inputSchema.parse({ ruleText: 'Name the one ask. '.repeat(40).slice(0, 601), note: 'Shorter, please.', reason: 'A correction.' });
+
+    expect(await learningAdoptRuleAction.precheck!({ orgId: ORG }, input)).toMatch(/^The rule is 601 characters; this workspace allows at most 600\./);
   });
 
   it('adopts a long rule once the workspace raised its limit to cover it', async () => {

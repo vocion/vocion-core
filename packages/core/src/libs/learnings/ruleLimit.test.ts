@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { WorkspaceManifestSchema } from '@/libs/workspace/schemas';
-import { DEFAULT_LEARNING_RULE_MAX_CHARS, resolveRuleMaxChars, ruleTooLongMessage } from './ruleLimit';
+import { DEFAULT_LEARNING_RULE_MAX_CHARS, resolveRuleMaxChars, ruleLimitOf, ruleTooLongMessage } from './ruleLimit';
 
 const manifest = (defaults: Record<string, unknown>) => ({ version: 1, orgId: 'proj-rule-limit', name: 'Bellwater Events', defaults });
 
@@ -21,6 +21,14 @@ describe('resolveRuleMaxChars', () => {
     expect(resolveRuleMaxChars(5001)).toBe(600);
     expect(resolveRuleMaxChars(0)).toBe(600);
     expect(resolveRuleMaxChars(1200.5)).toBe(600);
+  });
+
+  it('says a limit was set only when a valid value is stored, so surfaces without one keep their old behaviour', () => {
+    expect(ruleLimitOf(null)).toEqual({ maxChars: 600, authored: false });
+    expect(ruleLimitOf(undefined)).toEqual({ maxChars: 600, authored: false });
+    expect(ruleLimitOf(600)).toEqual({ maxChars: 600, authored: true });
+    expect(ruleLimitOf(5000)).toEqual({ maxChars: 5000, authored: true });
+    expect(ruleLimitOf(5001)).toEqual({ maxChars: 600, authored: false });
   });
 
   it('names the limit in the refusal a client shows', () => {
