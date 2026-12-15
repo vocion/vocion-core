@@ -183,6 +183,38 @@ describe('candidate extractor, one document end to end', () => {
     expect(human).toContain('<jsonld>');
   });
 
+  it('says on the run which adopted rules did not fit in the prompt, by id', async () => {
+    const { memoryNamespaceSchema, memorySchema } = await import('@/models/Schema');
+    const { addRule, namespaceFilePrefix } = await import('@/services/MemoryService');
+    await db.delete(memorySchema).where(eq(memorySchema.orgId, ORG));
+    await db.delete(memoryNamespaceSchema).where(eq(memoryNamespaceSchema.orgId, ORG));
+    await db.insert(memoryNamespaceSchema).values({ orgId: ORG, name: 'moderation', path: 'workspace/moderation', title: 'Moderation', description: 'Rules' });
+    // Five 4,900-character rules: four fill the 20,000-character block, the fifth is left out.
+    for (let i = 0; i < 5; i++) {
+      let state = (i + 1) >>> 0;
+      let text = '';
+      while (text.length < 4900) {
+        state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+        text += String.fromCharCode(97 + ((state >>> 16) % 26));
+      }
+      await addRule({ orgId: ORG, stepName: 'moderation', ruleText: text, key: `${namespaceFilePrefix('workspace/moderation')}r${i}.md`, lengthLimit: 'exempt' });
+    }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    invoke.mockResolvedValue(answer());
+
+    try {
+      const result = await run(context({ config: { ...config, learningSteps: ['moderation'] } }));
+
+      expect((result.notes ?? []).filter(n => n.startsWith('learning rules left out of the prompt'))).toEqual([
+        'learning rules left out of the prompt (over 40 rules or 20000 characters): moderation#r4',
+      ]);
+    } finally {
+      warn.mockRestore();
+      await db.delete(memorySchema).where(eq(memorySchema.orgId, ORG));
+      await db.delete(memoryNamespaceSchema).where(eq(memoryNamespaceSchema.orgId, ORG));
+    }
+  });
+
   it('tells the model which day is today', async () => {
     invoke.mockResolvedValue(answer());
     await run(context());

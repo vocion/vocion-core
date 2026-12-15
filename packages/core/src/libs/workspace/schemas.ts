@@ -2,6 +2,7 @@ import type { HarnessTarget } from '@/services/agents/harnessTarget';
 import { z } from 'zod';
 import { VoiceSchema } from '@/libs/agents/voice';
 import { TYPE_CODE_PATTERN } from '@/libs/codes';
+import { LEARNING_RULE_MAX_CHARS_CEILING, LEARNING_RULE_MAX_CHARS_FLOOR } from '@/libs/learnings/ruleLimit';
 import { OrgReviewConfigSchema } from '@/libs/orgReview/config';
 import { agentSkillsNameError } from '@/libs/skills/name';
 import { isDayZone, isRelativeDay } from '@/libs/time/relativeDay';
@@ -195,6 +196,15 @@ export const WorkspaceManifestSchema = z.object({
      * dial for that kind — pin one action without changing the appetite.
      */
     learningEagerness: z.number().int().min(0).max(10).optional(),
+    /**
+     * How long one learning rule may be, in characters
+     * (`libs/learnings/ruleLimit.ts`). Absent means 600, the limit every
+     * rule-writing surface has always used. It can only raise the limit
+     * (600–5,000): a workspace whose rules must carry a full policy with its
+     * exceptions sets it. Checked where a person or agent writes a rule; a
+     * rule seeded from YAML and a proposed rule approved unedited are not.
+     */
+    learningRuleMaxChars: z.number().int().min(LEARNING_RULE_MAX_CHARS_FLOOR).max(LEARNING_RULE_MAX_CHARS_CEILING).optional(),
     /**
      * The weekly org review (`services/orgReview`): when it runs and what it
      * calls idle or stale. It reads the evidence core already stores and files

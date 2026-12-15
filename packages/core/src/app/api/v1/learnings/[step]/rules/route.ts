@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { ruleTooLongMessage } from '@/libs/learnings/ruleLimit';
 import { addRule, getNamespace } from '@/services/MemoryService';
 import { authApi, isErrorResponse, jsonError, readJsonBody } from '../../../_shared';
 
@@ -34,7 +35,9 @@ export async function GET(req: Request, context: { params: Promise<{ step: strin
  *
  * Add a rule to a step. Body: `{ ruleText, source? }`. Returns the created row,
  * or a 409 with `error.code = NEAR_DUPLICATE` when the rule is too close to one
- * already on file (trigram-Jaccard check in the service).
+ * already on file (trigram-Jaccard check in the service), or a 400 with
+ * `details.maxChars` when it is over the workspace's rule limit
+ * (`defaults.learningRuleMaxChars`, 600 unless raised).
  * Auth: tenant API token or dashboard session.
  * @param req
  * @param context
@@ -64,6 +67,9 @@ export async function POST(req: Request, context: { params: Promise<{ step: stri
       source,
       createdBy: caller.actorId,
     });
+    if (!result.ok && result.error === 'too_long') {
+      return jsonError('VALIDATION_FAILED', ruleTooLongMessage(result.maxChars), 400, { reason: 'too_long', maxChars: result.maxChars });
+    }
     if (!result.ok) {
       return jsonError('NEAR_DUPLICATE', result.detail, 409, {
         existingKey: result.existing?.existingKey,

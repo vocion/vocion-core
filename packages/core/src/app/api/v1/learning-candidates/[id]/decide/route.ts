@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { ruleChangeKind } from '@/libs/learning/ruleChange';
+import { ruleTooLongMessage } from '@/libs/learnings/ruleLimit';
 import { decideCandidate, getCandidate, unadoptCandidate } from '@/services/LearningCandidateService';
 import { authApi, isErrorResponse, jsonError, readIdParam, readJsonBody, requireCapability } from '../../../_shared';
 
@@ -84,6 +85,8 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       return jsonError('VALIDATION_FAILED', 'A reason is required when rejecting a candidate', 400);
     case 'unknown_step':
       return jsonError('VALIDATION_FAILED', 'This candidate targets a learning step that does not exist', 400);
+    case 'too_long':
+      return jsonError('VALIDATION_FAILED', ruleTooLongMessage(result.maxChars), 400, { maxChars: result.maxChars });
     case 'near_duplicate':
       return jsonError(
         'CONFLICT',

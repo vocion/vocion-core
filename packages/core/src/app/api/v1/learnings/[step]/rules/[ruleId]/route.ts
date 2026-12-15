@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { ruleTooLongMessage } from '@/libs/learnings/ruleLimit';
 import { getNamespace, namespaceFilePrefix, removeRule, updateRule } from '@/services/MemoryService';
 import { authApi, isErrorResponse, jsonError } from '../../../../_shared';
 
@@ -30,7 +31,9 @@ async function resolveKey(orgId: string, step: string, ruleId: string): Promise<
  *
  * Rewrite one learning rule in place. `ruleText` is required and replaces the
  * rule's whole body — this is not a merge. 404 when the step is not a
- * namespace in this org, or the rule is not in it.
+ * namespace in this org, or the rule is not in it. 400 with `details.maxChars`
+ * when the text is over the workspace's rule limit
+ * (`defaults.learningRuleMaxChars`, 600 unless raised).
  * @param req - Request.
  * @param context - Route params.
  * @param context.params
@@ -57,6 +60,9 @@ export async function PATCH(req: Request, context: { params: Promise<{ step: str
   }
 
   const result = await updateRule({ orgId: caller.orgId, key, ruleText: body.ruleText });
+  if (!result.ok && result.error === 'too_long') {
+    return jsonError('VALIDATION_FAILED', ruleTooLongMessage(result.maxChars), 400, { reason: 'too_long', maxChars: result.maxChars });
+  }
   if (!result.ok) {
     return jsonError('NOT_FOUND', `learning rule ${ruleId} not found`, 404);
   }

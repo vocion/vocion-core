@@ -87,13 +87,15 @@ export function addLearningTool(ctx: RuntimeContext) {
         createdBy: ctx.userId,
       });
       if (!r.ok) {
-        return JSON.stringify({ ok: false, error: r.error, detail: r.detail, existing: r.existing });
+        return JSON.stringify(r.error === 'too_long'
+          ? { ok: false, error: r.error, detail: r.detail, maxChars: r.maxChars }
+          : { ok: false, error: r.error, detail: r.detail, existing: r.existing });
       }
       return JSON.stringify({ ok: true, ruleKey: r.rule?.key, undo: `remove_learning with ruleKey, or /dashboard/learnings`, note: 'Committed — tell the person what you saved and where to remove it.' });
     },
     {
       name: 'add_learning',
-      description: 'Commit a rule to a learning step — done for you. Call it as soon as you are confident (0.8+) the rule is right and general: a correction the person made, a preference they stated, a check they asked for "next time". Tell them what you committed and that it can be removed in one click on /dashboard/learnings (or with remove_learning). Below that confidence, or when the rule would change what runs without a person, ask first. Rejects near-duplicates of existing rules.',
+      description: 'Commit a rule to a learning step — done for you. Call it as soon as you are confident (0.8+) the rule is right and general: a correction the person made, a preference they stated, a check they asked for "next time". Tell them what you committed and that it can be removed in one click on /dashboard/learnings (or with remove_learning). Below that confidence, or when the rule would change what runs without a person, ask first. Rejects near-duplicates of existing rules, and a rule longer than the workspace allows (the refusal names the limit).',
       schema: z.object({
         step: z.string(),
         rule: z.string(),
@@ -112,7 +114,7 @@ export function updateLearningTool(ctx: RuntimeContext) {
     },
     {
       name: 'update_learning',
-      description: 'Replace the text of an existing rule. Preserves the rule key, source, and createdAt. ruleKey is the rule\'s /memories/… path from get_learnings.',
+      description: 'Replace the text of an existing rule. Preserves the rule key, source, and createdAt. ruleKey is the rule\'s /memories/… path from get_learnings. Text longer than the workspace allows is refused, naming the limit.',
       schema: z.object({ ruleKey: z.string(), rule: z.string() }),
     },
   );

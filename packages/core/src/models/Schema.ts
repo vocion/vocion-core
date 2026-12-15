@@ -447,6 +447,13 @@ export const projectSchema = pgTable(
      */
     learningEagerness: integer('learning_eagerness'),
     /**
+     * How long one learning rule may be (migration 0211), authored as
+     * `defaults.learningRuleMaxChars` in workspace.yaml and replaced on every
+     * apply. NULL means the workspace authored nothing and the shipped 600
+     * applies (`libs/learnings/ruleLimit.ts`). CHECK 600–5000.
+     */
+    learningRuleMaxChars: integer('learning_rule_max_chars'),
+    /**
      * The workspace's voice rules (migration 0108) — the banned constructions
      * outbound copy is linted against before it can reach a review queue.
      * Authored as `workspace/<org>/voice.yaml`; shape is

@@ -2818,7 +2818,7 @@
             }
           }
         },
-        "description": "Add a rule by hand, without waiting for feedback to propose it. The rule\ngoes live in the named step at once and an approved candidate is recorded\nwith it (`addManualLearning`), so it lists with the adopted rules and can be\ntaken back with `POST /api/v1/learning-candidates/:id/unadopt`.\n\nBody: `{ step, ruleText, decidedBy?, polarity?, memoryType? }`. `ruleText`\nis 1–600 characters. `decidedBy` names the person a tenant token acts for, as\n`<app>:<id>`; only a token may set it. Answers 201 with the candidate and the\nrule's key; 409 with `details.existing` when it restates a rule already on\nfile (the same shape `…/decide` uses); 400 with `details.step` for a step the\nworkspace does not have. Requires the `approve` capability.\nAuth: tenant API token or dashboard session.\n\n**Requires the `approve` capability.** A token without it is refused with 403, and so is a member whose role does not carry it.",
+        "description": "Add a rule by hand, without waiting for feedback to propose it. The rule\ngoes live in the named step at once and an approved candidate is recorded\nwith it (`addManualLearning`), so it lists with the adopted rules and can be\ntaken back with `POST /api/v1/learning-candidates/:id/unadopt`.\n\nBody: `{ step, ruleText, decidedBy?, polarity?, memoryType? }`. `ruleText`\nis 1 to the workspace's rule limit in characters\n(`defaults.learningRuleMaxChars`: 600 unless the workspace raised it;\n`GET /api/v1/learnings` returns it as `ruleMaxChars`), and a 400 over it\nnames the limit with `details.maxChars`. `decidedBy` names the person a\ntenant token acts for, as `<app>:<id>`; only a token may set it. Answers 201 with the candidate and the\nrule's key; 409 with `details.existing` when it restates a rule already on\nfile (the same shape `…/decide` uses); 400 with `details.step` for a step the\nworkspace does not have. Requires the `approve` capability.\nAuth: tenant API token or dashboard session.\n\n**Requires the `approve` capability.** A token without it is refused with 403, and so is a member whose role does not carry it.",
         "requestBody": {
           "required": true,
           "content": {
@@ -2977,7 +2977,7 @@
             }
           }
         },
-        "description": "Reword a pending candidate, point it at a different learning step, change\nits memory type, or re-scope it. Body: `{ editedRuleText?, stepName?,\nmemoryType?, scopeKind?, scopeRef? }` (scopeKind: null clears back to\nworkspace scope).\n\nThe original `ruleText` is never overwritten, so what the classifier actually\nproposed stays on the record. A candidate that has already been decided\ncannot be edited — that would rewrite history.\nAuth: tenant API token or dashboard session.",
+        "description": "Reword a pending candidate, point it at a different learning step, change\nits memory type, or re-scope it. Body: `{ editedRuleText?, stepName?,\nmemoryType?, scopeKind?, scopeRef? }` (scopeKind: null clears back to\nworkspace scope).\n\nThe original `ruleText` is never overwritten, so what the classifier actually\nproposed stays on the record. `editedRuleText` is held to the workspace's\nrule limit (`defaults.learningRuleMaxChars`, 600 unless raised): over it is a\n400 naming the limit, with `details.maxChars`. A candidate that has already been decided\ncannot be edited — that would rewrite history.\nAuth: tenant API token or dashboard session.",
         "parameters": [
           {
             "name": "id",
@@ -3269,7 +3269,7 @@
             }
           }
         },
-        "description": "The org's learning steps with a rule count each — the index a client needs\nbefore it can show, add to, or retarget rules.\nAuth: tenant API token or dashboard session."
+        "description": "The org's learning steps with a rule count each — the index a client needs\nbefore it can show, add to, or retarget rules. `ruleMaxChars` is the\nworkspace's rule limit (`defaults.learningRuleMaxChars`; 600 when it set\nnone), so a client can count against the number the writes enforce.\nAuth: tenant API token or dashboard session."
       }
     },
     "/api/v1/learnings/{step}/rules": {
@@ -3412,7 +3412,7 @@
             }
           }
         },
-        "description": "Add a rule to a step. Body: `{ ruleText, source? }`. Returns the created row,\nor a 409 with `error.code = NEAR_DUPLICATE` when the rule is too close to one\nalready on file (trigram-Jaccard check in the service).\nAuth: tenant API token or dashboard session.",
+        "description": "Add a rule to a step. Body: `{ ruleText, source? }`. Returns the created row,\nor a 409 with `error.code = NEAR_DUPLICATE` when the rule is too close to one\nalready on file (trigram-Jaccard check in the service), or a 400 with\n`details.maxChars` when it is over the workspace's rule limit\n(`defaults.learningRuleMaxChars`, 600 unless raised).\nAuth: tenant API token or dashboard session.",
         "parameters": [
           {
             "name": "step",
@@ -3555,7 +3555,7 @@
             }
           },
           "400": {
-            "description": "The request was malformed or failed validation. Codes: `INVALID_BODY`.",
+            "description": "The request was malformed or failed validation. Codes: `INVALID_BODY`, `VALIDATION_FAILED`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3585,7 +3585,7 @@
             }
           }
         },
-        "description": "Rewrite one learning rule in place. `ruleText` is required and replaces the\nrule's whole body — this is not a merge. 404 when the step is not a\nnamespace in this org, or the rule is not in it.",
+        "description": "Rewrite one learning rule in place. `ruleText` is required and replaces the\nrule's whole body — this is not a merge. 404 when the step is not a\nnamespace in this org, or the rule is not in it. 400 with `details.maxChars`\nwhen the text is over the workspace's rule limit\n(`defaults.learningRuleMaxChars`, 600 unless raised).",
         "parameters": [
           {
             "name": "step",

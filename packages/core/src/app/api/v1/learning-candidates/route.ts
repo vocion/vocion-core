@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
+import { ruleTooLongMessage } from '@/libs/learnings/ruleLimit';
 import { addManualLearning, isCandidateStatus, listCandidates } from '@/services/LearningCandidateService';
+import { learningRuleMaxCharsFor } from '@/services/learnings/ruleLimit';
 import { authApi, isErrorResponse, jsonError, readJsonBody, readPagination, requireCapability } from '../_shared';
 import { readActorOverride, readBoundedText } from './_lib';
 
-const RULE_TEXT_MAX = 600;
 const POLARITIES = ['correct', 'reinforce'] as const;
 const MEMORY_TYPES = ['preference', 'knowledge', 'procedure'] as const;
 
@@ -63,8 +64,11 @@ export async function GET(req: Request) {
  * taken back with `POST /api/v1/learning-candidates/:id/unadopt`.
  *
  * Body: `{ step, ruleText, decidedBy?, polarity?, memoryType? }`. `ruleText`
- * is 1–600 characters. `decidedBy` names the person a tenant token acts for, as
- * `<app>:<id>`; only a token may set it. Answers 201 with the candidate and the
+ * is 1 to the workspace's rule limit in characters
+ * (`defaults.learningRuleMaxChars`: 600 unless the workspace raised it;
+ * `GET /api/v1/learnings` returns it as `ruleMaxChars`), and a 400 over it
+ * names the limit with `details.maxChars`. `decidedBy` names the person a
+ * tenant token acts for, as `<app>:<id>`; only a token may set it. Answers 201 with the candidate and the
  * rule's key; 409 with `details.existing` when it restates a rule already on
  * file (the same shape `…/decide` uses); 400 with `details.step` for a step the
  * workspace does not have. Requires the `approve` capability.
@@ -91,9 +95,10 @@ export async function POST(req: Request) {
   }
   // Required, unlike the reason on unadopt, so missing, blank, not text and
   // too long all get the one message that says what is accepted.
-  const ruleText = readBoundedText(body, 'ruleText', RULE_TEXT_MAX);
+  const maxChars = await learningRuleMaxCharsFor(caller.orgId);
+  const ruleText = readBoundedText(body, 'ruleText', maxChars);
   if (ruleText === undefined || isErrorResponse(ruleText)) {
-    return jsonError('VALIDATION_FAILED', `ruleText must be 1–${RULE_TEXT_MAX} characters`, 400);
+    return jsonError('VALIDATION_FAILED', ruleTooLongMessage(maxChars), 400, { maxChars });
   }
   const polarity = oneOf(body.polarity, POLARITIES);
   if (polarity === null) {
@@ -122,7 +127,9 @@ export async function POST(req: Request) {
         409,
         { existing: result.existing },
       );
+    case 'too_long':
+      return jsonError('VALIDATION_FAILED', ruleTooLongMessage(result.maxChars), 400, { maxChars: result.maxChars });
     default:
-      return jsonError('VALIDATION_FAILED', `ruleText must be 1–${RULE_TEXT_MAX} characters`, 400);
+      return jsonError('VALIDATION_FAILED', ruleTooLongMessage(maxChars), 400, { maxChars });
   }
 }

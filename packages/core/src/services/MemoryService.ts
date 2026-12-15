@@ -23,6 +23,7 @@ import { and, asc, eq, inArray, isNotNull, like, sql } from 'drizzle-orm';
 import { db } from '@/libs/DB';
 import { MEMORY_STORE_NAMESPACE, pgTextArrayLiteral } from '@/libs/memory/store';
 import { learningFeedbackOccurrenceSchema, memoryNamespaceSchema, memorySchema } from '@/models/Schema';
+import { learningRuleMaxCharsFor } from '@/services/learnings/ruleLimit';
 
 const DEDUP_THRESHOLD = 0.72;
 
@@ -297,6 +298,39 @@ export async function checkDedup(
 /* Mutations — every caller is on the approved side of the gate        */
 /* ------------------------------------------------------------------ */
 
+/** Whether a write is held to the workspace's rule limit (`libs/learnings/ruleLimit.ts`). */
+export type RuleLengthLimit = 'enforce' | 'exempt';
+
+/** A write refused because the text is over the workspace's rule limit. */
+export type RuleTooLong = {
+  ok: false;
+  error: 'too_long';
+  /** The workspace's limit, so a caller can say it. */
+  maxChars: number;
+  /** How long the refused text was, after trimming. */
+  length: number;
+  detail: string;
+};
+
+/**
+ * The refusal for text over this workspace's rule limit, or null when it fits.
+ * @param orgId - The workspace.
+ * @param text - The trimmed rule text.
+ */
+async function overRuleLimit(orgId: string, text: string): Promise<RuleTooLong | null> {
+  const maxChars = await learningRuleMaxCharsFor(orgId);
+  if (text.length <= maxChars) {
+    return null;
+  }
+  return {
+    ok: false,
+    error: 'too_long',
+    maxChars,
+    length: text.length,
+    detail: `The rule is ${text.length} characters; this workspace allows at most ${maxChars}. Shorten it and try again.`,
+  };
+}
+
 function newRuleKey(path: string): string {
   const slug = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   return `${namespaceFilePrefix(path)}${slug}.md`;
@@ -318,6 +352,7 @@ function newRuleKey(path: string): string {
  * @param opts.type
  * @param opts.key - Fixed key for idempotent writers (workspace:apply); omitted keys are generated.
  * @param opts.mergedFrom - For a merge: the rules it folds in, kept as provenance.
+ * @param opts.lengthLimit - `exempt` skips the workspace's rule limit; only for text no person or agent typed here (a YAML seed, a proposed rule approved unedited).
  */
 export async function addRule(opts: {
   orgId: string;
@@ -333,10 +368,17 @@ export async function addRule(opts: {
   key?: string;
   /** For a merge: the rules folded into this one, kept as provenance on its meta. */
   mergedFrom?: MemoryRuleMeta['mergedFrom'];
+  lengthLimit?: RuleLengthLimit;
 }) {
   const text = opts.ruleText.trim();
   if (!text) {
     throw new Error('rule text must not be empty');
+  }
+  if (opts.lengthLimit !== 'exempt') {
+    const tooLong = await overRuleLimit(opts.orgId, text);
+    if (tooLong) {
+      return tooLong;
+    }
   }
   const ns = await findNamespace(opts.orgId, opts.stepName);
   if (!ns) {
@@ -402,10 +444,22 @@ export async function addRule(opts: {
   return { ok: true as const, rule: ruleToView(row!) };
 }
 
+/**
+ * Rewrite one rule's text in place. A rewrite is always a person or an agent
+ * typing, so the workspace's rule limit always applies.
+ * @param opts - The rewrite.
+ * @param opts.orgId - The workspace.
+ * @param opts.key - The rule's store key.
+ * @param opts.ruleText - The new text, replacing the old whole.
+ */
 export async function updateRule(opts: { orgId: string; key: string; ruleText: string }) {
   const text = opts.ruleText.trim();
   if (!text) {
     throw new Error('rule text must not be empty');
+  }
+  const tooLong = await overRuleLimit(opts.orgId, text);
+  if (tooLong) {
+    return tooLong;
   }
   const rows = await db.execute(sql`
     UPDATE memory

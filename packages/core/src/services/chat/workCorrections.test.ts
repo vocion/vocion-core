@@ -134,6 +134,14 @@ describe('parseDraftedRules', () => {
     expect(parseDraftedRules('{ broken json')).toEqual([]);
     expect(parseDraftedRules('{"rules":[{"rule":"short"}]}')).toEqual([]);
   });
+
+  it('drops a rule over the workspace\'s limit: 600 by default, the raised number when it set one', () => {
+    const at = (n: number) => `Put the lockup on the cover. ${'x'.repeat(n)}`.slice(0, n);
+    const answer = JSON.stringify({ rules: [{ rule: at(600) }, { rule: at(601) }, { rule: at(1500) }, { rule: at(1501) }] });
+
+    expect(parseDraftedRules(answer).map(r => r.rule.length)).toEqual([600]);
+    expect(parseDraftedRules(answer, 1500).map(r => r.rule.length)).toEqual([600, 601, 1500]);
+  });
 });
 
 describe('ruleConfidence', () => {

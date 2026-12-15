@@ -19,6 +19,7 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import { db } from '@/libs/DB';
 import { mergedOccurrenceCount, ruleChangeKind } from '@/libs/learning/ruleChange';
 import { learningCandidateSchema, learningFeedbackOccurrenceSchema } from '@/models/Schema';
+import { learningRuleMaxCharsFor } from '@/services/learnings/ruleLimit';
 import { addRule, checkDedup, ensureScopedNamespace, markRetiredInto, restoreRules, retireRules, ruleSnapshots } from '@/services/MemoryService';
 
 export type LearningCandidate = typeof learningCandidateSchema.$inferSelect;
@@ -169,7 +170,8 @@ export async function createCandidate(opts: {
 
 export type UpdateCandidateResult
   = | { ok: true; candidate: LearningCandidate }
-    | { ok: false; error: 'not_found' | 'already_decided' | 'empty_rule_text' };
+    | { ok: false; error: 'not_found' | 'already_decided' | 'empty_rule_text' }
+    | { ok: false; error: 'rule_text_too_long'; maxChars: number };
 
 /**
  * Edit a pending candidate before deciding it — reword the rule, or point it at
@@ -206,6 +208,11 @@ export async function updateCandidate(opts: {
     if (!trimmed) {
       return { ok: false, error: 'empty_rule_text' };
     }
+    // A reworded rule is a person typing, so the workspace's limit applies.
+    const maxChars = await learningRuleMaxCharsFor(opts.orgId);
+    if (trimmed.length > maxChars) {
+      return { ok: false, error: 'rule_text_too_long', maxChars };
+    }
     patch.editedRuleText = trimmed;
   }
   if (opts.stepName !== undefined) {
@@ -235,6 +242,7 @@ export async function updateCandidate(opts: {
 export type DecideCandidateResult
   = | { ok: true; candidate: LearningCandidate; ruleKey: string | null }
     | { ok: false; error: 'not_found' | 'already_decided' | 'reason_required' | 'unknown_step' }
+    | { ok: false; error: 'too_long'; maxChars: number }
     | {
       ok: false;
       error: 'near_duplicate';
@@ -341,6 +349,10 @@ export async function decideCandidate(opts: {
       polarity: candidate.polarity,
       type: candidate.memoryType ?? undefined,
       mergedFrom: originals.map(o => ({ key: o.key, text: o.text, occurrenceCount: o.occurrenceCount, source: o.source, adoptedAt: o.adoptedAt })),
+      // Proposed text approved as proposed was never typed by anyone who
+      // could shorten it, so the limit is not held against it. A reviewer's
+      // rewording was checked when it was saved, and is checked again here.
+      lengthLimit: candidate.editedRuleText?.trim() ? 'enforce' : 'exempt',
     });
   } catch (error) {
     await restoreRules({ orgId: opts.orgId, keys: replaces });
@@ -354,6 +366,9 @@ export async function decideCandidate(opts: {
 
   if (!added.ok) {
     await restoreRules({ orgId: opts.orgId, keys: replaces });
+    if (added.error === 'too_long') {
+      return { ok: false, error: 'too_long', maxChars: added.maxChars };
+    }
     return {
       ok: false,
       error: 'near_duplicate',
@@ -653,6 +668,9 @@ export async function recordFastLanePreference(opts: {
     createdBy: opts.userId,
     agentSlug: opts.agentSlug ?? null,
     type: 'preference',
+    // The fast lane files the person's own words at their own scope; the
+    // workspace's rule limit is not held against them.
+    lengthLimit: 'exempt',
   });
   if (!added.ok) {
     return { ok: false, error: 'near_duplicate', detail: added.detail };
@@ -694,6 +712,7 @@ export async function recordFastLanePreference(opts: {
 export type ManualLearningResult
   = | { ok: true; candidate: LearningCandidate; ruleKey: string }
     | { ok: false; error: 'empty_text' | 'unknown_step' }
+    | { ok: false; error: 'too_long'; maxChars: number }
     | { ok: false; error: 'near_duplicate'; existing: { existingKey: string; existingRule: string; similarity: number } };
 
 /**
@@ -750,6 +769,9 @@ export async function addManualLearning(opts: {
     throw error;
   }
   if (!added.ok) {
+    if (added.error === 'too_long') {
+      return { ok: false, error: 'too_long', maxChars: added.maxChars };
+    }
     const { existingKey, existingRule, similarity } = added.existing;
     return { ok: false, error: 'near_duplicate', existing: { existingKey, existingRule, similarity } };
   }

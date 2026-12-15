@@ -29,12 +29,17 @@
 
 import type { Action } from './types';
 import { z } from 'zod';
+import { LEARNING_RULE_MAX_CHARS_CEILING } from '@/libs/learnings/ruleLimit';
 
 const adoptRuleInput = z.object({
   /** The learning step the rule mounts into — the agent's own, normally. */
   stepName: z.string().min(1).max(120).optional(),
-  /** The rule itself: imperative, standing, general enough for the next client. */
-  ruleText: z.string().min(8).max(600),
+  /**
+   * The rule itself: imperative, standing, general enough for the next client.
+   * The schema allows the highest limit any workspace may set; `execute` holds
+   * it to this workspace's own (`defaults.learningRuleMaxChars`).
+   */
+  ruleText: z.string().min(8).max(LEARNING_RULE_MAX_CHARS_CEILING),
   /** `correct` = change this; `reinforce` = keep doing this. */
   polarity: z.enum(['correct', 'reinforce']).default('correct'),
   /** The classifier's proposal for the memory type. */
@@ -57,6 +62,21 @@ export type AdoptRuleInput = z.infer<typeof adoptRuleInput>;
  */
 function ruleKeyOf(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9 ]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 120);
+}
+
+/**
+ * Refuse a rule longer than this workspace allows, before anything is
+ * recorded. Thrown, so the run fails with the reason where a person reads it.
+ * @param orgId - The workspace.
+ * @param ruleText - The proposed rule.
+ */
+async function assertWithinRuleLimit(orgId: string, ruleText: string): Promise<void> {
+  const { learningRuleMaxCharsFor } = await import('@/services/learnings/ruleLimit');
+  const maxChars = await learningRuleMaxCharsFor(orgId);
+  const length = ruleText.trim().length;
+  if (length > maxChars) {
+    throw new Error(`The rule is ${length} characters; this workspace allows at most ${maxChars}. Shorten it and propose it again.`);
+  }
 }
 
 export const learningAdoptRuleAction: Action<typeof adoptRuleInput> = {
@@ -92,6 +112,7 @@ export const learningAdoptRuleAction: Action<typeof adoptRuleInput> = {
     const { recordProposedRule } = await import('@/services/feedback/ruleRecorder');
     const { decideCandidate } = await import('@/services/LearningCandidateService');
     const decidedBy = ctx.reviewedBy ?? input.submittedBy ?? ctx.invokedBy ?? 'system';
+    await assertWithinRuleLimit(ctx.orgId, input.ruleText);
 
     const recorded = await recordProposedRule({
       orgId: ctx.orgId,
