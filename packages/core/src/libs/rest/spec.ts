@@ -41,7 +41,7 @@ export const REST_LIST_ACTIONS_TOOL = 'list_actions';
  * Headers an `endUserHeader` may never name: the credential's own
  * `Authorization`, and the ones the client sets or the transport owns.
  */
-const RESERVED_HEADERS = new Set(['authorization', 'accept', 'content-type', 'content-length', 'host', 'cookie', 'connection', 'transfer-encoding']);
+const RESERVED_HEADERS = new Set(['authorization', 'proxy-authorization', 'accept', 'content-type', 'content-length', 'content-encoding', 'host', 'cookie', 'connection', 'keep-alive', 'transfer-encoding', 'te', 'upgrade']);
 
 /** An endpoint or tool name: a snake_case identifier, so `<prefix>_<name>` is a valid tool name. */
 const NameSchema = z.string().regex(/^[a-z][a-z0-9_]*$/, 'must be snake_case: lowercase letters, digits and underscores, starting with a letter');

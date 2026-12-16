@@ -55,6 +55,16 @@ describe('restCall', () => {
     expect(init.headers).toEqual({ 'x-northwind-user-token': 'end-user-1', 'Authorization': 'Bearer secret-token-1', 'Accept': 'application/json' });
   });
 
+  it('never quotes a fetch error when an extra header is on the call, since it can contain the header value', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw new TypeError('Headers.append: "abc\\ndef-end-user-1" is an invalid header value');
+    }));
+    const out = await restCall({ credentials: CREDS, method: 'GET', path: '/x', headers: { 'x-northwind-user-token': 'abc\ndef-end-user-1' } });
+
+    expect(out).toMatchObject({ ok: false, error: 'network_error' });
+    expect(JSON.stringify(out)).not.toContain('end-user-1');
+  });
+
   it('never follows a redirect with an extra header on the call, and follows as before without one', async () => {
     const f = vi.fn(async () => res(302, ''));
     vi.stubGlobal('fetch', f);

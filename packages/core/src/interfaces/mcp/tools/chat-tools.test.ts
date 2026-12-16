@@ -311,6 +311,18 @@ describe('ask_workspace', () => {
     }
   });
 
+  it('refuses an end-user token that is not printable ASCII, since it could not be sent as a header', async () => {
+    const { client, server } = await setup();
+    try {
+      const res = await client.callTool({ name: 'ask_workspace', arguments: { message: 'What are my orders?', agent_slug: 'revenue-lead', end_user_token: 'abc\ndef' } }) as ToolResult;
+
+      expect(res.isError).toBe(true);
+      expect(runAgentDeep).not.toHaveBeenCalled();
+    } finally {
+      await server.close();
+    }
+  });
+
   it('passes no end-user token on an assistant turn, even when one is given', async () => {
     scriptedTurn('Done.');
     await askWorkspace({ orgId: ORG, message: 'What are my orders?', actorId: 'token:t1', agentSlug: 'revenue-lead', surface: 'assistant', endUserToken: 'end-user-token-fixture' });

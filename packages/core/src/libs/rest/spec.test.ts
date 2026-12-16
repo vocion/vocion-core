@@ -95,7 +95,7 @@ describe('restConfigSchema', () => {
     expect(problemsOf({ endUserHeader: 'x northwind token' })).toEqual([expect.stringContaining('endUserHeader: must be an HTTP header name')]);
     expect(problemsOf({ endUserHeader: 'x_northwind:token' })).toHaveLength(1);
 
-    for (const name of ['Authorization', 'authorization', 'ACCEPT', 'Content-Type', 'content-length', 'Host', 'Cookie', 'connection', 'Transfer-Encoding']) {
+    for (const name of ['Authorization', 'authorization', 'ACCEPT', 'Content-Type', 'content-length', 'Host', 'Cookie', 'connection', 'Transfer-Encoding', 'Proxy-Authorization', 'te', 'Upgrade']) {
       expect(problemsOf({ endUserHeader: name })).toEqual([expect.stringContaining('endUserHeader: is set by the client or the credential')]);
     }
   });

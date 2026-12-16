@@ -230,7 +230,10 @@ export async function restCall(req: {
     if (controller.signal.aborted || name === 'AbortError' || name === 'TimeoutError') {
       return { ok: false, error: 'timeout', status: null, message: `The API did not answer within ${Math.round((req.timeoutMs ?? REST_TIMEOUT_MS) / 1000)}s. Try again, or narrow the call.` };
     }
-    return { ok: false, error: 'network_error', status: null, message: `The API could not be reached: ${err instanceof Error ? err.message : String(err)}` };
+    // A header value fetch refuses is quoted in its error, so with an extra header (an end user's token) on
+    // the call the error's own text is never passed on.
+    const detail = extra.length > 0 ? 'the request could not be sent' : (err instanceof Error ? err.message : String(err));
+    return { ok: false, error: 'network_error', status: null, message: `The API could not be reached: ${detail}` };
   } finally {
     clearTimeout(timer);
   }
