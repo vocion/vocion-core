@@ -290,6 +290,34 @@ describe('ask_workspace', () => {
     }
   });
 
+  it('hands the end user\'s token to the turn and nowhere else: not the message, not the stored conversation, not the reply', async () => {
+    const TOKEN = 'end-user-token-fixture';
+    scriptedTurn('You have two orders.');
+    const { client, server } = await setup();
+    try {
+      const out = parse<Reply>(await client.callTool({ name: 'ask_workspace', arguments: { message: 'What are my orders?', agent_slug: 'revenue-lead', end_user_token: TOKEN } }) as ToolResult);
+      const call = runAgentDeep.mock.calls[0]![0] as { endUserToken?: string; message: string };
+
+      expect(call.endUserToken).toBe(TOKEN);
+      expect(call.message).not.toContain(TOKEN);
+      expect(JSON.stringify(out)).not.toContain(TOKEN);
+
+      const msgs = await db.select().from(conversationMessageSchema).where(eq(conversationMessageSchema.conversationId, out.conversationId));
+
+      expect(msgs).toHaveLength(2);
+      expect(JSON.stringify(msgs)).not.toContain(TOKEN);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('passes no end-user token on an assistant turn, even when one is given', async () => {
+    scriptedTurn('Done.');
+    await askWorkspace({ orgId: ORG, message: 'What are my orders?', actorId: 'token:t1', agentSlug: 'revenue-lead', surface: 'assistant', endUserToken: 'end-user-token-fixture' });
+
+    expect(runAgentDeep.mock.calls[0]![0]).not.toHaveProperty('endUserToken');
+  });
+
   it('defaults to the workspace lead when the model is unsure, and says so', async () => {
     scriptedTurn('Good morning.');
     readRoute.mockResolvedValueOnce({ chosen: 'wiki-researcher', confidence: 0.2, reason: 'A greeting; nothing to research.' });

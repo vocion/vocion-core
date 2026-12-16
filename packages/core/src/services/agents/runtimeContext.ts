@@ -195,6 +195,13 @@ export type RuntimeContextOptions = {
    * an action only an end user's tap can run (`cardRunnable.tapOnly`).
    */
   endUserCards?: boolean;
+  /**
+   * The end user's own token for this turn (`ask_workspace` with
+   * `end_user_token`), sent in the `endUserHeader` of every REST source that
+   * declares one (`tools/restDirect.ts`). A secret: never logged, never
+   * persisted, never shown to the model.
+   */
+  endUserToken?: string;
   /** Where the person is in the app right now, read by the `page_context` tool. */
   pageContext?: RuntimeContext['pageContext'];
   /** The person's message this turn, for gates on the turn's own ask. */
@@ -267,6 +274,7 @@ export function runtimeContextFromScope(
     missionRunId: opts.missionRunId,
     conversationId: opts.conversationId,
     ...(opts.endUserCards ? { endUserCards: true } : {}),
+    ...(opts.endUserToken ? { endUserToken: opts.endUserToken } : {}),
     pageContext: opts.pageContext,
     turnMessage: opts.turnMessage,
     provider: opts.provider,

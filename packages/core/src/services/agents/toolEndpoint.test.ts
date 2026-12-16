@@ -217,4 +217,30 @@ describe('executeToolCall — the context a container turn gets back', () => {
 
     spy.mockRestore();
   });
+
+  it('sends the end user\'s token the claim was signed with, and refuses the read under a claim without one', async () => {
+    const { knowledgeSourceSchema } = await import('@/models/Schema');
+    const SourceCredentialService = await import('@/services/SourceCredentialService');
+    const creds = vi.spyOn(SourceCredentialService, 'getCredentialsForSource').mockResolvedValue({ baseUrl: 'https://api.northwind.example', token: 'tok-fixture' });
+    await db.delete(knowledgeSourceSchema);
+    await db.insert(knowledgeSourceSchema).values({ orgId: ORG_A, slug: 'northwind', kind: 'plugin', configJson: { _connector: 'rest', _name: 'Northwind API', toolPrefix: 'northwind', endUserHeader: 'x-northwind-user-token', tools: [{ name: 'my_orders', method: 'GET', path: '/api/me/orders' }] } });
+    await db.insert(agentSchema).values({ orgId: ORG_A, slug: 'storefront', name: 'Storefront A', systemPrompt: 'You answer shoppers.', skillSlugs: [], connectorSources: ['northwind'], objectTypeSlugs: [], harnessConfig: { provider: 'runtime' } });
+    const f = vi.fn(async () => ({ ok: true, status: 200, text: async () => '[]' }) as unknown as Response);
+    vi.stubGlobal('fetch', f);
+    try {
+      const without = await executeToolCall({ token: signClaim({ orgId: ORG_A, agentSlug: 'storefront' }), tool: 'northwind_my_orders', input: {} });
+
+      expect(JSON.parse((without as { output: string }).output)).toMatchObject({ ok: false, error: 'no_end_user_token' });
+      expect(f).not.toHaveBeenCalled();
+
+      const withToken = await executeToolCall({ token: signClaim({ orgId: ORG_A, agentSlug: 'storefront', endUserToken: 'end-user-token-fixture' }), tool: 'northwind_my_orders', input: {} });
+
+      expect(withToken).toMatchObject({ ok: true, output: '[]' });
+      expect((f.mock.calls[0] as unknown as [string, RequestInit])[1].headers).toMatchObject({ 'x-northwind-user-token': 'end-user-token-fixture' });
+    } finally {
+      vi.unstubAllGlobals();
+      creds.mockRestore();
+      await db.delete(knowledgeSourceSchema);
+    }
+  });
 });

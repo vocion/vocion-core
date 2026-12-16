@@ -45,6 +45,9 @@ import { askWorkspace, listAgentRoster, MAX_MESSAGE_CHARS, WorkspaceTurnError } 
 import { WorkspacePausedError } from '@/services/workspacePause';
 import { mcpCaller } from './mcpCaller';
 
+/** Longest end-user token `ask_workspace` takes: room for a signed JWT, not for a document. */
+const MAX_END_USER_TOKEN_CHARS = 4096;
+
 type ToolModule = {
   name: string;
   title: string;
@@ -80,9 +83,10 @@ export function chatTools(config: McpConfig, identity?: { userId: string; princi
         conversation_id: z.number().int().positive().optional().describe('Continue this conversation (from an earlier reply). Its agent answers; no routing.'),
         title: z.string().min(1).max(200).optional().describe('Title for a new conversation. Omit and the first message names it.'),
         end_user_cards: z.boolean().optional().describe('Set true only if your app has end users who tap buttons and will call run_workspace_card: cards for actions an end user may run then come back in `cards` instead of going to Review. Default false: cards are filed to Review for a person and no `cards` key is returned.'),
+        end_user_token: z.string().min(1).max(MAX_END_USER_TOKEN_CHARS).optional().describe('Your end user\'s own short-lived token for YOUR API, minted for this one message. The agent\'s REST sources that declare an endUserHeader send it in that header on every read this turn, so your API answers for this user only; without it those reads are refused (no_end_user_token) and nothing is called. Never stored, logged or shown to the agent. Mint it to outlive the turn by little: it travels in the signed tool claim for the turn.'),
       },
       handler: async (input) => {
-        const { message, agent_slug, conversation_id, title, end_user_cards } = input as { message: string; agent_slug?: string; conversation_id?: number; title?: string; end_user_cards?: boolean };
+        const { message, agent_slug, conversation_id, title, end_user_cards, end_user_token } = input as { message: string; agent_slug?: string; conversation_id?: number; title?: string; end_user_cards?: boolean; end_user_token?: string };
         try {
           return await askWorkspace({
             orgId: config.orgId,
@@ -92,6 +96,7 @@ export function chatTools(config: McpConfig, identity?: { userId: string; princi
             ...(conversation_id !== undefined ? { conversationId: conversation_id } : {}),
             ...(title !== undefined ? { title } : {}),
             ...(end_user_cards === true ? { endUserCards: true } : {}),
+            ...(end_user_token !== undefined ? { endUserToken: end_user_token } : {}),
           });
         } catch (error) {
           throw withCode(error);

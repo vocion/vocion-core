@@ -58,6 +58,15 @@ export type TenantClaim = {
    */
   endUserCards?: boolean;
   /**
+   * The end user's own token for this turn (`ask_workspace`'s
+   * `end_user_token`), for the REST sources that send it
+   * (`tools/restDirect.ts`). Signed, so the container can carry it but never
+   * set or swap it. Signed is not sealed: the claim is readable by whatever
+   * holds it, the agent runtime included, for its short life — which is why
+   * the calling app should mint the token to outlive the turn by little.
+   */
+  endUserToken?: string;
+  /**
    * The Project this invocation works for (`services/connect/connectionScope.ts`):
    * the endpoint runs each tool as that project's work, so it reaches that
    * project's connections and no other's. Signed, so the container can carry

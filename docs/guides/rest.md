@@ -87,6 +87,7 @@ one name. Nothing reaches an agent until the file is right.
 |---|---|---|
 | `toolPrefix` | the slug, `-` → `_` | The first word of every tool name. |
 | `healthPath` | `/` | What Test connection GETs with the token. Any 2xx counts. |
+| `endUserHeader` | none | A header that carries the calling app's end-user token on every read — see [Reads for one end user](#reads-for-one-end-user). |
 | `tools[]` | `[]` | Live reads. Each becomes `<toolPrefix>_<name>` for every agent that holds the source. |
 | `actions[]` | `[]` | Writes. Reachable only through `rest.request`. |
 
@@ -307,6 +308,33 @@ the model can say out loud, never a thrown error:
 | `invalid_json` | A 2xx whose body is not JSON. |
 | `missing_path_param` | A call without a required path parameter; refused before any request. |
 | `pick_missing` | The answer has no `response.pick` path; names the top-level keys it does have. |
+| `no_end_user_token` | The source sets `endUserHeader` and the turn came with no end-user token; refused before any request. |
+
+### Reads for one end user
+
+Some APIs need to know whose data they serve as well as which app is
+calling: a shopper's orders, a member's bookings. Set `endUserHeader` to the
+header that API reads, e.g. `x-northwind-user-token`. The calling app passes
+its user's token per message as `ask_workspace`'s `end_user_token`
+([Asking the workspace](agent-tools.md#asking-the-workspace)); every read on the source then
+sends it in that header, beside the credential's own `Authorization`.
+
+- **Reads only.** A source with `endUserHeader` declares no `actions`: a
+  write runs after review, when no end user's turn is open.
+- **No token, no call.** A turn without `end_user_token` — the dashboard,
+  Slack, a mission, an app that left it out — gets `no_end_user_token` and
+  the API is never called. Another source never sees the token.
+- **The name** is letters, digits and dashes, and never one the client or the
+  transport sets (`Authorization`, `Accept`, `Content-Type`, `Content-Length`,
+  `Host`, `Cookie`, `Connection`, `Transfer-Encoding`, in any case).
+- **Test connection** sends no end-user token, so point `healthPath` at an
+  endpoint the credential alone may read. An `http_401` from a read may be
+  the end-user token expiring, not the credential.
+
+The token is never stored, logged or shown to the model. On the container
+runtime it rides the turn's signed tool claim, which is signed, not
+encrypted: whatever holds the claim can read it for the claim's life. Mint
+the token short-lived — the length of a turn, not a session.
 
 ## Writing: the `rest.request` action
 

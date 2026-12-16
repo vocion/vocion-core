@@ -226,7 +226,10 @@ the agent filed for a person, with ids, statuses and inbox links), `url`, and, o
 for them, `cards`. Pass `agent_slug` to skip the router, `conversation_id` to continue a thread (its
 agent answers, no routing), `title` to name a new one, and `end_user_cards: true` if your app has
 end users who tap buttons (default `false`: every card the agent puts up is filed to Review for a
-person, and the result has no `cards` key). A turn longer than `VOCION_CHAT_TURN_LIMIT_MS` (120s) returns what was said so far
+person, and the result has no `cards` key). Pass `end_user_token` (at most 4096 characters) with
+your end user's own short-lived token for your API when the agent reads a REST source that sets
+`endUserHeader`; it is sent in that header on every read this turn and never stored or shown to the
+agent, and without it those reads answer `no_end_user_token` ([REST sources](rest.md#reads-for-one-end-user)). A turn longer than `VOCION_CHAT_TURN_LIMIT_MS` (120s) returns what was said so far
 with `truncated: true`; the rest lands in the conversation when the turn finishes. With
 `end_user_cards: true`, `cards` holds the cards put up before the cut; a card the agent puts up
 after it has no reply left to ride on, so it is filed to Review as without cards. `list_agents` is

@@ -74,6 +74,7 @@ export async function executeToolCall(opts: {
     // The work's project comes from the signed claim alone; none is none.
     workProjectId: claim.workProjectId ?? null,
     ...(claim.endUserCards ? { endUserCards: true } : {}),
+    ...(claim.endUserToken ? { endUserToken: claim.endUserToken } : {}),
     userId: claim.userId,
     allowedSourceSlugs: claim.allowedSourceSlugs,
     missionSlug: claim.missionSlug,

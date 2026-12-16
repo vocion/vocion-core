@@ -34,6 +34,14 @@ describe('signClaim / verifyClaim', () => {
     }
   });
 
+  it('carries the end user\'s token for the turn, and only when one was signed in', () => {
+    const withToken = verifyClaim(signClaim({ orgId: 'org_a', agentSlug: 'helper', endUserToken: 'end-user-token-fixture' }));
+    const without = verifyClaim(signClaim({ orgId: 'org_a', agentSlug: 'helper' }));
+
+    expect(withToken.ok && withToken.claim.endUserToken).toBe('end-user-token-fixture');
+    expect(without.ok && 'endUserToken' in without.claim).toBe(false);
+  });
+
   it('rejects an expired claim', () => {
     const token = signClaim({ orgId: 'org_a', agentSlug: 'helper', exp: Date.now() - 1000 });
 

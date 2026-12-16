@@ -621,6 +621,13 @@ async function runAgentDeepInScope(opts: {
    */
   endUserCards?: boolean;
   /**
+   * The end user's own token for this turn (`ask_workspace` with
+   * `end_user_token`), sent in the `endUserHeader` of every REST source that
+   * declares one (`tools/restDirect.ts`). A secret: never logged, never
+   * persisted, never shown to the model.
+   */
+  endUserToken?: string;
+  /**
    * What this turn OWES (`libs/chat/deliverable.ts`). `artifact` means the
    * turn must end with an artifact beside the conversation; if the loop does
    * not make one, `applyTurnGuarantees` does. `answer` (and absent) means the
@@ -1003,6 +1010,7 @@ async function runAgentDeepInScope(opts: {
       timeZone: opts.timeZone,
       personTurn: opts.personTurn,
       endUserCards: opts.endUserCards,
+      endUserToken: opts.endUserToken,
       ...(opts.toolAllowlist?.length ? { toolAllowlist: opts.toolAllowlist } : {}),
     },
     { modelOverride, handOff: handOffGuard, turnMiddleware, ...(synthesisDue ? { synthesisDue } : {}) },
@@ -1588,6 +1596,7 @@ async function runAgentDeepInScope(opts: {
             timeZone: opts.timeZone,
             personTurn: opts.personTurn,
             endUserCards: opts.endUserCards,
+            endUserToken: opts.endUserToken,
             ...(opts.toolAllowlist?.length ? { toolAllowlist: opts.toolAllowlist } : {}),
           },
           { modelOverride: { ...(modelOverride ?? {}), model: fallback, provider }, handOff: handOffGuard, turnMiddleware, ...(synthesisDue ? { synthesisDue } : {}) },
@@ -1684,6 +1693,7 @@ async function runAgentDeepInScope(opts: {
             timeZone: opts.timeZone,
             personTurn: opts.personTurn,
             endUserCards: opts.endUserCards,
+            endUserToken: opts.endUserToken,
             ...(opts.toolAllowlist?.length ? { toolAllowlist: opts.toolAllowlist } : {}),
           },
           // A ModelOverride names its model; without one the provider lookup

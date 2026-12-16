@@ -169,6 +169,16 @@ export type AskWorkspaceInput = {
    */
   endUserCards?: boolean;
   /**
+   * The end user's own token, which the calling app minted for this turn
+   * (`end_user_token`). Sent in the `endUserHeader` of every REST source the
+   * agent holds that declares one, so that API answers for this end user and
+   * no other (`services/agents/tools/restDirect.ts`). A secret: it rides the
+   * turn's runtime context and the signed tool claim and nothing else — not
+   * the message, the conversation, a log line or the model's view. Honoured on
+   * the `mcp` surface only.
+   */
+  endUserToken?: string;
+  /**
    * The note under the message telling the agent how it is being reached.
    * Absent, the MCP note: there is no screen beside the reply.
    */
@@ -463,6 +473,7 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
       allowedSourceSlugs,
       conversationId,
       ...(endUserCardsOn ? { endUserCards: true } : {}),
+      ...(input.endUserToken && (input.surface ?? 'mcp') === 'mcp' ? { endUserToken: input.endUserToken } : {}),
       conversationHistory: history,
       timeZone,
       modelPrefs,

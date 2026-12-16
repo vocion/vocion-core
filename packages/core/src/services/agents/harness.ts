@@ -350,6 +350,13 @@ export type AgentRequest = {
    * an action only an end user's tap can run (`cardRunnable.tapOnly`).
    */
   endUserCards?: boolean;
+  /**
+   * The end user's own token for this turn (`ask_workspace` with
+   * `end_user_token`), sent in the `endUserHeader` of every REST source that
+   * declares one (`tools/restDirect.ts`). A secret: never logged, never
+   * persisted, never shown to the model.
+   */
+  endUserToken?: string;
   /** Only these domain tools, by name, this turn (a workflow's `agent` step). Absent: the agent's own. */
   toolAllowlist?: string[];
   /** The Project this work is for, or null for none; the call context's when omitted (`connectionScope.ts`). */

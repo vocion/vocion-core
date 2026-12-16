@@ -484,6 +484,13 @@ export type RuntimeContext = {
    */
   endUserCards?: boolean;
   /**
+   * The end user's own token for this turn (`ask_workspace` with
+   * `end_user_token`), sent in the `endUserHeader` of every REST source that
+   * declares one (`tools/restDirect.ts`). A secret: never logged, never
+   * persisted, never shown to the model.
+   */
+  endUserToken?: string;
+  /**
    * The Project this turn's work is for (a `data_room` record's id), or null
    * for none (`services/connect/connectionScope.ts` `workProjectFor`). The
    * agent's sources are already narrowed to what this work may use; the

@@ -87,6 +87,28 @@ describe('restConfigSchema', () => {
     expect(restConfigSchema.parse({})).toEqual({ healthPath: '/', tools: [], actions: [] });
   });
 
+  it('accepts an endUserHeader on a reads-only source', () => {
+    expect(restConfigSchema.parse({ endUserHeader: 'x-northwind-user-token', tools: EXAMPLE_CONFIG.tools }).endUserHeader).toBe('x-northwind-user-token');
+  });
+
+  it('refuses an endUserHeader that is not a header name, or names one the client or credential sets, in any case', () => {
+    expect(problemsOf({ endUserHeader: 'x northwind token' })).toEqual([expect.stringContaining('endUserHeader: must be an HTTP header name')]);
+    expect(problemsOf({ endUserHeader: 'x_northwind:token' })).toHaveLength(1);
+
+    for (const name of ['Authorization', 'authorization', 'ACCEPT', 'Content-Type', 'content-length', 'Host', 'Cookie', 'connection', 'Transfer-Encoding']) {
+      expect(problemsOf({ endUserHeader: name })).toEqual([expect.stringContaining('endUserHeader: is set by the client or the credential')]);
+    }
+  });
+
+  it('refuses a read tool that is not a GET on a source with an endUserHeader: it would act as the end user unasked', () => {
+    expect(problemsOf({ endUserHeader: 'x-northwind-user-token', tools: [{ name: 'wipe', method: 'DELETE', path: '/me' }] }))
+      .toEqual([expect.stringContaining('wipe: a source with endUserHeader reads only, so its tools are GETs')]);
+  });
+
+  it('refuses actions on a source with an endUserHeader: a write runs after review, with no end user\'s token at hand', () => {
+    expect(problemsOf({ endUserHeader: 'x-northwind-user-token', actions: EXAMPLE_CONFIG.actions })).toEqual([expect.stringContaining('actions: a source with endUserHeader declares no actions')]);
+  });
+
   it('refuses a mistyped key on a tool or an action, naming it', () => {
     expect(problemsOf({ tools: [{ name: 'a', method: 'GET', path: '/a', querry: {} }] })).toEqual([expect.stringMatching(/tools\.0: .*querry/)]);
     expect(problemsOf({ actions: [{ name: 'a', method: 'POST', path: '/a', reviw: {} }] })).toEqual([expect.stringMatching(/actions\.0: .*reviw/)]);

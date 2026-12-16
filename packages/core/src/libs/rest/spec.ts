@@ -37,6 +37,12 @@ export const REST_DEFAULT_MAX_CHARS = 40_000;
 /** The one tool every REST source gets on top of its declared reads. */
 export const REST_LIST_ACTIONS_TOOL = 'list_actions';
 
+/**
+ * Headers an `endUserHeader` may never name: the credential's own
+ * `Authorization`, and the ones the client sets or the transport owns.
+ */
+const RESERVED_HEADERS = new Set(['authorization', 'accept', 'content-type', 'content-length', 'host', 'cookie', 'connection', 'transfer-encoding']);
+
 /** An endpoint or tool name: a snake_case identifier, so `<prefix>_<name>` is a valid tool name. */
 const NameSchema = z.string().regex(/^[a-z][a-z0-9_]*$/, 'must be snake_case: lowercase letters, digits and underscores, starting with a letter');
 
@@ -168,6 +174,19 @@ export const restConfigSchema = z.object({
    * turned into `_`, so a source `billing-api` offers `billing_api_<name>`.
    */
   toolPrefix: z.string().regex(/^[a-z][\w-]*$/i, 'must be letters, digits, underscores or dashes, starting with a letter').optional(),
+  /**
+   * The header that carries the end user's own token on every read, for an
+   * API that needs to know whose data it serves as well as which app is
+   * calling. The calling app hands the token in per turn (`ask_workspace`'s
+   * `end_user_token`); the source credential still fills `Authorization`.
+   * A turn with no token gets `no_end_user_token` and no call is made. Reads
+   * only: a write runs after review, when no end user's turn is open, so a
+   * source that sets this declares no `actions`.
+   */
+  endUserHeader: z.string()
+    .regex(/^[a-z0-9-]+$/i, 'must be an HTTP header name: letters, digits and dashes')
+    .refine(name => !RESERVED_HEADERS.has(name.toLowerCase()), 'is set by the client or the credential; name a header of the API\'s own')
+    .optional(),
   /** The path Test connection GETs. Any 2xx counts. */
   healthPath: z.string().regex(/^\//, 'must start with /').default('/'),
   /** Live READ endpoints — one agent tool each. */
@@ -175,6 +194,18 @@ export const restConfigSchema = z.object({
   /** WRITE endpoints — reachable only through the `rest.request` action. */
   actions: z.array(RestActionSchema).default([]),
 }).superRefine((config, ctx) => {
+  if (config.endUserHeader && config.actions.length > 0) {
+    ctx.addIssue({ code: 'custom', path: ['actions'], message: 'a source with endUserHeader declares no actions: a write runs after review, when no end user\'s token is at hand' });
+  }
+  if (config.endUserHeader) {
+    // A read tool runs the moment the model calls it, with no review: with an
+    // end user's token on it, anything but a GET would act as them unasked.
+    config.tools.forEach((tool, i) => {
+      if (tool.method !== 'GET') {
+        ctx.addIssue({ code: 'custom', path: ['tools', i, 'method'], message: `${tool.name}: a source with endUserHeader reads only, so its tools are GETs` });
+      }
+    });
+  }
   const seenTools = new Set<string>();
   config.tools.forEach((tool, i) => {
     if (tool.name === REST_LIST_ACTIONS_TOOL) {

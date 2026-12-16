@@ -85,6 +85,13 @@ export type RuntimeRunOptions = {
   /** The turn hands its caller cards to tap; signed into the claim for the tools (`claims.ts`). */
   endUserCards?: boolean;
   /**
+   * The end user's own token for this turn, signed into the claim for the REST
+   * tools (`claims.ts`). The claim rides the invocation payload to the agent
+   * runtime, readable for the claim's life, so the token is never put
+   * anywhere else in the payload and the caller should mint it short-lived.
+   */
+  endUserToken?: string;
+  /**
    * What this turn's spans are grouped under, as `session.id`.
    *
    * AWS groups spans into a session by this id, and a session is the unit its
@@ -168,6 +175,7 @@ export async function runAgentOnRuntime(opts: RuntimeRunOptions): Promise<{
     pageContext: opts.pageContext,
     ...(opts.personTurn && !opts.missionRunId ? { personTurn: true } : {}),
     ...(opts.endUserCards ? { endUserCards: true } : {}),
+    ...(opts.endUserToken ? { endUserToken: opts.endUserToken } : {}),
     ...(work.workProjectId !== null ? { workProjectId: work.workProjectId } : {}),
   });
 
