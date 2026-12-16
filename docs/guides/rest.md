@@ -325,8 +325,10 @@ sends it in that header, beside the credential's own `Authorization`.
   Slack, a mission, an app that left it out — gets `no_end_user_token` and
   the API is never called. Another source never sees the token.
 - **The name** is letters, digits and dashes, and never one the client or the
-  transport sets (`Authorization`, `Accept`, `Content-Type`, `Content-Length`,
-  `Host`, `Cookie`, `Connection`, `Transfer-Encoding`, in any case).
+  transport sets (`Authorization`, `Proxy-Authorization`, `Accept`,
+  `Content-Type`, `Content-Length`, `Content-Encoding`, `Host`, `Cookie`,
+  `Connection`, `Keep-Alive`, `Transfer-Encoding`, `TE`, `Upgrade`, in any
+  case).
 - **Test connection** sends no end-user token, so point `healthPath` at an
   endpoint the credential alone may read. An `http_401` from a read may be
   the end-user token expiring, not the credential.
