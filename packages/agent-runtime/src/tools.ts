@@ -46,9 +46,18 @@ function reportToolFailure(
   emit({ type: 'tool_error', tool: toolName, message, ...(status === undefined ? {} : { status }) });
 }
 
+/**
+ * The catalog as LangChain tools that run over the transport.
+ * @param spec - The endpoint, the catalog and the signed claim.
+ * @param emit - This invocation's event sink.
+ * @param onHandOff - Told the cards a call put in front of someone waiting
+ *   at them (`ToolCallResult.handedOff`); the loop ends the turn before its
+ *   next model call (`./handOff.ts`).
+ */
 export function buildTransportTools(
   spec: InvocationRequest['tools'],
   emit: (event: AgentEvent) => void,
+  onHandOff: (cards: readonly string[]) => void,
 ): StructuredToolInterface[] {
   return spec.catalog.map(entry =>
     tool(
@@ -78,6 +87,9 @@ export function buildTransportTools(
           const result = (await res.json()) as ToolCallResult;
           for (const event of result.events ?? []) {
             emit(event);
+          }
+          if (Array.isArray(result.handedOff) && result.handedOff.length > 0) {
+            onHandOff(result.handedOff);
           }
           return result.output;
         } catch (err) {

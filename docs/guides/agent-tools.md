@@ -242,7 +242,8 @@ draft? }`. The agent writes its `label`, `rationale` and `input`, so show them a
 (an action that did not opt in) is filed to Review, as it always was. A card for an action that did
 opt in but that the workspace turned off, or whose input names a `caller`, is marked unfiled: it is
 never returned and never filed to Review. A card put up after the time limit has cut the reply is
-filed to Review, whichever action it is for.
+filed to Review, whichever action it is for. The turn ends at a card your user taps: the reply is
+what the agent wrote before it, so show the button under the reply.
 
 `run_workspace_card` runs one when the user taps it. It takes:
 

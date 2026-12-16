@@ -34,7 +34,7 @@ import { messageBreak } from './agents/answerJoin';
 import { AnswerStreamer } from './agents/answerStream';
 import { canDoActions, canDoNudge, failedStepsLine, OLD_FAILURE_LINE, toolThatPutsUp, triedNoAct, worthCheckingCanDo } from './agents/canDo';
 import { composeArtifactWithModel, runDeliverableBackstop } from './agents/deliverableBackstop';
-import { HandOffGateCallback, HandOffGuard, handsOff } from './agents/handOff';
+import { HandOffGateCallback, HandOffGuard, handsOff, whoWaitsAtCards } from './agents/handOff';
 import { normalizeHarnessTarget } from './agents/harnessTarget';
 import { endedOnToolCall } from './agents/passage';
 import { personIdOf } from './agents/personId';
@@ -247,8 +247,9 @@ export type TurnGuaranteeInput = {
   /** The model declined the request (its typed stop reason): nothing composes an answer for it. */
   refused?: boolean;
   /**
-   * The turn ended at a card a person acts on (`agents/handOff.ts`): the words
-   * before the card are the answer, and nothing composes more behind it.
+   * The turn ended at a card someone reading it acts on, a person or an app's
+   * end user (`agents/handOff.ts`): the words before the card are the answer,
+   * and nothing composes more behind it.
    */
   handedOff?: boolean;
   failures: ReadonlyArray<TurnFailure>;
@@ -450,11 +451,15 @@ async function emitSuggestions(bodies: readonly string[], emit: (event: AgentEve
  * untouched and in order.
  * @param opts - The turn, as `runAgentDeep` received it.
  * @param emit - The request emit.
+ * @param handOff - The turn's hand-off guard, marked by `emit` as the other
+ *   loop's cards arrive: a turn that ended at a card gets nothing written
+ *   behind it here either (`agents/handOff.ts`).
  * @param run - Starts the provider with the emit it should use.
  */
 async function runOutOfProcess(
   opts: Parameters<typeof runAgentDeep>[0],
   emit: (event: AgentEvent) => void,
+  handOff: HandOffGuard,
   run: (onEvent: (event: AgentEvent) => void) => Promise<{ response: string; traceId: string; toolCalls: Array<{ tool: string; input: Record<string, unknown>; output: string }>; usage?: RunUsage }>,
 ): Promise<{ response: string; traceId: string; toolCalls: Array<{ tool: string; input: Record<string, unknown>; output: string }>; usage?: RunUsage }> {
   const failures: TurnFailure[] = [];
@@ -520,6 +525,9 @@ async function runOutOfProcess(
     request: opts.message,
     response: stripSuggestBlocks(stripScratch(result.response)),
     toolCalls: result.toolCalls,
+    // The words before the card are the answer: a short one under a card is
+    // not a turn that stopped short, so no answer pass writes behind it.
+    handedOff: handOff.turnEndsAtCard,
     history: (opts.conversationHistory ?? []).map(t => ({ role: t.role, content: t.content })),
     failures,
     // Delegation nesting is not visible across the transport (the other
@@ -746,9 +754,14 @@ async function runAgentDeepInScope(opts: {
   // The record the person's page shows, when it is one (`/p/feature/201` is request 201).
   const pageRecordRef = opts.pageContext?.record?.type === 'object' && /^\d+$/.test(opts.pageContext.record.id) ? { type: 'object' as const, id: opts.pageContext.record.id, label: opts.pageContext.record.label } : null;
   // The turn ends where it asked a person to act (`agents/handOff.ts`): the
-  // emit below marks each card, the guard is armed once the turn is known to
-  // be a person's, and its signal joins the turn's.
+  // emit below marks each card, the guard is armed for whoever is waiting at
+  // them, and its signal joins the turn's. Armed here, before the turn picks
+  // its loop, so a turn on the AgentCore container is read the same way.
   const handOffGuard = new HandOffGuard();
+  handOffGuard.arm(whoWaitsAtCards(opts));
+  // Which recommended actions are cards an end user taps is the action
+  // registry's to say; loaded only on a turn that hands its caller such cards.
+  const endUserCardActions = opts.endUserCards === true ? await import('@/libs/actions/registry') : undefined;
   const emit = (event: import('./agents/types').AgentEvent): void => {
     if (event.type === 'documents' && activeSpecialist) {
       for (const d of event.documents) {
@@ -760,21 +773,16 @@ async function runAgentDeepInScope(opts: {
     observeTurnEvent(turnSeen, event);
     if (event.type === 'recommended_action') {
       emittedCards.push(event.recommendation.label);
-      handOffGuard.handOff(event.recommendation.label);
     }
-    // A card that waits on a person — a connection to make (`proposed`), a
-    // proposal to approve (`filed`) — hands them the next move: the turn ends
-    // before the model speaks again.
-    if (event.type === 'card' && (event.card.state === 'proposed' || event.card.state === 'filed')) {
-      handOffGuard.handOff(event.card.title);
-    }
-    // RAISING A DECISION ENDS THE TURN. An open Decision docked above the
-    // composer, or an approval gate, is the next move handed to the person;
-    // the gate used to say "wait for the user" in its tool result and the
-    // model kept talking past it (`handsOff`).
-    const handed = handsOff(event);
+    // A card that waits on a person — a recommended action, a connection to
+    // make (`proposed`), a proposal to approve (`filed`) — hands them the next
+    // move: the turn ends before the model speaks again. So does RAISING A
+    // DECISION: an open Decision docked above the composer, or an approval
+    // gate; the gate used to say "wait for the user" in its tool result and
+    // the model kept talking past it (`handsOff`).
+    const handed = handsOff(event, endUserCardActions);
     if (handed) {
-      handOffGuard.handOff(handed);
+      handOffGuard.handOff(handed.label, { endUser: handed.endUser });
     }
     if (event.type === 'record_created') {
       createdRecords.push(event.record);
@@ -914,7 +922,7 @@ async function runAgentDeepInScope(opts: {
   if (target === 'agentcore-container' && process.env.VOCION_DISABLE_RUNTIME !== '1') {
     const { runAgentOnRuntime } = await import('./agents/providers/runtime');
     const connection = (await connectTruth)?.note;
-    return runOutOfProcess(opts, emit, run => runAgentOnRuntime({ ...opts, ...(connection ? { message: `${connection}\n\n${opts.message}` } : {}), conversationHistory: flatHistory(conversationHistory), onEvent: run }));
+    return runOutOfProcess(opts, emit, handOffGuard, run => runAgentOnRuntime({ ...opts, ...(connection ? { message: `${connection}\n\n${opts.message}` } : {}), conversationHistory: flatHistory(conversationHistory), onEvent: run }));
   }
   if (target === 'external-worker') {
     // ADR 0004: Vocion is the control plane, a process it does not host does the
@@ -926,7 +934,7 @@ async function runAgentDeepInScope(opts: {
   if (target === 'aws-managed-harness' && process.env.VOCION_DISABLE_AGENTCORE !== '1') {
     const { runAgentOnAgentCoreHarness } = await import('./agents/providers/agentcore');
     const connection = (await connectTruth)?.note;
-    return runOutOfProcess(opts, emit, run => runAgentOnAgentCoreHarness({ ...opts, ...(connection ? { message: `${connection}\n\n${opts.message}` } : {}), conversationHistory: flatHistory(conversationHistory), onEvent: run }));
+    return runOutOfProcess(opts, emit, handOffGuard, run => runAgentOnAgentCoreHarness({ ...opts, ...(connection ? { message: `${connection}\n\n${opts.message}` } : {}), conversationHistory: flatHistory(conversationHistory), onEvent: run }));
   }
 
   // The person's per-thread choice of model and thinking, mapped onto the
@@ -1255,10 +1263,6 @@ async function runAgentDeepInScope(opts: {
         : Promise.resolve(NO_INTENT);
   boundCtx.turnIntent = intentP;
   const personTurn = Boolean(opts.userId) && !opts.missionRunId && !opts.userId!.startsWith('token:');
-  // Armed only where a person is reading a conversation as it happens: a
-  // person's turn that has a conversation. A briefing, an eval, a workflow or
-  // the mission planner has a userId too, and nobody waiting at a card.
-  handOffGuard.arm(personTurn && opts.conversationId !== undefined);
   const turn: TurnScope = { readOnly: false, writes: opts.landedWrites ?? 0 };
   // The model starts before the intent read and the router have answered;
   // every tool waits here for both (`agents/turnGate.ts`), and so does
@@ -1619,7 +1623,7 @@ async function runAgentDeepInScope(opts: {
       // model call that would have followed a card (`createHandOffMiddleware`):
       // the card is the next move, so no continuation pass either.
       if (handOffGuard.stopped) {
-        console.warn('agent turn: ended at a card a person acts on', { orgId: opts.orgId, agentSlug: opts.agentSlug, cards: handOffGuard.handedOff, toolCalls: toolCallLog.length, textChars: finalText.length, clean: !handOffGuard.signal.aborted });
+        console.warn('agent turn: ended at a card a person acts on', { orgId: opts.orgId, agentSlug: opts.agentSlug, cards: handOffGuard.endingCards, toolCalls: toolCallLog.length, textChars: finalText.length, clean: !handOffGuard.signal.aborted });
       }
       if (!refused && !handOffGuard.stopped && (empty || owedAct)) {
         console.warn(`agent turn: ${empty ? 'returned nothing' : 'an act was asked for and nothing was written'}, continuing once`, { orgId: opts.orgId, agentSlug: opts.agentSlug, toolCalls: toolCallLog.length, asks: intent.asks });
@@ -1716,7 +1720,7 @@ async function runAgentDeepInScope(opts: {
       // turn stopped before the model could say more; what it said before
       // the card is the answer, and the card is the next move. Not a
       // failure: no notice, no error node, no continuation pass.
-      console.warn('agent turn: ended at a card a person acts on', { orgId: opts.orgId, agentSlug: opts.agentSlug, cards: handOffGuard.handedOff, toolCalls: toolCallLog.length, textChars: finalText.length, thrown: caught instanceof Error ? caught.message : String(caught) });
+      console.warn('agent turn: ended at a card a person acts on', { orgId: opts.orgId, agentSlug: opts.agentSlug, cards: handOffGuard.endingCards, toolCalls: toolCallLog.length, textChars: finalText.length, thrown: caught instanceof Error ? caught.message : String(caught) });
       // A specialist that was mid-way when the card went up stopped with the
       // turn; its node closes as ended, not as a failure, so the trace has a
       // terminal node and the person is told nothing went wrong.

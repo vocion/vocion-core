@@ -245,7 +245,7 @@ const TAP_ONLY_UNFILED_REASON = 'it runs only when an end user taps it, and this
  */
 function surfaceNote(actorId: string, endUserCards: boolean): string {
   const screen = endUserCards
-    ? 'There is no screen beside this reply — no pane — so put the whole answer in the text, cite what you read inline, and if you filed a proposal or a question say so in words. A card you put up with recommend_action for an action the person can run themselves comes back to the caller as a button under your reply; say in words what it does, and never rely on the button alone.'
+    ? 'There is no screen beside this reply — no pane — so put the whole answer in the text, cite what you read inline, and if you filed a proposal or a question say so in words. A card you put up with recommend_action for an action the person can run themselves comes back to the caller as a button under your reply, and your reply ends at it: say in one line, before you put it up, what it does, and write nothing after it.'
     : 'There is no screen beside this reply — no pane, no cards to tap — so put the whole answer in the text, cite what you read inline, and if you filed a proposal or a question say so in words.';
   return `\n\n--- how I am reaching you ---\nThis message arrived over MCP (caller: ${actorId}). ${screen} The conversation is saved and a person can open it in the dashboard later.`;
 }
@@ -535,7 +535,11 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
   // and no reason, and the person's only move is to ask again. It is not
   // rare — a reviewer that had already read the record it was asked to grade
   // ended four turns running on the word "Reading".
-  const stalled = stoppedShort({ text: reply, toolCalls: trace.length });
+  // A turn that handed its end user a card to tap DID answer: the turn ends at
+  // that card (`agents/handOff.ts`), so a one-line lead-in above it is the
+  // whole reply — the web route's rule for a turn that put a card up. Only a
+  // card the caller is handed counts; one judged unfiled shows nobody a button.
+  const stalled = workspaceCardsOf(runs, cardIds).length === 0 && stoppedShort({ text: reply, toolCalls: trace.length });
   const turn = await appendMessage({
     orgId,
     conversationId,

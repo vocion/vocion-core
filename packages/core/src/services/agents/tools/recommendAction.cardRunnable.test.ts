@@ -21,8 +21,9 @@ vi.mock('@/services/thirdPartyLiveChat/sources', async importOriginal => ({
   ...(await importOriginal<typeof import('@/services/thirdPartyLiveChat/sources')>()),
   enabledThirdPartyLiveChatSource: async () => (thirdPartyLiveChat.on ? { slug: 'zendesk' } : null),
 }));
-// The person's words read as "do exactly this", every time.
-vi.mock('../owedDecision', () => ({ personSaidToDecide: async () => ({ said: true }) }));
+// The person's words read as "do exactly this", unless a test says otherwise.
+const consent = vi.hoisted(() => ({ said: true }));
+vi.mock('../owedDecision', () => ({ personSaidToDecide: async () => ({ said: consent.said }) }));
 
 const { recommendActionTool } = await import('./recommendAction');
 
@@ -52,6 +53,7 @@ function ctxWithSink(sink: AgentEvent[]): RuntimeContext {
 describe('recommend_action for a card an end user taps', () => {
   beforeEach(() => {
     runProposal.mockClear();
+    consent.said = true;
   });
 
   it('puts up the ticket card instead of running it, even when the words ask for it', async () => {
@@ -134,6 +136,42 @@ describe('recommend_action for a card an end user taps', () => {
 
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ type: 'recommended_action', recommendation: { actionId: 'zendesk.create_ticket' } });
+  });
+
+  it('tells the model where the card shows, and to write nothing after it: a button under the reply for an app\'s end user', async () => {
+    const tool = recommendActionTool(ctxWithSink([])) as unknown as Invokable;
+    const said = await tool.invoke({ action_id: 'third_party_live_chat.start', action_input: {}, label: 'Chat with a rep', rationale: 'The person asked to talk to someone about a double charge.', confidence: 0.9 });
+
+    expect(said).toContain('under your reply as a button');
+    expect(said).toContain('write nothing after it');
+    expect(said).not.toContain('docked above their composer');
+  });
+
+  it('tells the model where the card shows, and to write nothing after it: docked above the composer in a dashboard chat', async () => {
+    const tool = recommendActionTool({ ...ctxWithSink([]), endUserCards: undefined, userId: 'usr-dana' } as RuntimeContext) as unknown as Invokable;
+    const said = await tool.invoke({ action_id: 'zendesk.create_ticket', action_input: { subject: 'Charged twice this month', summary: 'Asks for a refund of a second charge.', topic: 'billing' }, label: 'Create a ticket', rationale: 'A refund needs a person who can see the account.', confidence: 0.9 });
+
+    expect(said).toContain('docked above their composer');
+    expect(said).toContain('write nothing after it');
+    expect(said).not.toContain('button');
+  });
+
+  it('tells the model a card no end user taps goes to Review on an end user\'s turn, which goes on, so it says so', async () => {
+    consent.said = false;
+    const tool = recommendActionTool(ctxWithSink([])) as unknown as Invokable;
+    const said = await tool.invoke({ action_id: 'gmail.send', action_input: { to: 'buyer@acme.example', subject: 'Following up', body: 'Short note.', draft: true }, label: 'Send the follow-up', rationale: 'The buyer asked for the summary.', confidence: 0.9 });
+
+    expect(said).toContain('goes to Review');
+    expect(said).toContain('Say so in one line');
+    expect(said).not.toContain('write nothing after it');
+    expect(said).not.toContain('button the person taps');
+  });
+
+  it('leaves a mission run its words: nobody waits at its card, so it is never told to write nothing after it', async () => {
+    const tool = recommendActionTool({ ...ctxWithSink([]), endUserCards: undefined, userId: 'usr-dana', missionRunId: 4242 } as RuntimeContext) as unknown as Invokable;
+    const said = await tool.invoke({ action_id: 'zendesk.create_ticket', action_input: { subject: 'Charged twice this month', summary: 'Asks for a refund of a second charge.', topic: 'billing' }, label: 'Create a ticket', rationale: 'A refund needs a person who can see the account.', confidence: 0.9 });
+
+    expect(said).not.toContain('write nothing after it');
   });
 
   it('still runs an ordinary action the person asked for in so many words', async () => {

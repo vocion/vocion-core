@@ -597,10 +597,22 @@ call, the way the budget guard does: every card the same step asked for still
 lands, and the words written before them are the answer. The stop is not a
 failure: no error node, no notice, no "one more pass", no answer pass and no
 card backstop behind the card; a specialist that was mid-way closes as ended,
-not failed. Armed only on a person's turn inside a conversation; a mission
-run, a briefing, an eval or a workflow has nobody waiting at a card and runs
-on. The in-process loop only: an agent on `harness.runsOn: agentcore-container`
-runs its loop in the container.
+not failed. Armed only where someone reads the turn as it happens
+(`whoWaitsAtCards`): a person's turn inside a conversation, where every such
+card ends it, and a turn that asked for end-user cards (`ask_workspace` with
+`end_user_cards`), where only a card the app's end user taps ends it; a card it
+files to Review does not. A mission run, a briefing,
+an eval, a workflow, or an API turn without end-user cards has nobody waiting
+at a card and runs on.
+
+Both loops (2026-12-16). On `harness.runsOn: agentcore-container` the tools
+run in core, so the tool endpoint answers each call with `handedOff`, the
+cards among its events that end the turn, judged by the same rule from the
+signed claim. The container gathers them per invocation and its own
+middleware (`packages/agent-runtime/src/handOff.ts`), on the lead and on each
+teammate, ends the graph before the next model call. Core marks the relayed cards too, so the turn's end
+writes no answer pass behind them. A container built before this change
+ignores `handedOff` and talks on, so the fix needs the container redeployed.
 
 A proposal that waits on a person, filed during their conversation, is a card
 there too (`services/agents/tools/proposeAction.ts`): the same action run the

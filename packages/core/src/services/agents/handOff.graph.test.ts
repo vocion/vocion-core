@@ -43,7 +43,7 @@ class CardThenTalkModel extends BaseChatModel {
 
 function turn(armed: boolean) {
   const guard = new HandOffGuard();
-  guard.arm(armed);
+  guard.arm(armed ? 'person' : null);
   const raiseCard = tool(async ({ title }) => {
     guard.handOff(title);
     return `Put "${title}" in front of the person as a decision. Your turn ends there.`;
@@ -91,7 +91,7 @@ describe('a card ends the turn before the next model call', () => {
 describe('the abort stays the backstop', () => {
   it('a model call the middleware did not stop is still aborted, once', () => {
     const guard = new HandOffGuard();
-    guard.arm(true);
+    guard.arm('person');
     guard.handOff('Approve the send');
 
     expect(guard.endsBeforeModelCall()).toBe(true);
@@ -109,7 +109,7 @@ describe('the abort stays the backstop', () => {
 
   it('nothing ends before a card is up', () => {
     const guard = new HandOffGuard();
-    guard.arm(true);
+    guard.arm('person');
 
     expect(guard.endsBeforeModelCall()).toBe(false);
     expect(guard.stopped).toBe(false);
