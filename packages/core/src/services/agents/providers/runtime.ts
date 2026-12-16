@@ -213,7 +213,14 @@ export async function runAgentOnRuntime(opts: RuntimeRunOptions): Promise<{
   // — those records become unreachable. That is the point: an unscoped
   // record could belong to the wrong org, so leaving it unreachable is safer
   // than migrating it forward under a guessed org.
-  const memorySession = process.env.VOCION_AGENTCORE_MEMORY_ID && opts.conversationId
+  // A turn for a product's end user (endUserToken, endUserCards) gets no
+  // memory at all: every end user reaches core as the one caller, so the
+  // actor id above would be shared by all of them, and long-term facts
+  // distilled from one person's turn (a balance, a counterparty) would be
+  // recalled into the next person's. Until a turn carries the end user's own
+  // identity there is nothing safe to key memory on.
+  const endUserTurn = Boolean(opts.endUserToken || opts.endUserCards);
+  const memorySession = process.env.VOCION_AGENTCORE_MEMORY_ID && opts.conversationId && !endUserTurn
     ? {
         sessionId: conversationSessionId(opts.conversationId, opts.orgId),
         actorId: `${opts.orgId}-${opts.userId ?? 'system'}`.replace(/[^\w-]/g, '-').slice(0, 100),

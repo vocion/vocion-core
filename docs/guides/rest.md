@@ -336,6 +336,10 @@ runtime it rides the turn's signed tool claim, which is signed, not
 encrypted: whatever holds the claim can read it for the claim's life. Mint
 the token short-lived — the length of a turn, not a session.
 
+A turn that carries an end-user token (or end-user cards) gets no AgentCore
+Memory: every end user reaches core as the one calling app, so a memory
+keyed on the caller would mix one person's facts into another's turn.
+
 ## Writing: the `rest.request` action
 
 An agent proposes a write with `propose_action`:
