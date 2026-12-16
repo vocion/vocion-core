@@ -5,7 +5,7 @@ The Vocion **BYOA agent runtime** — the deepagents loop as a standalone, gener
 ## Design rules
 
 - **Agents are data.** The artifact holds no agent definitions and no DB access. Every invocation carries the compiled definition (prompt, subagents, tool catalog), mounted files (playbooks/learnings), and a signed tenant claim.
-- **Tools execute in vocion-core.** Catalog entries are rebuilt as transport tools that POST to core's claim-verified endpoint (`/api/internal/agent-tools`); side-channel events (documents, hitl gates, retrieval progress) come back with each result and re-enter this run's stream.
+- **Tools execute in vocion-core.** Catalog entries are rebuilt as transport tools that POST to core's claim-verified endpoint (`/api/internal/agent-tools`); side-channel events (documents, hitl gates, retrieval progress) come back with each result and re-enter this run's stream. A result may also name the cards that end the turn (`handedOff`, decided by core); the loop and its teammates then stop before their next model call (`src/handOff.ts`).
 - **The event contract is frozen.** The SSE stream is vocion-core's `AgentEvent` shape — the chat UI can't tell which host ran the loop. One runtime-internal addition: `usage` events for budget charging (consumed by core's provider, never forwarded).
 
 ## Run locally

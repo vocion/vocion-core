@@ -37,5 +37,5 @@ export async function POST(request: NextRequest) {
   if (!result.ok) {
     return NextResponse.json({ error: result.error }, { status: result.status });
   }
-  return NextResponse.json({ output: result.output, events: result.events });
+  return NextResponse.json({ output: result.output, events: result.events, ...(result.handedOff ? { handedOff: result.handedOff } : {}) });
 }

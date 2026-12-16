@@ -13,6 +13,7 @@ import type { AgentEvent, InvocationRequest } from './contract.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { CompositeBackend, createDeepAgent, StateBackend } from 'deepagents';
+import { createHandOffMiddleware } from './handOff.js';
 import { loadHistory, memoryEnabled, retrieveLongTerm, saveTurn } from './memory.js';
 import { createMemoryDigestMiddleware } from './memoryDigest.js';
 import { buildChatModel, resolvedModelId } from './model.js';
@@ -43,6 +44,8 @@ type InvocationContext = {
   awsSession: InvocationRequest['aws'];
   toolEndpoint: string;
   toolClaim: string;
+  /** Cards this turn put in front of someone waiting at them: the turn ends before its next model call (`./handOff.ts`). */
+  handedOff: string[];
 };
 
 /**
@@ -85,6 +88,20 @@ function currentInvocationContext(): InvocationContext {
     throw new Error('agent-runtime: invocation state read outside runInvocation');
   }
   return context;
+}
+
+/** The cards handed off so far in the invocation on this async stack, for the hand-off middleware. */
+function cardsHandedOffThisInvocation(): readonly string[] {
+  return currentInvocationContext().handedOff;
+}
+
+/**
+ * The endpoint said a call put up cards that end the turn: remember them for
+ * the invocation on this async stack.
+ * @param cards - Their labels.
+ */
+function noteHandedOff(cards: readonly string[]): void {
+  currentInvocationContext().handedOff.push(...cards);
 }
 
 type GraphEntry = {
@@ -140,6 +157,7 @@ async function getGraph(req: InvocationRequest): Promise<GraphEntry> {
       },
     } as InvocationRequest['tools'],
     event => currentInvocationContext().emit(event),
+    noteHandedOff,
   );
 
   const excludeTools = new Set(req.agent.excludeTools ?? []);
@@ -153,6 +171,10 @@ async function getGraph(req: InvocationRequest): Promise<GraphEntry> {
     systemPrompt: s.systemPrompt,
     // A teammate's own exclusions hold when the lead consults it.
     tools: (s.excludeTools?.length ? kept.filter(t => !s.excludeTools!.includes(t.name)) : kept) as SubAgent['tools'],
+    // A teammate that puts up a card stops there too, and the lead stops
+    // before its next model call. deepagents gives a custom subagent only its
+    // own middleware (the general-purpose one inherits the lead's).
+    middleware: [createHandOffMiddleware(cardsHandedOffThisInvocation)],
   }));
 
   // Read through on every model request, never captured by value — the
@@ -185,8 +207,9 @@ async function getGraph(req: InvocationRequest): Promise<GraphEntry> {
       '/memories/': readOnlyBackend(new StateBackend()),
     }),
     // The digest middleware injects those files into every model call's
-    // system message (parity with core's loop).
-    middleware: [createMemoryDigestMiddleware()],
+    // system message (parity with core's loop). The hand-off middleware ends
+    // the turn at a card someone is waiting at, as core's loop does.
+    middleware: [createMemoryDigestMiddleware(), createHandOffMiddleware(cardsHandedOffThisInvocation)],
     ...(hasPlaybooks ? { skills: ['/skills/', '/playbooks/'] } : {}),
   });
 
@@ -234,6 +257,7 @@ export async function runInvocation(
     awsSession: req.aws,
     toolEndpoint: req.tools.endpoint,
     toolClaim: req.tools.claim,
+    handedOff: [],
   };
   return invocationContext.run(context, () => withSession(sessionIdFor(req), () => runTurn(req, emit, signal)));
 }

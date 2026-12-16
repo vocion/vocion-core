@@ -444,6 +444,23 @@ function scriptedCardTurn(input: Record<string, unknown>, actionId = CARD_ACTION
 const tapper = { id: 'app-user-42', name: 'Dana Reyes', email: 'dana@example.com' };
 const completeInput = { topic: 'refund', summary: 'The order arrived damaged.' };
 
+/** The one line a turn that ends at its card writes above it. */
+const LEAD_IN_ABOVE_CARD = 'Tap the card below to reach the support team.';
+
+/**
+ * A turn that did one step, wrote one line and ended at the card it put up,
+ * as a turn handed off to an end user does (`agents/handOff.ts`).
+ */
+function scriptedLeadInAboveCard() {
+  runAgentDeep.mockImplementation(async (opts: { onEvent?: (e: unknown) => void }) => {
+    opts.onEvent?.({ type: 'response_delta', delta: LEAD_IN_ABOVE_CARD });
+    opts.onEvent?.({ type: 'trace_node', id: 'tool:recommend_action:1', kind: 'tool', tool: 'recommend_action', status: 'done', label: 'Put up a card' });
+    opts.onEvent?.({ type: 'recommended_action', recommendation: { label: 'Open a ticket', actionId: CARD_ACTION_ID, input: completeInput, rationale: 'The customer asked.', confidence: 0.9 } });
+    opts.onEvent?.({ type: 'done', response: LEAD_IN_ABOVE_CARD, traceId: 't' });
+    return { response: LEAD_IN_ABOVE_CARD, traceId: 't', toolCalls: [{ tool: 'recommend_action', input: {}, output: 'Card up.' }] };
+  });
+}
+
 /**
  * Ask for the card the way a calling app with end users does: with `end_user_cards`.
  * @param client - The MCP client.
@@ -518,7 +535,7 @@ describe('ask_workspace without end_user_cards', () => {
     }
   });
 
-  it('tells the agent a card comes back as a button when end_user_cards is true', async () => {
+  it('tells the agent a card comes back as a button when end_user_cards is true, and that its reply ends at it', async () => {
     scriptedCardTurn(completeInput);
     const { client, server } = await setup();
     try {
@@ -526,6 +543,9 @@ describe('ask_workspace without end_user_cards', () => {
       const sent = (runAgentDeep.mock.calls[0]![0] as { message: string }).message;
 
       expect(sent).toContain('comes back to the caller as a button');
+      // Said before the card, never described after it: the caller shows the button.
+      expect(sent).toContain('write nothing after it');
+      expect(sent).not.toContain('never rely on the button alone');
       expect(sent).not.toContain('no cards to tap');
     } finally {
       await server.close();
@@ -557,6 +577,41 @@ describe('ask_workspace cards', () => {
       expect(await db.select().from(actionRunSchema)).toHaveLength(0);
       // Marked on the stored card: only a card minted for an end user can be run.
       expect(await storedCardsOf(out.conversationId)).toContainEqual(expect.objectContaining({ id: out.cards[0]!.id, endUser: true }));
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('stores a turn that ended at the end user\'s card as answered, though its only words are one line above the card', async () => {
+    // The turn ends at the card (`agents/handOff.ts`): one step ran, and the
+    // line above the card is the whole reply. Short, with a step behind it,
+    // reads as "stopped without answering" unless the card counts.
+    scriptedLeadInAboveCard();
+    const { client, server } = await setup();
+    try {
+      const out = await askForCard(client);
+      const [reply] = await db.select().from(conversationMessageSchema).where(eq(conversationMessageSchema.id, out.turnId));
+
+      expect(out.reply).toBe(LEAD_IN_ABOVE_CARD);
+      expect(out.cards).toHaveLength(1);
+      expect(reply).toMatchObject({ status: 'complete', statusReason: null });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('stores the same turn as stalled when its card could not be checked: the caller got no button, so one line answered nothing', async () => {
+    failingCardCheck.mockImplementation(() => {
+      throw new Error('card check unavailable');
+    });
+    scriptedLeadInAboveCard();
+    const { client, server } = await setup();
+    try {
+      const out = await askForCard(client);
+      const [reply] = await db.select().from(conversationMessageSchema).where(eq(conversationMessageSchema.id, out.turnId));
+
+      expect(out.cards).toEqual([]);
+      expect(reply).toMatchObject({ status: 'stalled' });
     } finally {
       await server.close();
     }

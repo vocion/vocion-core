@@ -215,4 +215,13 @@ export type InvocationRequest = {
 export type ToolCallResult = {
   output: string;
   events?: AgentEvent[];
+  /**
+   * The cards this call put in front of someone reading the turn as it
+   * happens, by label: the turn ends before its next model call
+   * (`./handOff.ts`). Core decides which cards these are, from the signed
+   * claim (vocion-core `services/agents/handOff.ts`). Absent when the call put
+   * up none or nobody is waiting, such as a mission run; an older core never
+   * sends it, and the turn then runs on as it always did.
+   */
+  handedOff?: string[];
 };

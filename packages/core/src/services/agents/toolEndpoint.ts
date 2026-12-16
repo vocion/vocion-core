@@ -8,7 +8,8 @@
  * CLAIM AND THE AGENT ROW, never from the request body — execute the
  * tool, and hand back its output plus any side-channel events it
  * emitted (documents, skill_result, hitl_gate…), which the artifact
- * re-emits into its SSE stream.
+ * re-emits into its SSE stream, and the cards among them that end the
+ * turn (`handedOff`, `agents/handOff.ts`), where the artifact stops.
  *
  * Tenancy invariant: `orgId`, `userId`, `allowedSourceSlugs`, `missionSlug`,
  * `missionRunId`, `timeZone` and `pageContext` come exclusively from the
@@ -17,20 +18,41 @@
  * only ever act inside the tenant scope core itself signed.
  */
 
+import type { TenantClaim } from './claims';
 import type { AgentEvent } from './types';
 import { and, eq } from 'drizzle-orm';
+import { getAction } from '@/libs/actions/registry';
 import { db } from '@/libs/DB';
 import { agentSchema } from '@/models/Schema';
 import { withWorkProject } from '@/services/connect/connectionScope';
 import { noteConnectionNeeded } from '@/services/connect/triedAndFailed';
 import { verifyClaim } from './claims';
+import { cardsEndingTurn, whoWaitsAtCards } from './handOff';
 import { runtimeContextForAgent } from './runtimeContext';
 import { buildDomainTools } from './tools/registry';
 import { canonicalToolArgs, canonicalToolName, canonicalToolNames } from './tools/toolAliases';
 
+/**
+ * `handedOff`: the cards this call put in front of someone waiting at them,
+ * by label. The container ends its turn before its next model call when it
+ * hears one (`packages/agent-runtime/src/handOff.ts`). Absent when the call
+ * put up none, or nobody is waiting (a mission run).
+ */
 export type ToolCallOutcome
-  = | { ok: true; output: string; events: AgentEvent[] }
+  = | { ok: true; output: string; events: AgentEvent[]; handedOff?: string[] }
     | { ok: false; status: 401 | 403 | 404 | 500; error: string };
+
+/**
+ * The cards a call's events put in front of whoever is waiting at the turn's
+ * cards, judged by the rule `runAgentDeep` arms its guard with
+ * (`agents/handOff.ts`), read off the signed claim.
+ * @param events - What the call emitted.
+ * @param claim - The verified claim.
+ */
+function handedOffBy(events: readonly AgentEvent[], claim: TenantClaim): { handedOff?: string[] } {
+  const cards = cardsEndingTurn(events, whoWaitsAtCards(claim), claim.endUserCards ? { getAction } : undefined);
+  return cards.length > 0 ? { handedOff: cards } : {};
+}
 
 export async function executeToolCall(opts: {
   token: string;
@@ -107,13 +129,13 @@ export async function executeToolCall(opts: {
     // A call that could not run for want of a connection is what agents
     // tried and failed — the same record the in-process loop writes.
     void noteConnectionNeeded({ orgId: claim.orgId, userId: claim.userId, agentSlug: claim.agentSlug }, opts.tool, output);
-    return { ok: true, output, events };
+    return { ok: true, output, events, ...handedOffBy(events, claim) };
   } catch (err) {
     // Tool errors return 200-shaped tool failures upstream (the model
     // should see them and recover); transport-level 500 is reserved for
     // our own bugs. Mirror the in-process behavior: message as output.
     const message = (err as Error).message ?? 'unknown';
     void noteConnectionNeeded({ orgId: claim.orgId, userId: claim.userId, agentSlug: claim.agentSlug }, opts.tool, message);
-    return { ok: true, output: `Tool error: ${message}`, events };
+    return { ok: true, output: `Tool error: ${message}`, events, ...handedOffBy(events, claim) };
   }
 }

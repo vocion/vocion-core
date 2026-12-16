@@ -24,6 +24,7 @@ import { repairActionInput } from '@/libs/actions/repairInput';
 import { restatesLabel } from '@/libs/actions/restatesLabel';
 import { SUGGESTED_DECISIONS } from '@/libs/actions/suggestedDecision';
 import { appBaseUrl } from '@/libs/links';
+import { whoWaitsAtCards } from '../handOff';
 
 /**
  * The record a card is ABOUT, read off its action's input: a record named by
@@ -262,6 +263,24 @@ export function recommendActionTool(ctx: RuntimeContext, opts: { actionIds?: rea
           ...(typeof supersedes === 'number' ? { supersedes } : {}),
         },
       });
+      // Where the card goes, said as the person sees it, and whether the turn
+      // ends at it (`agents/handOff.ts`): a calling app's end user gets a button
+      // under the reply (`services/chat/workspaceTurn.ts`) and any other card of
+      // that turn goes to Review; a person in their own conversation gets a
+      // decision docked above their composer. A turn that ends at the card
+      // stops before the model reads this; the words are for a loop that does
+      // not stop (a container built before the stop), and for every turn that
+      // goes on. Nobody waits at a mission's card: its words are unchanged.
+      const waiting = whoWaitsAtCards(ctx);
+      if (waiting === 'end-user' && action_id && cardRunnableOf(getAction(action_id))) {
+        return `Put "${label}" under your reply as a button the person taps; the app they are using shows it, and tapping it runs it for them. Your turn ends at the card: write nothing after it.`;
+      }
+      if (waiting === 'end-user') {
+        return `"${label}" goes to Review for the workspace's people to decide; the person you are talking to gets no button for it. Say so in one line.`;
+      }
+      if (waiting === 'person') {
+        return `Put "${label}" in front of the person as a decision — docked above their composer, Approve running it as them. Your turn ends at the card: write nothing after it; their answer comes back to you as a typed decision event. Do NOT also paste the full draft as text — the decision carries it.`;
+      }
       return `Put "${label}" in front of the person as a decision — docked above their composer, Approve running it as them. Your turn ends there; their answer comes back to you as a typed decision event. Do NOT also paste the full draft as text — the decision carries it.`;
     },
     {
