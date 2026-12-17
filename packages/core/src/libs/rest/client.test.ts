@@ -55,6 +55,16 @@ describe('restCall', () => {
     expect(init.headers).toEqual({ 'x-northwind-user-token': 'end-user-1', 'Authorization': 'Bearer secret-token-1', 'Accept': 'application/json' });
   });
 
+  it('sends one extra header when two differ only in case, keyed lowercase', async () => {
+    const f = vi.fn(async () => res(200, {}));
+    vi.stubGlobal('fetch', f);
+    await restCall({ credentials: CREDS, method: 'GET', path: '/x', headers: { 'X-Northwind-User-Token': 'end-user-1', 'x-northwind-user-token': 'end-user-2' } });
+    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    const extras = Object.keys(init.headers as Record<string, string>).filter(name => name.toLowerCase() === 'x-northwind-user-token');
+
+    expect(extras).toEqual(['x-northwind-user-token']);
+  });
+
   it('never quotes a fetch error when an extra header is on the call, since it can contain the header value', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => {
       throw new TypeError('Headers.append: "abc\\ndef-end-user-1" is an invalid header value');

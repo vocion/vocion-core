@@ -200,8 +200,12 @@ export async function restCall(req: {
 }): Promise<RestResult> {
   const url = buildUrl(req.credentials.baseUrl, req.path, req.query);
   // Header names are case-insensitive: an extra `authorization` beside our
-  // `Authorization` would be sent as a second value, so the client's own go first.
-  const extra = Object.entries(req.headers ?? {}).filter(([name]) => !CLIENT_HEADERS.has(name.toLowerCase()));
+  // `Authorization` would be sent as a second value, so the client's own go
+  // first, and the extras are keyed lowercase so two that differ only in case
+  // collapse to one rather than both going out.
+  const extra = Object.entries(req.headers ?? {})
+    .map(([name, value]) => [name.toLowerCase(), value] as const)
+    .filter(([name]) => !CLIENT_HEADERS.has(name));
   const headers: Record<string, string> = {
     ...Object.fromEntries(extra),
     Authorization: `Bearer ${req.credentials.token}`,
