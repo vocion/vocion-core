@@ -351,12 +351,13 @@ export type AgentRequest = {
    */
   endUserCards?: boolean;
   /**
-   * The end user's own token for this turn (`ask_workspace` with
-   * `end_user_token`), sent in the `endUserHeader` of every REST source that
-   * declares one (`tools/restDirect.ts`). A secret: never logged, never
-   * persisted, never shown to the model.
+   * The end user's own tokens for this turn, keyed by source slug
+   * (`ask_workspace` with `end_user_tokens`). A REST source that declares an
+   * `endUserHeader` sends only the token under its own slug
+   * (`tools/restDirect.ts`). Secrets: never logged, never persisted, never
+   * shown to the model.
    */
-  endUserToken?: string;
+  endUserTokens?: Record<string, string>;
   /** Only these domain tools, by name, this turn (a workflow's `agent` step). Absent: the agent's own. */
   toolAllowlist?: string[];
   /** The Project this work is for, or null for none; the call context's when omitted (`connectionScope.ts`). */

@@ -60,7 +60,7 @@ const { db } = await import('@/libs/DB');
 const { eq } = await import('drizzle-orm');
 const { CardCallerSchema } = await import('@/libs/actions/cardRunnable');
 const { registerAction } = await import('@/libs/actions/registry');
-const { actionRunSchema, agentSchema, autonomyPolicySchema, conversationMessageSchema, conversationSchema, projectSchema, tenantAccountSchema, trustRuleSchema } = await import('@/models/Schema');
+const { actionRunSchema, agentSchema, autonomyPolicySchema, conversationMessageSchema, conversationSchema, knowledgeSourceSchema, projectSchema, tenantAccountSchema, trustRuleSchema } = await import('@/models/Schema');
 const { askWorkspace } = await import('@/services/chat/workspaceTurn');
 const { appendMessage, createConversation } = await import('@/services/ConversationService');
 const { REQUEST_NOT_WRITTEN_MESSAGE } = await import('@/services/chat/talkToAPerson');
@@ -197,6 +197,7 @@ beforeEach(async () => {
   await db.delete(conversationMessageSchema);
   await db.delete(conversationSchema);
   await db.delete(agentSchema);
+  await db.delete(knowledgeSourceSchema);
   await db.delete(projectSchema);
   await db.delete(tenantAccountSchema);
   cardActionRuns.length = 0;
@@ -290,31 +291,84 @@ describe('ask_workspace', () => {
     }
   });
 
-  it('hands the end user\'s token to the turn and nowhere else: not the message, not the stored conversation, not the reply', async () => {
-    const TOKEN = 'end-user-token-fixture';
+  /**
+   * Two REST sources that take an end user's token, one that does not, and
+   * one the revenue lead does not hold; the revenue lead holds the first three.
+   */
+  async function seedTokenSources() {
+    const rest = (toolPrefix: string, endUserHeader?: string) => ({ _connector: 'rest', toolPrefix, ...(endUserHeader ? { endUserHeader } : {}), tools: [{ name: 'mine', method: 'GET', path: '/me' }] });
+    await db.insert(knowledgeSourceSchema).values([
+      { orgId: ORG, slug: 'northwind', kind: 'plugin', configJson: rest('northwind', 'x-northwind-user-token') },
+      { orgId: ORG, slug: 'bookings', kind: 'plugin', configJson: rest('bookings', 'x-bookings-user-token') },
+      { orgId: ORG, slug: 'acme-delivery', kind: 'plugin', configJson: rest('delivery') },
+      { orgId: ORG, slug: 'contoso', kind: 'plugin', configJson: rest('contoso', 'x-contoso-user-token') },
+    ]);
+    await db.update(agentSchema).set({ connectorSources: ['northwind', 'bookings', 'acme-delivery'] }).where(eq(agentSchema.slug, 'revenue-lead'));
+  }
+
+  it('hands each end-user token to the turn under its own source, and nowhere else: not the message, not the stored conversation, not the reply', async () => {
+    const TOKENS = { northwind: 'northwind-token-fixture', bookings: 'bookings-token-fixture' };
+    await seedTokenSources();
     scriptedTurn('You have two orders.');
     const { client, server } = await setup();
     try {
-      const out = parse<Reply>(await client.callTool({ name: 'ask_workspace', arguments: { message: 'What are my orders?', agent_slug: 'revenue-lead', end_user_token: TOKEN } }) as ToolResult);
-      const call = runAgentDeep.mock.calls[0]![0] as { endUserToken?: string; message: string };
+      const out = parse<Reply>(await client.callTool({ name: 'ask_workspace', arguments: { message: 'What are my orders?', agent_slug: 'revenue-lead', end_user_tokens: TOKENS } }) as ToolResult);
+      const call = runAgentDeep.mock.calls[0]![0] as { endUserTokens?: Record<string, string>; message: string };
 
-      expect(call.endUserToken).toBe(TOKEN);
-      expect(call.message).not.toContain(TOKEN);
-      expect(JSON.stringify(out)).not.toContain(TOKEN);
+      expect(call.endUserTokens).toEqual(TOKENS);
 
       const msgs = await db.select().from(conversationMessageSchema).where(eq(conversationMessageSchema.conversationId, out.conversationId));
 
       expect(msgs).toHaveLength(2);
-      expect(JSON.stringify(msgs)).not.toContain(TOKEN);
+
+      for (const token of Object.values(TOKENS)) {
+        expect(call.message).not.toContain(token);
+        expect(JSON.stringify(out)).not.toContain(token);
+        expect(JSON.stringify(msgs)).not.toContain(token);
+      }
     } finally {
       await server.close();
     }
   });
 
-  it('refuses an end-user token that is not printable ASCII, since it could not be sent as a header', async () => {
+  it.each([
+    ['a misspelt slug', { northwnd: 'refused-token-fixture' }, 'northwnd'],
+    ['a source with no endUserHeader', { 'acme-delivery': 'refused-token-fixture' }, 'acme-delivery'],
+    ['a source the agent does not hold', { contoso: 'refused-token-fixture' }, 'contoso'],
+  ])('refuses the whole call, before any conversation or turn, for %s', async (_label, tokens, refused) => {
+    await seedTokenSources();
     const { client, server } = await setup();
     try {
-      const res = await client.callTool({ name: 'ask_workspace', arguments: { message: 'What are my orders?', agent_slug: 'revenue-lead', end_user_token: 'abc\ndef' } }) as ToolResult;
+      const res = await client.callTool({ name: 'ask_workspace', arguments: { message: 'What are my orders?', agent_slug: 'revenue-lead', end_user_tokens: { northwind: 'northwind-token-fixture', ...tokens } } }) as ToolResult;
+
+      expect(res.isError).toBe(true);
+      expect(text(res)).toContain('END_USER_TOKEN_SOURCE');
+      expect(text(res)).toContain(`"${refused}"`);
+      expect(text(res)).not.toContain('"northwind"');
+      expect(text(res)).not.toContain('refused-token-fixture');
+      expect(text(res)).not.toContain('northwind-token-fixture');
+      expect(runAgentDeep).not.toHaveBeenCalled();
+      expect(await db.select().from(conversationSchema).where(eq(conversationSchema.orgId, ORG))).toHaveLength(0);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses a source the caller may not read, though the agent holds it', async () => {
+    await seedTokenSources();
+    await db.update(knowledgeSourceSchema).set({ accessPolicy: { visibility: 'restricted', users: ['someone@northwind.example'] } }).where(eq(knowledgeSourceSchema.slug, 'bookings'));
+
+    await expect(askWorkspace({ orgId: ORG, message: 'What are my bookings?', actorId: 'token:t1', agentSlug: 'revenue-lead', endUserTokens: { bookings: 'bookings-token-fixture' } }))
+      .rejects
+      .toMatchObject({ code: 'END_USER_TOKEN_SOURCE', details: { refused: ['bookings'] } });
+    expect(runAgentDeep).not.toHaveBeenCalled();
+  });
+
+  it('refuses an end-user token that is not printable ASCII, since it could not be sent as a header', async () => {
+    await seedTokenSources();
+    const { client, server } = await setup();
+    try {
+      const res = await client.callTool({ name: 'ask_workspace', arguments: { message: 'What are my orders?', agent_slug: 'revenue-lead', end_user_tokens: { northwind: 'abc\ndef' } } }) as ToolResult;
 
       expect(res.isError).toBe(true);
       expect(runAgentDeep).not.toHaveBeenCalled();
@@ -323,11 +377,11 @@ describe('ask_workspace', () => {
     }
   });
 
-  it('passes no end-user token on an assistant turn, even when one is given', async () => {
+  it('passes no end-user tokens on an assistant turn, even when some are given', async () => {
     scriptedTurn('Done.');
-    await askWorkspace({ orgId: ORG, message: 'What are my orders?', actorId: 'token:t1', agentSlug: 'revenue-lead', surface: 'assistant', endUserToken: 'end-user-token-fixture' });
+    await askWorkspace({ orgId: ORG, message: 'What are my orders?', actorId: 'token:t1', agentSlug: 'revenue-lead', surface: 'assistant', endUserTokens: { northwind: 'northwind-token-fixture' } });
 
-    expect(runAgentDeep.mock.calls[0]![0]).not.toHaveProperty('endUserToken');
+    expect(runAgentDeep.mock.calls[0]![0]).not.toHaveProperty('endUserTokens');
   });
 
   it('defaults to the workspace lead when the model is unsure, and says so', async () => {

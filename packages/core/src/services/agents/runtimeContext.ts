@@ -196,12 +196,13 @@ export type RuntimeContextOptions = {
    */
   endUserCards?: boolean;
   /**
-   * The end user's own token for this turn (`ask_workspace` with
-   * `end_user_token`), sent in the `endUserHeader` of every REST source that
-   * declares one (`tools/restDirect.ts`). A secret: never logged, never
-   * persisted, never shown to the model.
+   * The end user's own tokens for this turn, keyed by source slug
+   * (`ask_workspace` with `end_user_tokens`). A REST source that declares an
+   * `endUserHeader` sends only the token under its own slug
+   * (`tools/restDirect.ts`). Secrets: never logged, never persisted, never
+   * shown to the model.
    */
-  endUserToken?: string;
+  endUserTokens?: Record<string, string>;
   /** Where the person is in the app right now, read by the `page_context` tool. */
   pageContext?: RuntimeContext['pageContext'];
   /** The person's message this turn, for gates on the turn's own ask. */
@@ -274,7 +275,7 @@ export function runtimeContextFromScope(
     missionRunId: opts.missionRunId,
     conversationId: opts.conversationId,
     ...(opts.endUserCards ? { endUserCards: true } : {}),
-    ...(opts.endUserToken ? { endUserToken: opts.endUserToken } : {}),
+    ...(opts.endUserTokens ? { endUserTokens: opts.endUserTokens } : {}),
     pageContext: opts.pageContext,
     turnMessage: opts.turnMessage,
     provider: opts.provider,

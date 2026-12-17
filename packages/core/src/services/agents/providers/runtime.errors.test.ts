@@ -137,7 +137,7 @@ describe('AgentCore Memory actor scoping', () => {
   });
 
   it.each([
-    ['endUserToken', { endUserToken: 'end-user-token-fixture' }],
+    ['endUserTokens', { endUserTokens: { northwind: 'end-user-token-fixture' } }],
     ['endUserCards', { endUserCards: true }],
   ])('sends no memory on a turn for a product\'s end user (%s): every end user is the one caller, so facts would cross between them', async (_name, extra) => {
     await seedAgent(ORG_A);

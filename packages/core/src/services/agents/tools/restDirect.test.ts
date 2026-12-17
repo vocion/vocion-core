@@ -270,7 +270,7 @@ describe('a source with an endUserHeader', () => {
   const TOKEN = 'end-user-token-fixture';
 
   async function northwindCtx(endUserToken?: string): Promise<RuntimeContext> {
-    return { ...(await ctxFor(['northwind', 'acme-delivery'])), ...(endUserToken ? { endUserToken } : {}) };
+    return { ...(await ctxFor(['northwind', 'acme-delivery'])), ...(endUserToken ? { endUserTokens: { northwind: endUserToken } } : {}) };
   }
 
   beforeEach(async () => {
@@ -285,6 +285,32 @@ describe('a source with an endUserHeader', () => {
     const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
 
     expect(init.headers).toMatchObject({ 'x-northwind-user-token': TOKEN, 'Authorization': 'Bearer tok-fixture' });
+  });
+
+  it('sends each source only the token named for its own slug, never another source\'s', async () => {
+    await seedSource(ORG, 'bookings', { toolPrefix: 'bookings', endUserHeader: 'x-bookings-user-token', tools: [{ name: 'my_bookings', method: 'GET', path: '/api/me/bookings' }] }, 'Bookings API');
+    const f = vi.fn(async () => res(200, []));
+    vi.stubGlobal('fetch', f);
+    const ctx = { ...(await ctxFor(['northwind', 'bookings'])), endUserTokens: { northwind: TOKEN, bookings: 'bookings-token-fixture' } };
+    const tools = await toolsByName(ctx);
+    await tools.get('northwind_my_orders')!.invoke({});
+    await tools.get('bookings_my_bookings')!.invoke({});
+    const [[, northwind], [, bookings]] = f.mock.calls as unknown as [[string, RequestInit], [string, RequestInit]];
+
+    expect(northwind.headers).toMatchObject({ 'x-northwind-user-token': TOKEN });
+    expect(JSON.stringify(northwind.headers)).not.toContain('bookings-token-fixture');
+    expect(bookings.headers).toMatchObject({ 'x-bookings-user-token': 'bookings-token-fixture' });
+    expect(JSON.stringify(bookings.headers)).not.toContain(TOKEN);
+  });
+
+  it('answers no_end_user_token and calls nothing when the turn has a token only for another source', async () => {
+    const f = vi.fn();
+    vi.stubGlobal('fetch', f);
+    const ctx = { ...(await ctxFor(['northwind', 'acme-delivery'])), endUserTokens: { bookings: 'bookings-token-fixture' } };
+    const out = JSON.parse(await (await toolsByName(ctx)).get('northwind_my_orders')!.invoke({}));
+
+    expect(out).toMatchObject({ ok: false, error: 'no_end_user_token' });
+    expect(f).not.toHaveBeenCalled();
   });
 
   it('answers no_end_user_token and calls nothing when the turn has no token', async () => {

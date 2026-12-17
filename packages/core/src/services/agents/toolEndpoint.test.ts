@@ -233,7 +233,7 @@ describe('executeToolCall — the context a container turn gets back', () => {
       expect(JSON.parse((without as { output: string }).output)).toMatchObject({ ok: false, error: 'no_end_user_token' });
       expect(f).not.toHaveBeenCalled();
 
-      const withToken = await executeToolCall({ token: signClaim({ orgId: ORG_A, agentSlug: 'storefront', endUserToken: 'end-user-token-fixture' }), tool: 'northwind_my_orders', input: {} });
+      const withToken = await executeToolCall({ token: signClaim({ orgId: ORG_A, agentSlug: 'storefront', endUserTokens: { northwind: 'end-user-token-fixture' } }), tool: 'northwind_my_orders', input: {} });
 
       expect(withToken).toMatchObject({ ok: true, output: '[]' });
       expect((f.mock.calls[0] as unknown as [string, RequestInit])[1].headers).toMatchObject({ 'x-northwind-user-token': 'end-user-token-fixture' });

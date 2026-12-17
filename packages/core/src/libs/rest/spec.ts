@@ -177,9 +177,10 @@ export const restConfigSchema = z.object({
   /**
    * The header that carries the end user's own token on every read, for an
    * API that needs to know whose data it serves as well as which app is
-   * calling. The calling app hands the token in per turn (`ask_workspace`'s
-   * `end_user_token`); the source credential still fills `Authorization`.
-   * A turn with no token gets `no_end_user_token` and no call is made. Reads
+   * calling. The calling app hands the token in per turn, under this
+   * source's slug (`ask_workspace`'s `end_user_tokens`); the source
+   * credential still fills `Authorization`. A turn with no token for this
+   * slug gets `no_end_user_token` and no call is made. Reads
    * only: a write runs after review, when no end user's turn is open, so a
    * source that sets this declares no `actions`.
    */
