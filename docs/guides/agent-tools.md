@@ -226,14 +226,29 @@ the agent filed for a person, with ids, statuses and inbox links), `url`, and, o
 for them, `cards`. Pass `agent_slug` to skip the router, `conversation_id` to continue a thread (its
 agent answers, no routing), `title` to name a new one, and `end_user_cards: true` if your app has
 end users who tap buttons (default `false`: every card the agent puts up is filed to Review for a
-person, and the result has no `cards` key). Pass `end_user_token` (at most 4096 characters) with
-your end user's own short-lived token for your API when the agent reads a REST source that sets
-`endUserHeader`; it is sent in that header on every read this turn and never stored or shown to the
-agent, and without it those reads answer `no_end_user_token` ([REST sources](rest.md#reads-for-one-end-user)). A turn longer than `VOCION_CHAT_TURN_LIMIT_MS` (120s) returns what was said so far
+person, and the result has no `cards` key). Pass `end_user_tokens`, keyed by source slug
+(`{ "northwind": "<token>" }`, each token at most 4096 characters, at most 20 sources), with your
+end user's own short-lived token for each of your APIs the agent reads through a REST source that
+sets `endUserHeader`. Each source sends only the token under its own slug, in that header, on every
+read this turn; a source with no token here answers `no_end_user_token` and is not called. Every
+slug must be a REST source with an `endUserHeader` that the answering agent reads, or the whole
+call is refused with `END_USER_TOKEN_SOURCE` before the agent runs. Tokens are never stored or shown
+to the agent ([REST sources](rest.md#reads-for-one-end-user)). A turn longer than `VOCION_CHAT_TURN_LIMIT_MS` (120s) returns what was said so far
 with `truncated: true`; the rest lands in the conversation when the turn finishes. With
 `end_user_cards: true`, `cards` holds the cards put up before the cut; a card the agent puts up
 after it has no reply left to ride on, so it is filed to Review as without cards. `list_agents` is
 the roster the router chooses from — slug, name, `handles`, `initiative`, suggestions, `lead`.
+
+**One conversation per end user.** `conversation_id` is checked only against your workspace, not
+against who is asking, and a continued conversation replays its earlier messages, with what their
+tools read, to the agent. Reuse one id across two of your users and the second sees the first one's
+thread. Start a new conversation for each of your users and keep the id with that user.
+
+**No long-term memory on end-user turns.** A turn that passes `end_user_tokens` or
+`end_user_cards: true` gets no AgentCore Memory, neither recalled nor written: every end user
+reaches core as your one app, so a memory keyed on the caller would carry one person's facts into
+another's turn. If your app already uses `end_user_cards`, its turns stop getting long-term memory
+from this release on; the conversation's own history still replays as before.
 
 ### Running a card an end user tapped
 
