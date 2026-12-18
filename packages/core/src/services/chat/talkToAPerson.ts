@@ -152,6 +152,8 @@ export type TalkToAPersonInput = {
    * end user's history (`services/chat/tapMessage.ts`). Absent, the action's name.
    */
   label?: string;
+  /** The app's own id for this tap, kept on the tap's row for the end user's history (`services/chat/tapMessage.ts`). */
+  externalId?: string;
 };
 
 /** What a Talk to a person tap answers: a card tap's answer without a card. */
@@ -237,7 +239,7 @@ export async function talkToAPerson(input: TalkToAPersonInput, deps: TalkToAPers
     ...failureAnswer(ran, cardRunnableOf(action)?.tapOnly ? TAP_ONLY_FAILURE_WORDING : { failed: TALK_RUN_FAILED_MESSAGE, retryable: TALK_RUN_RETRYABLE_MESSAGE }),
     ...(ran.underway ? { underway: { line: ran.underway.line } } : {}),
   };
-  await recordTapMessage({ orgId, conversationId, label: input.label?.trim() || action.name, actionId: action.id, runId: answer.runId, status: answer.status, outcome: answer.outcome, ...(answer.retryable ? { retryable: true as const } : {}) });
+  await recordTapMessage({ orgId, conversationId, label: input.label?.trim() || action.name, actionId: action.id, runId: answer.runId, status: answer.status, outcome: answer.outcome, ...(answer.retryable ? { retryable: true as const } : {}), ...(input.externalId !== undefined ? { externalId: input.externalId } : {}) });
   return answer;
 }
 

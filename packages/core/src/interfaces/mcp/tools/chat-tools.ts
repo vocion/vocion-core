@@ -47,6 +47,13 @@ import { MAX_END_USER_ID_CHARS } from '@/services/ConversationService';
 import { WorkspacePausedError } from '@/services/workspacePause';
 import { mcpCaller } from './mcpCaller';
 
+/**
+ * A tap's `external_id`: the calling app's own id for the tap, kept on the
+ * tap's message so the end user's history can hand it back (`externalId`).
+ * One schema for both tap tools, so the two read the same way.
+ */
+const TapExternalIdSchema = z.string().trim().min(1).max(MAX_IDEMPOTENCY_KEY_CHARS).optional().describe('Your app\'s own id for this tap, such as the message id your app made when your user tapped. It is kept on the tap\'s message and comes back as `externalId` in your user\'s history (GET /api/v1/conversations/:id/messages), so your app can match the copy it drew while the tap ran. Send the same id when you retry the same tap. It does not decide whether the tap runs: a tap never starts a second run anyway. A tap that made or ran nothing keeps no message, so its id is not kept either.');
+
 /** Longest end-user token `ask_workspace` takes: room for a signed JWT, not for a document. */
 const MAX_END_USER_TOKEN_CHARS = 4096;
 
@@ -94,7 +101,7 @@ export function chatTools(config: McpConfig, identity?: { userId: string; princi
           z.string().min(1).max(200),
           z.string().min(1).max(MAX_END_USER_TOKEN_CHARS).regex(/^[\x21-\x7E]+$/, 'must be printable ASCII with no spaces'),
         ).refine(tokens => Object.keys(tokens).length <= MAX_END_USER_TOKEN_SOURCES, `at most ${MAX_END_USER_TOKEN_SOURCES} sources`).optional().describe('Your end user\'s own short-lived tokens for YOUR APIs, keyed by source slug: { "<source slug>": "<token>" }, each minted for this one message. A REST or MCP source sends only the token under its own slug, in its endUserHeader, on every read this turn, so that API answers for this user only; a source with no token here is refused (no_end_user_token) and nothing is called. Every slug must be a REST or MCP source with an endUserHeader that the agent answering can read, or the whole call is refused (END_USER_TOKEN_SOURCE) before the agent runs. Never stored, logged or shown to the agent. Mint each to outlive the turn by little: they travel in the signed tool claim for the turn.'),
-        idempotency_key: z.string().trim().min(1).max(MAX_IDEMPOTENCY_KEY_CHARS).optional().describe('Your app\'s own id for this one send, such as the message id your app made when the user pressed Send. Send the same key again when you retry the same send (your request failed or timed out), and a new one for every new message. A repeat runs nothing and is not charged: it returns the stored result with replayed: true once the first call has answered (a reply cut at the time limit counts), is refused with ASK_UNDERWAY while the first call is still running (show your user it is still working and send again in a moment), and runs the turn again on the message already saved, without saving it twice, if the first call failed. Sent with a different message, conversation_id, agent_slug, display_text or end_user_id, it is refused with IDEMPOTENCY_KEY_REUSED and nothing runs. Keys are kept per token. With end_user_tokens, also send end_user_id, or the call is refused (VALIDATION_FAILED): a repeat must only ever replay to the same end user. Omit it and every call runs.'),
+        idempotency_key: z.string().trim().min(1).max(MAX_IDEMPOTENCY_KEY_CHARS).optional().describe('Your app\'s own id for this one send, such as the message id your app made when the user pressed Send. Send the same key again when you retry the same send (your request failed or timed out), and a new one for every new message. A repeat runs nothing and is not charged: it returns the stored result with replayed: true once the first call has answered (a reply cut at the time limit counts), is refused with ASK_UNDERWAY while the first call is still running (show your user it is still working and send again in a moment), and runs the turn again on the message already saved, without saving it twice, if the first call failed. Sent with a different message, conversation_id, agent_slug, display_text or end_user_id, it is refused with IDEMPOTENCY_KEY_REUSED and nothing runs. Keys are kept per token. The key is also kept on your user\'s message and comes back as `externalId` in your user\'s history (GET /api/v1/conversations/:id/messages), so your app can match the copy it drew while sending. With end_user_tokens, also send end_user_id, or the call is refused (VALIDATION_FAILED): a repeat must only ever replay to the same end user. Omit it and every call runs.'),
         display_text: z.string().trim().min(1).max(MAX_DISPLAY_TEXT_CHARS).optional().describe('What your user saw in place of message, when you send the agent other words than you showed: a draft card\'s label, say, while message is its draft.prompt. Your user\'s history (GET /api/v1/conversations/:id/messages) shows this text for the message; the agent and the dashboard read message. Omit when they are the same.'),
       },
       handler: async (input) => {
@@ -134,6 +141,7 @@ export function chatTools(config: McpConfig, identity?: { userId: string; princi
         conversation_id: z.number().int().positive().describe('The conversation the card came back in (ask_workspace `conversationId`).'),
         card_id: z.string().min(1).max(100).describe('The card\'s `id` from ask_workspace `cards`.'),
         caller: CardCallerSchema.describe('Who tapped, from your app: { id (your app\'s id for them), name, email (optional: only a real address) }.'),
+        external_id: TapExternalIdSchema,
       },
       handler: input => handleRunWorkspaceCard(input, { orgId: config.orgId, actorId, principal }),
     },
@@ -152,6 +160,7 @@ export function chatTools(config: McpConfig, identity?: { userId: string; princi
         action_id: z.string().min(1).max(200).describe('The action the button runs, such as `zendesk.create_ticket`.'),
         caller: CardCallerSchema.describe('Who tapped, from your app: { id (your app\'s id for them), name, email (optional: only a real address) }.'),
         label: z.string().trim().min(1).max(MAX_DISPLAY_TEXT_CHARS).optional().describe('The button\'s words as your user saw them, such as "Talk to a person". A tap that opens or runs a request is kept in the conversation as a `tap` message with this as its text, so your user\'s history (GET /api/v1/conversations/:id/messages) shows it. Omit and the action\'s name is used.'),
+        external_id: TapExternalIdSchema,
       },
       handler: input => handleTalkToAPerson(input, { orgId: config.orgId, actorId, principal }),
     },
@@ -208,9 +217,9 @@ export const TALK_INTERNAL_ERROR_MESSAGE = 'The request hit an error on the serv
  * @param who.principal - The token's principal; its grants decide whether the action may run.
  */
 async function handleRunWorkspaceCard(input: unknown, who: { orgId: string; actorId: string; principal: Principal }): Promise<unknown> {
-  const { conversation_id, card_id, caller } = input as { conversation_id: number; card_id: string; caller: unknown };
+  const { conversation_id, card_id, caller, external_id } = input as { conversation_id: number; card_id: string; caller: unknown; external_id?: string };
   try {
-    return await runWorkspaceCard({ ...who, conversationId: conversation_id, cardId: card_id, caller });
+    return await runWorkspaceCard({ ...who, conversationId: conversation_id, cardId: card_id, caller, ...(external_id !== undefined ? { externalId: external_id } : {}) });
   } catch (error) {
     if (error instanceof WorkspacePausedError) {
       throw new Error(`${error.code}: ${PAUSED_CARD_TAP_MESSAGE}`);
@@ -235,9 +244,9 @@ async function handleRunWorkspaceCard(input: unknown, who: { orgId: string; acto
  * @param who.principal - The token's principal.
  */
 async function handleTalkToAPerson(input: unknown, who: { orgId: string; actorId: string; principal: Principal }): Promise<unknown> {
-  const { conversation_id, action_id, caller, label } = input as { conversation_id: number; action_id: string; caller: unknown; label?: string };
+  const { conversation_id, action_id, caller, label, external_id } = input as { conversation_id: number; action_id: string; caller: unknown; label?: string; external_id?: string };
   try {
-    return await talkToAPerson({ ...who, conversationId: conversation_id, actionId: action_id, caller, ...(label !== undefined ? { label } : {}) });
+    return await talkToAPerson({ ...who, conversationId: conversation_id, actionId: action_id, caller, ...(label !== undefined ? { label } : {}), ...(external_id !== undefined ? { externalId: external_id } : {}) });
   } catch (error) {
     if (error instanceof WorkspacePausedError) {
       throw new Error(`${error.code}: ${PAUSED_TALK_MESSAGE}`);

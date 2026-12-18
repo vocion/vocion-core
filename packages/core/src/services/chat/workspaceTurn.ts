@@ -583,6 +583,8 @@ async function runWorkspaceTurn(input: AskWorkspaceInput, message: string, deps:
     userId: actorId,
     ...(routing ? { routing } : {}),
     ...(input.displayText !== undefined ? { displayContent: input.displayText.trim() } : {}),
+    // The app's id for this send, so its history can match the copy it drew while sending (`external_id`).
+    ...(keyed ? { externalId: input.idempotencyKey?.trim() } : {}),
   });
   if (keyed && !savedUserMessage) {
     await recordAskProgress(keyed.hold, { conversationId, userMessageId: userMessage.id }, new Date());

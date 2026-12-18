@@ -161,6 +161,13 @@ export type EndUserMessage = {
   /** The cards this turn put up for the end user, as `ask_workspace` returned them; empty for most messages. */
   cards: WorkspaceCard[];
   /**
+   * The calling app's own id for a `user` or `tap` message: the
+   * `ask_workspace` `idempotency_key` that saved it, or the tap's
+   * `external_id`. The app matches the copy it drew while sending by it. Null
+   * when the app sent none, and on the agent's messages.
+   */
+  externalId: string | null;
+  /**
    * On a `tap` row only: what the tap did, as `run_workspace_card` or
    * `talk_to_a_person` answered it. `cardId` is absent for Talk to a person.
    * The app words it; Vocion writes no text for it.
@@ -330,6 +337,7 @@ export async function readEndUserMessages(input: { orgId: string; endUserId: str
       role: conversationMessageSchema.role,
       content: conversationMessageSchema.content,
       displayContent: conversationMessageSchema.displayContent,
+      externalId: conversationMessageSchema.externalId,
       status: conversationMessageSchema.status,
       createdAt: conversationMessageSchema.createdAt,
       runs: conversationMessageSchema.runsJson,
@@ -357,11 +365,12 @@ export async function readEndUserMessages(input: { orgId: string; endUserId: str
  * @param row.role - Who wrote it.
  * @param row.content - Its text.
  * @param row.displayContent - What the end user saw instead, when the app said so.
+ * @param row.externalId - The app's own id for the end user's message, or null.
  * @param row.status - How an agent turn ended.
  * @param row.createdAt - When it was saved.
  * @param row.runs - Its stored runs, where its cards and its tap are.
  */
-function messageViewOf(row: { id: number; role: string; content: string; displayContent: string | null; status: string | null; createdAt: Date; runs: ConversationRun[] | null }): EndUserMessage {
+function messageViewOf(row: { id: number; role: string; content: string; displayContent: string | null; externalId: string | null; status: string | null; createdAt: Date; runs: ConversationRun[] | null }): EndUserMessage {
   const tap = row.role === 'tap' ? tapOf(row.runs ?? []) : null;
   return {
     id: row.id,
@@ -370,6 +379,7 @@ function messageViewOf(row: { id: number; role: string; content: string; display
     status: row.status,
     createdAt: row.createdAt.toISOString(),
     cards: endUserCardsOf(row.runs ?? []),
+    externalId: row.externalId,
     ...(tap ? { tap } : {}),
   };
 }

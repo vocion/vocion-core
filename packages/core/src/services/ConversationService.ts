@@ -466,6 +466,11 @@ export async function appendMessage(opts: {
    * when the calling app sent the model other words than it showed: `ask_workspace` `display_text`.
    */
   displayContent?: string | null;
+  /**
+   * The calling app's own id for an end-user message (`conversation_message.external_id`):
+   * the `ask_workspace` `idempotency_key` on a `user` row, a tap's `external_id` on a `tap` row.
+   */
+  externalId?: string | null;
   runs?: ConversationRun[] | null;
   /** Cited source documents for an assistant turn — persisted so citations survive reload. */
   documents?: Array<{ document_id: string; semantic_identifier: string; link: string; source_type: string; blurb: string; citationIndex?: number; foundBy?: string }> | null;
@@ -513,6 +518,7 @@ export async function appendMessage(opts: {
       role: opts.role,
       content: opts.content,
       displayContent: opts.displayContent ?? null,
+      externalId: opts.externalId ?? null,
       runsJson: opts.runs ?? null,
       documentsJson: opts.documents && opts.documents.length > 0 ? opts.documents : null,
       traceJson: opts.trace && opts.trace.length > 0 ? opts.trace : null,

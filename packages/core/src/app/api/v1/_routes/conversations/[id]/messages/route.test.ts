@@ -61,9 +61,10 @@ async function conversation(orgId: string, endUserId: string | null): Promise<nu
  * @param role - Who wrote it.
  * @param content - Its text.
  * @param runs - Its stored runs.
+ * @param externalId
  */
-async function message(conversationId: number, role: string, content: string, runs: ConversationRun[] | null = null): Promise<number> {
-  const [row] = await db.insert(conversationMessageSchema).values({ conversationId, role, content, status: role === 'assistant' ? 'complete' : null, runsJson: runs } as never).returning({ id: conversationMessageSchema.id });
+async function message(conversationId: number, role: string, content: string, runs: ConversationRun[] | null = null, externalId: string | null = null): Promise<number> {
+  const [row] = await db.insert(conversationMessageSchema).values({ conversationId, role, content, status: role === 'assistant' ? 'complete' : null, runsJson: runs, externalId } as never).returning({ id: conversationMessageSchema.id });
   return row!.id;
 }
 
@@ -99,9 +100,9 @@ describe('GET /api/v1/conversations/:id/messages', () => {
     expect((await read(id, 'endUserId=shopper-1')).status).toBe(200);
   });
 
-  it('returns each message as { id, role, content, status, createdAt, cards }, with the end user\'s card in ask_workspace\'s shape', async () => {
+  it('returns each message as { id, role, content, status, createdAt, cards, externalId }, with the end user\'s card in ask_workspace\'s shape and the app\'s id on the end user\'s message', async () => {
     const id = await conversation(ORG, 'shopper-1');
-    const asked = await message(id, 'user', 'My cart will not charge');
+    const asked = await message(id, 'user', 'My cart will not charge', null, 'send-1');
     const answered = await message(id, 'assistant', 'I can open a ticket for that.', [
       { type: 'text', text: 'I can open a ticket for that.' },
       { type: 'tool', name: 'search_knowledge', input: { query: 'cart' }, output: 'two articles', state: 'done' },
@@ -114,7 +115,7 @@ describe('GET /api/v1/conversations/:id/messages', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       messages: [
-        { id: asked, role: 'user', content: 'My cart will not charge', status: null, createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/), cards: [] },
+        { id: asked, role: 'user', content: 'My cart will not charge', status: null, createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/), cards: [], externalId: 'send-1' },
         {
           id: answered,
           role: 'assistant',
@@ -123,6 +124,7 @@ describe('GET /api/v1/conversations/:id/messages', () => {
           createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
           // The card ask_workspace returned live: no state, confidence or tappedBy, and no card filed to Review.
           cards: [{ id: 'card-1', label: 'Open a ticket', actionId: 'zendesk.create_ticket', actionLabel: 'Open ticket', input: { subject: 'Cart will not charge' }, rationale: 'The person asked for help.' }],
+          externalId: null,
         },
       ],
       cursor: answered,

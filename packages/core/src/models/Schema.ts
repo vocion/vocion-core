@@ -2079,6 +2079,17 @@ export const conversationMessageSchema = pgTable('conversation_message', {
    */
   displayContent: text('display_content'),
   /**
+   * The calling app's own id for this end-user message, so the app can match
+   * the copy it drew while sending to the row it reads back: the
+   * `idempotency_key` of the `ask_workspace` call that saved a `user` row, or
+   * the `external_id` sent with the tap that saved a `tap` row. The end
+   * user's history returns it as `externalId`. Without it an app that drew
+   * the message before the reply came back cannot tell the two apart, and
+   * shows the message twice. NULL on every other row, and when the app sent
+   * none.
+   */
+  externalId: text('external_id'),
+  /**
    * How this message reached its agent, when the workspace chose one rather
    * than the person: the candidates considered, the slug picked and why
    * (`RoutingDecision` in services/agents/router.ts). On the `user` row the

@@ -210,6 +210,8 @@ export type RunWorkspaceCardInput = {
   cardId: string;
   /** The end user, as the calling app knows them. */
   caller: unknown;
+  /** The app's own id for this tap, kept on the tap's row for the end user's history (`services/chat/tapMessage.ts`). */
+  externalId?: string;
 };
 
 /**
@@ -656,7 +658,7 @@ export async function runWorkspaceCard(input: RunWorkspaceCardInput): Promise<Ru
     ...failureAnswer(ran, cardRunnable.tapOnly ? TAP_ONLY_FAILURE_WORDING : CARD_FAILURE_WORDING),
     ...(ran.underway ? { underway: { line: ran.underway.line } } : {}),
   };
-  await recordTapMessage({ orgId, conversationId, label: card.label, actionId: action.id, cardId, runId: answer.runId, status: answer.status, outcome: answer.outcome, ...(answer.retryable ? { retryable: true as const } : {}) });
+  await recordTapMessage({ orgId, conversationId, label: card.label, actionId: action.id, cardId, runId: answer.runId, status: answer.status, outcome: answer.outcome, ...(answer.retryable ? { retryable: true as const } : {}), ...(input.externalId !== undefined ? { externalId: input.externalId } : {}) });
   return answer;
 }
 

@@ -24,7 +24,7 @@ const MessagesQuery = z.object({
  * an email, phone number or name.
  *
  * Answers 200 with `{ messages, cursor }`. Each message is
- * `{ id, role, content, status, createdAt, cards, tap? }`: `role` is `user` (the
+ * `{ id, role, content, status, createdAt, cards, externalId, tap? }`: `role` is `user` (the
  * person), `assistant` (the agent) or `tap` (a button the person tapped that
  * made or ran a run: `content` is its label, `tap` is `{ actionId, cardId?,
  * runId, status, outcome, retryable? }`); a workspace person's answer to a
@@ -36,7 +36,11 @@ const MessagesQuery = z.object({
  * finished, with empty `content`), and null on the person's own messages;
  * `createdAt` is ISO 8601 in UTC; `cards` are the cards that turn put up for the end user, in the
  * shape `ask_workspace` returned them (`{ id, label, actionId, actionLabel?,
- * input, rationale?, draft? }`), empty for most messages. Pass `cursor` as
+ * input, rationale?, draft? }`), empty for most messages. `externalId` is
+ * your app's own id for a `user` or `tap` message (the `ask_workspace`
+ * `idempotency_key`, or the tap's `external_id`), so you can match the copy
+ * you drew while sending; null when you sent none and on every other message.
+ * Pass `cursor` as
  * `after` on the next read to get only newer messages. The cursor never moves
  * past a message still `running`, so a read can repeat a message already seen,
  * with its final text: replace messages by `id`. A bad query parameter answers

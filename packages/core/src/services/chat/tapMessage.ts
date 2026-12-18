@@ -38,6 +38,12 @@ export type TapRecord = {
   status: string;
   outcome: string;
   retryable?: true;
+  /**
+   * The calling app's own id for this tap (`external_id`), kept on the row so
+   * the end user's history can hand it back and the app can match the copy it
+   * drew while the tap ran. Absent when the app sent none.
+   */
+  externalId?: string;
 };
 
 /**
@@ -70,6 +76,7 @@ export async function recordTapMessage(tap: TapRecord): Promise<void> {
       conversationId: tap.conversationId,
       role: 'tap',
       content: tap.label,
+      ...(tap.externalId !== undefined ? { externalId: tap.externalId } : {}),
       runs: [{
         type: 'tap',
         actionId: tap.actionId,

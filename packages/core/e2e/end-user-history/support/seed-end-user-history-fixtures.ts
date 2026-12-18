@@ -80,11 +80,13 @@ async function main(): Promise<void> {
   const unheld = await conversation(orgId, null, 'A member\'s own chat', '2026-12-01 08:04:00');
 
   await db.insert(conversationMessageSchema).values([
-    { conversationId: newest, role: 'user', content: 'My cart will not charge' },
+    // The app's own ids for what the end user sent (`external_id`): the
+    // `idempotency_key` of the ask, and the tap's `external_id`.
+    { conversationId: newest, role: 'user', content: 'My cart will not charge', externalId: 'send-1' },
     { conversationId: newest, role: 'assistant', content: 'I can open a ticket for that.', status: 'complete', runsJson: [{ type: 'text', text: 'I can open a ticket for that.' }, END_USER_CARD, REVIEW_CARD] },
     // The end user tapped the card (`services/chat/tapMessage.ts`), then sent a
     // draft card's prompt that they saw only as its label (`display_text`).
-    { conversationId: newest, role: 'tap', content: 'Open a ticket', runsJson: [{ type: 'tap', actionId: 'zendesk.create_ticket', cardId: 'card-1', runId: 41, status: 'done', outcome: 'created' }] },
+    { conversationId: newest, role: 'tap', content: 'Open a ticket', externalId: 'tap-1', runsJson: [{ type: 'tap', actionId: 'zendesk.create_ticket', cardId: 'card-1', runId: 41, status: 'done', outcome: 'created' }] },
     { conversationId: newest, role: 'user', content: 'Write the ticket from this draft: the cart at the range will not take a card.', displayContent: 'Draft my ticket' },
     { conversationId: anotherEndUsers, role: 'user', content: 'Book Saturday at nine' },
     { conversationId: unheld, role: 'user', content: 'Summarise this week' },

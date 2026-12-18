@@ -2080,3 +2080,71 @@ describe('tap rows', () => {
     }
   });
 });
+
+// The calling app draws the end user's message while it is sending, under its
+// own id, and matches that copy to the row it reads back by `externalId`.
+// Without it the app shows the message twice and keeps offering Try again
+// after a timed-out send has been answered.
+describe('externalId in the end user\'s history', () => {
+  it('hands back the idempotency_key as externalId on the end user\'s message, and null on the agent\'s reply and on an unkeyed message', async () => {
+    scriptedTurn('It ships in 3 days.');
+    const { client, server } = await setup();
+    try {
+      const keyed = parse<Reply>(await askRaw(client, { message: 'When does it ship?', idempotency_key: ' send-1 ', end_user_id: 'shopper-1' }));
+      const plain = parse<Reply>(await askRaw(client, { message: 'Where is my order?', end_user_id: 'shopper-1' }));
+      const keyedRead = await readEndUserMessages({ orgId: ORG, endUserId: 'shopper-1', conversationId: keyed.conversationId });
+      const plainRead = await readEndUserMessages({ orgId: ORG, endUserId: 'shopper-1', conversationId: plain.conversationId });
+
+      expect(keyedRead!.messages.find(m => m.role === 'user')!.externalId).toBe('send-1');
+      expect(keyedRead!.messages.find(m => m.role === 'assistant')!.externalId).toBeNull();
+      expect(plainRead!.messages.find(m => m.role === 'user')!.externalId).toBeNull();
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('keeps the key on the one user row when a failed keyed send is sent again', async () => {
+    runAgentDeep.mockRejectedValueOnce(new Error('model down'));
+    const { client, server } = await setup();
+    try {
+      await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1', end_user_id: 'shopper-1' });
+      scriptedTurn('Your order ships Friday.');
+      const rerun = parse<Reply>(await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1', end_user_id: 'shopper-1' }));
+      const read = await readEndUserMessages({ orgId: ORG, endUserId: 'shopper-1', conversationId: rerun.conversationId });
+
+      expect(read!.messages.filter(m => m.role === 'user').map(m => m.externalId)).toEqual(['send-1']);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('hands back a card tap\'s external_id on its tap row in the end user\'s history', async () => {
+    scriptedCardTurn(completeInput);
+    const { client, server } = await setup();
+    try {
+      const asked = await askForCardAsTapper(client);
+      await client.callTool({ name: 'run_workspace_card', arguments: { conversation_id: asked.conversationId, card_id: asked.cards[0]!.id, caller: tapper, external_id: 'tap-1' } });
+      const read = await readEndUserMessages({ orgId: ORG, endUserId: tapper.id, conversationId: asked.conversationId });
+
+      expect(read!.messages.find(m => m.role === 'tap')!.externalId).toBe('tap-1');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('keeps a Talk to a person tap\'s external_id on its tap row, and null when the app sent none', async () => {
+    const withId = await conversationWith('My order arrived damaged.');
+    const withoutId = await conversationWith('My order never came.');
+    scriptWriter(completeInput);
+    const { client, server } = await setup();
+    try {
+      await client.callTool({ name: 'talk_to_a_person', arguments: { conversation_id: withId, action_id: CARD_ACTION_ID, caller: tapper, label: 'Talk to a person', external_id: 'handoff-1' } });
+      await client.callTool({ name: 'talk_to_a_person', arguments: { conversation_id: withoutId, action_id: CARD_ACTION_ID, caller: tapper, label: 'Talk to a person' } });
+
+      expect((await tapRowsOf(withId)).map(row => row.externalId)).toEqual(['handoff-1']);
+      expect((await tapRowsOf(withoutId)).map(row => row.externalId)).toEqual([null]);
+    } finally {
+      await server.close();
+    }
+  }, 20_000);
+});
