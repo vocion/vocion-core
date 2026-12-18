@@ -25,7 +25,9 @@ import * as route_chat_announcements from '../_routes/chat-announcements/route';
 import * as route_chat_bindings__$id from '../_routes/chat-bindings/[id]/route';
 import * as route_chat_bindings from '../_routes/chat-bindings/route';
 import * as route_codes__$code from '../_routes/codes/[code]/route';
+import * as route_conversations__$id__messages from '../_routes/conversations/[id]/messages/route';
 import * as route_conversations__$id__records from '../_routes/conversations/[id]/records/route';
+import * as route_conversations from '../_routes/conversations/route';
 import * as route_crm from '../_routes/crm/route';
 import * as route_evals__$slug__model_upgrade_test from '../_routes/evals/[slug]/model-upgrade-test/route';
 import * as route_evals__$slug__refresh from '../_routes/evals/[slug]/refresh/route';
@@ -139,7 +141,9 @@ export const V1_ROUTES: readonly V1Route[] = [
   { segments: ['chat-bindings', '[id]'], handlers: route_chat_bindings__$id },
   { segments: ['chat-bindings'], handlers: route_chat_bindings },
   { segments: ['codes', '[code]'], handlers: route_codes__$code },
+  { segments: ['conversations', '[id]', 'messages'], handlers: route_conversations__$id__messages },
   { segments: ['conversations', '[id]', 'records'], handlers: route_conversations__$id__records },
+  { segments: ['conversations'], handlers: route_conversations },
   { segments: ['crm'], handlers: route_crm },
   { segments: ['evals', '[slug]', 'model-upgrade-test'], handlers: route_evals__$slug__model_upgrade_test },
   { segments: ['evals', '[slug]', 'refresh'], handlers: route_evals__$slug__refresh },

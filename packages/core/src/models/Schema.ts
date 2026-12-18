@@ -1967,6 +1967,21 @@ export const conversationSchema = pgTable(
      */
     parentConversationId: integer('parent_conversation_id').references((): AnyPgColumn => conversationSchema.id, { onDelete: 'set null' }),
     /**
+     * The calling app's own id for the end user this conversation belongs to
+     * (migration 0242), from `ask_workspace`'s `end_user_id`: for example a
+     * shopper's id in Northwind's mobile app. Set when the conversation is opened,
+     * or by the first ask that names one on a conversation that had none, and
+     * never changed after that. From then on an ask must name the same id,
+     * and a card tap or a Talk to a person tap must come from a caller with
+     * that id, or the conversation answers as not found
+     * (`claimConversationForEndUser`, `conversationAllowsCaller`). NULL for a
+     * member's chat and for any caller that names no end user. Anything that
+     * looks conversations up by it filters on `orgId` and this id only, never
+     * on `createdBy` (the app's token): the token will be replaced, and the end
+     * user's history must outlive it (`services/chat/endUserHistory.ts`).
+     */
+    endUserId: text('end_user_id'),
+    /**
      * Where the conversation STARTED: the page context of its first turn
      * (path, title, the record the page was about, the highlighted passage).
      * Set once; later turns carry their own context on the wire only. Null
@@ -2029,6 +2044,10 @@ export const conversationSchema = pgTable(
     // together.
     index('conversation_org_agent_updated_idx').on(table.orgId, table.agentSlug, table.updatedAt),
     index('conversation_org_scope_idx').on(table.orgId, table.scopeRef, table.updatedAt),
+    // One end user's conversations, newest first, keyset on (updated_at, id)
+    // (`services/chat/endUserHistory.ts`). Built CONCURRENTLY in
+    // migrations/concurrent/0242 — declared here for the ORM.
+    index('conversation_org_end_user_updated_idx').on(table.orgId, table.endUserId, table.updatedAt, table.id),
   ],
 );
 
@@ -2038,13 +2057,38 @@ export const conversationMessageSchema = pgTable('conversation_message', {
     .notNull()
     .references(() => conversationSchema.id, { onDelete: 'cascade' }),
   /**
-   * 'user' | 'assistant' | 'decision'. A `decision` row is a person's answer
+   * 'user' | 'assistant' | 'decision' | 'tap'. A `decision` row is a person's answer
    * to a Decision given on its card — keys or a click, nothing typed — so it
    * is never drawn as their words (`runs_json` carries the typed answer).
+   * A `tap` row is an end user's tap on a button the calling app showed
+   * (`run_workspace_card`, `talk_to_a_person`): `content` is the button's
+   * label and `runs_json` holds one `tap` entry with what the tap did. It is
+   * never replayed to the model (`toHistoryTurns` skips it): the card's own
+   * state already tells the model what happened (`services/chat/historyTools.ts`).
    */
   role: text('role').notNull(),
   /** Rendered text content the agent sees on history replay. */
   content: text('content').notNull().default(''),
+  /**
+   * What the end user saw in place of `content`, when the calling app sent
+   * other words to the model than it showed (`ask_workspace` `display_text`):
+   * a draft card's label, say, while `content` holds the card's
+   * `draft.prompt`. The end user's history (`services/chat/endUserHistory.ts`)
+   * shows this; the model and the dashboard read `content`. NULL when the two
+   * are the same.
+   */
+  displayContent: text('display_content'),
+  /**
+   * The calling app's own id for this end-user message, so the app can match
+   * the copy it drew while sending to the row it reads back: the
+   * `idempotency_key` of the `ask_workspace` call that saved a `user` row, or
+   * the `external_id` sent with the tap that saved a `tap` row. The end
+   * user's history returns it as `externalId`. Without it an app that drew
+   * the message before the reply came back cannot tell the two apart, and
+   * shows the message twice. NULL on every other row, and when the app sent
+   * none.
+   */
+  externalId: text('external_id'),
   /**
    * How this message reached its agent, when the workspace chose one rather
    * than the person: the candidates considered, the slug picked and why
@@ -2078,6 +2122,7 @@ export const conversationMessageSchema = pgTable('conversation_message', {
     | { type: 'tool'; name: string; input?: Record<string, unknown>; output?: string; state?: 'pending' | 'done' | 'error' }
     | { type: 'card'; id?: string; kind?: string; label: string; actionId: string; actionLabel?: string; input?: Record<string, unknown>; runId?: number; state?: string; reason?: string; rationale?: string; ref?: { type: string; id: number }; body?: string; fields?: Array<{ label: string; value: string; href?: string }>; href?: string; hrefLabel?: string; secondaryHref?: string; secondaryHrefLabel?: string; lastAttempt?: { at: string; reason: string; summary: string }; brand?: string; decision?: { action: string; at: string; by?: string; option?: string }; draft?: { prompt: string; missing: string } }
     | { type: 'card_decision'; cardId: string; action: string; runId?: number; label?: string }
+    | { type: 'tap'; actionId: string; cardId?: string; runId: number; status: string; outcome: string; retryable?: boolean }
     | { type: 'decision'; id: number; question: string; state?: string }
     | { type: 'decision_answer'; id: number; question: string; answer: { kind: 'option'; optionIds: string[] } | { kind: 'free_text'; text: string } | { kind: 'skip' }; line: string; via?: string }
     | { type: 'receipt'; receipt: { runId: number; actionId: string; label: string; undoable: boolean; href?: string; status?: 'done' | 'undone' | 'failed'; error?: string; record?: { label: string; href?: string }; created?: boolean; changes?: Array<{ field: string; from?: string | null; to: string }>; outcome?: { text: string; href?: string; linkLabel?: string }; why?: string } }
@@ -2182,7 +2227,79 @@ export const conversationMessageSchema = pgTable('conversation_message', {
   // Full-text search over message content for the rail's history search.
   // Built CONCURRENTLY in migrations/concurrent/0094 — declared here for the ORM.
   index('conversation_message_content_fts_idx').using('gin', sql`to_tsvector('simple', ${table.content})`),
+  // One conversation's messages in id order, either direction, and after a
+  // cursor (`readEndUserMessages`, `listMessages`, every "latest message"
+  // read). Built CONCURRENTLY in migrations/concurrent/0014 — declared here
+  // for the ORM.
+  index('conversation_message_conversation_idx').on(table.conversationId, table.id),
 ]);
+
+/**
+ * ask_request — one `ask_workspace` call sent with an `idempotency_key`, so a
+ * retried send runs the turn once (`services/chat/askRequest.ts`).
+ *
+ * A calling app retries a send when its own request failed or timed out, and
+ * by then the turn may have run, saved the end user's message and been charged.
+ * The key is the app's id for that one send. The first call with it inserts
+ * this row and runs the turn; a repeat reads the row instead: the stored result
+ * when it was answered, a refusal while it is still running, a rerun on the
+ * saved message when it failed.
+ *
+ * Its own table, not a column on `conversation_message`, because the first
+ * message of a conversation has no conversation yet when the row is claimed.
+ * Keyed by `(org_id, actor_id, idempotency_key)`: `actor_id` is the token
+ * (`token:<id>`), so two apps' keys never collide. `fingerprint` is a hash of
+ * what was asked (`askFingerprintOf`) and `end_user_id` who asked, so a key
+ * sent again with a different message, conversation or end user is refused
+ * rather than handed someone else's reply.
+ *
+ * `state` is `running`, `answered` or `failed`. `attempt` counts takeovers: a
+ * failed row, or a running one older than twice the turn limit (the process
+ * died), is taken over by raising it, and every later write names the attempt
+ * it belongs to, so a slow first attempt finishing late cannot overwrite the
+ * second.
+ *
+ * A row is deleted with its conversation. Rows past the retry window are not
+ * swept yet; that is a follow-up.
+ */
+export const askRequestSchema = pgTable(
+  'ask_request',
+  {
+    id: serial('id').primaryKey(),
+    orgId: text('org_id').notNull(),
+    /** Who asked, as the audit trail names them: `token:<id>`. */
+    actorId: text('actor_id').notNull(),
+    /** The calling app's id for this one send (1-200 characters). */
+    idempotencyKey: text('idempotency_key').notNull(),
+    /** The `end_user_id` the ask named, or null. A repeat must name the same one. */
+    endUserId: text('end_user_id'),
+    /** sha256 of the message, conversation, agent and display text (`askFingerprintOf`). */
+    fingerprint: text('fingerprint').notNull(),
+    /** `running`, `answered` or `failed`. */
+    state: text('state').default('running').notNull(),
+    /** Raised by each takeover; writes from an older attempt are ignored. */
+    attempt: integer('attempt').default(1).notNull(),
+    /**
+     * The conversation the turn runs in, once known (made by the turn for a
+     * first message). Deleting the conversation deletes this row too, so the
+     * stored reply goes with it and a repeat of the key runs afresh rather
+     * than replaying a reply nobody can see any more.
+     */
+    conversationId: integer('conversation_id').references(() => conversationSchema.id, { onDelete: 'cascade' }),
+    /** The end user's message row, once saved; a rerun answers it rather than saving it again. */
+    userMessageId: integer('user_message_id'),
+    /** The whole result once answered, returned unchanged to a repeat. */
+    resultJson: jsonb('result_json').$type<import('@/services/chat/workspaceTurn').AskWorkspaceResult>(),
+    createdAt: timestamp('created_at', { mode: 'date' }).defaultNow().notNull(),
+    /** When the state or progress last changed; a `running` row older than twice the turn limit is taken over. */
+    updatedAt: timestamp('updated_at', { mode: 'date' }).defaultNow().notNull(),
+  },
+  table => [
+    uniqueIndex('ask_request_key_uq').on(table.orgId, table.actorId, table.idempotencyKey),
+    // The cascade's lookup when a conversation is deleted.
+    index('ask_request_conversation_idx').on(table.conversationId),
+  ],
+);
 
 /**
  * anchored_comment — the reviewer's notes ON a span of a document, kept

@@ -145,8 +145,11 @@ function writePreferredAutonomy(a: ConversationAutonomy): void {
 /** One persisted conversation row, as the conversations router returns it. */
 type PersistedMessageRow = {
   id?: number;
-  /** `decision`: a person's answer to a Decision given on its card — drawn as a receipt, never as their words. */
-  role: 'user' | 'assistant' | 'decision';
+  /**
+   * `decision`: a person's answer to a Decision given on its card — drawn as a receipt, never as their words.
+   * `tap`: an end user of a calling app tapped a button; `content` is its label — drawn as a small line.
+   */
+  role: 'user' | 'assistant' | 'decision' | 'tap';
   content: string;
   runsJson: unknown;
   documentsJson: unknown;
@@ -227,6 +230,15 @@ function hydrateTranscript(rows: PersistedMessageRow[], nameOf: (slug: string) =
         role: 'user' as const,
         content: '',
         ...(decisionAnswer ? { decisionAnswer } : {}),
+      };
+    }
+    if (row.role === 'tap') {
+      return {
+        ...(typeof row.id === 'number' ? { id: row.id } : {}),
+        ...(savedAt !== undefined ? { createdAt: savedAt } : {}),
+        role: 'user' as const,
+        content: '',
+        tap: { label: row.content },
       };
     }
     return {
@@ -1543,9 +1555,12 @@ export function useChatSession({
           const stash = readStreamStash();
           const last = hydrated[hydrated.length - 1];
           const stashHere = stash && (stash.conversationId === storedId || (stash.conversationId == null && stash.agentSlug === slug));
-          if (stashHere && last?.role === 'user') {
+          // A tap row (an end user's button, drawn on the person's side) is
+          // not a message waiting on a reply: the tap starts no stream.
+          const lastAwaitsReply = last?.role === 'user' && !last.tap;
+          if (stashHere && lastAwaitsReply) {
             void resumeStream(stash);
-          } else if (last?.role === 'user' || last?.status === 'running') {
+          } else if (lastAwaitsReply || last?.status === 'running') {
             // NO HANDLE TO RE-ATTACH TO (another tab, an older stash, a
             // reload while the turn's row still says running): the server is
             // still answering, so wait for its reply to land rather than

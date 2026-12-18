@@ -679,7 +679,7 @@ second desk is a new provider and a source of its kind, not a second action.
 ### The API
 
 All four take a tenant API token or a member's session, with no capability
-beyond that, like `/api/v1/conversations`: the app is trusted to name its own
+beyond that, like `/api/v1/conversations/{id}/records`: the app is trusted to name its own
 end users. The app names the end user (`caller`, or `callerId`), and a chat
 can only be read by the caller who started it.
 

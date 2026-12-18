@@ -10,6 +10,7 @@ import { ChatAgentsProvider } from './ChatAgents';
 import { DecisionAnswerLine } from './decisions/DecisionAnswerLine';
 import { SelectionToolbar } from './SelectionToolbar';
 import { speakersOf } from './speakers';
+import { TapLine } from './TapLine';
 import { UserMessage } from './UserMessage';
 import { useSelectionReply } from './useSelectionReply';
 import { useThreadRecords } from './useThreadRecords';
@@ -221,9 +222,11 @@ export function MessageList({ messages, agentName, ownAgentSlug, streaming = fal
                         {/* An answered Decision IS the person's turn: one bubble,
                           the question small and their answer under it — the
                           typed words too, when they answered in the composer. */}
-                        {msg.decisionAnswer
-                          ? <DecisionAnswerLine answer={msg.decisionAnswer} typed={msg.decisionAnswer.via === 'composer' ? msg.content : null} />
-                          : <UserMessage content={msg.content} attachments={msg.attachments} timestamp={msg.createdAt} locale={locale} />}
+                        {msg.tap
+                          ? <TapLine line={t('tapped', { label: msg.tap.label })} />
+                          : msg.decisionAnswer
+                            ? <DecisionAnswerLine answer={msg.decisionAnswer} typed={msg.decisionAnswer.via === 'composer' ? msg.content : null} />
+                            : <UserMessage content={msg.content} attachments={msg.attachments} timestamp={msg.createdAt} locale={locale} />}
                       </>
                     )
                   : (

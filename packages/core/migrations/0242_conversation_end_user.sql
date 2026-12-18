@@ -1,0 +1,31 @@
+-- 0242 — a conversation can belong to one end user of the calling app (AG-3784).
+--
+-- WHY. An app with end users (Northwind's mobile app, say) talks to Vocion with
+-- one API token for all of them, so the token alone cannot tell one end user's
+-- conversation from another's. `ask_workspace` now takes `end_user_id`, the
+-- app's own id for the person asking. It is kept here when the conversation is
+-- opened, or by the first ask that names one on a conversation that had none,
+-- and every later ask, card tap and Talk to a person tap must come from that
+-- same id. The calling app also lists an end user's conversations by this
+-- column (`GET /api/v1/conversations?endUserId=`).
+--
+-- EXPAND ONLY. A nullable column with no default: adding it rewrites nothing
+-- and takes only a brief lock. The previous release never reads or writes it,
+-- so it runs unchanged against the new schema while containers roll. NULL keeps
+-- the meaning it has today: no end user was named.
+--
+-- NO INDEX HERE. `conversation` already exists, so its index is a concurrent
+-- build: concurrent/0242_conversation_end_user_idx.sql, on (org_id,
+-- end_user_id, updated_at, id) (CONVENTIONS.md, section 1). The listing filters
+-- on the workspace (`org_id`) and `end_user_id` only, never on `created_by`
+-- (the token): the app's token will be replaced, and a listing by token would
+-- hide every end user's history from the new one. So an id is read as unique
+-- within the workspace, and two apps in one workspace must not give the same
+-- id to different people.
+--
+-- REVERSE. Reverting the code alone is safe and loses nothing: the column and
+-- its values stay, unread, and conversations already held answer as they did
+-- before this change, with no end-user check. Drop the column with
+-- `ALTER TABLE "conversation" DROP COLUMN IF EXISTS "end_user_id";` only after
+-- the code that reads it is gone.
+ALTER TABLE "conversation" ADD COLUMN IF NOT EXISTS "end_user_id" text;

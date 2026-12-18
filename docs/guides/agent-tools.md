@@ -226,7 +226,21 @@ the agent filed for a person, with ids, statuses and inbox links), `url`, and, o
 for them, `cards`. Pass `agent_slug` to skip the router, `conversation_id` to continue a thread (its
 agent answers, no routing), `title` to name a new one, and `end_user_cards: true` if your app has
 end users who tap buttons (default `false`: every card the agent puts up is filed to Review for a
-person, and the result has no `cards` key). Pass `end_user_tokens`, keyed by source slug
+person, and the result has no `cards` key). An app with end users also sends `end_user_id`, its own
+id for the person asking, taken from its backend's session and never from the browser (see
+[one conversation per end user](#one-conversation-per-end-user)). Send `idempotency_key`, your own id
+for the send (1-200 characters), so a send you retry runs once: send the same key again when your
+request failed or timed out, and a new one for every new message. A repeat runs nothing and is not
+charged. It returns the stored result with `replayed: true` once the first call has answered (a
+reply cut at the time limit counts), is refused with `ASK_UNDERWAY` while the first call is still
+running, and runs the turn again on the message already saved, without saving it twice, if the first
+call failed. The same key with a different message, `conversation_id`, `agent_slug`, `display_text`
+or `end_user_id` is refused with `IDEMPOTENCY_KEY_REUSED`. Keys are kept per token. A keyed ask that
+sends `end_user_tokens` must also send `end_user_id` (else `VALIDATION_FAILED`), so a stored reply is
+only ever replayed to the end user it was written for. When you send the
+agent other words than your user saw, such as a draft card's `draft.prompt` after a tap on its
+label, send what they saw as `display_text` (at most 200 characters): their history shows it, and
+the agent and the dashboard read `message`. Pass `end_user_tokens`, keyed by source slug
 (`{ "northwind": "<token>" }`, each token at most 4096 characters, at most 20 sources), with your
 end user's own short-lived token for each of your APIs the agent reads through a REST or MCP source
 that sets `endUserHeader`. Each source sends only the token under its own slug, in that header, on
@@ -277,6 +291,59 @@ gates and the audit row all apply.
 
 A card is bound to the `caller.id` of its first tap, whatever that tap came to: a tap by a different
 `caller.id` is refused with `CARD_NOT_AVAILABLE`, so each end user needs their own conversation.
+
+#### One conversation per end user
+
+One API token usually speaks for every end user of an app, so the token alone cannot keep one end
+user out of another's conversation. `end_user_id` on `ask_workspace` does. It is stored on the
+conversation (`conversation.end_user_id`) when the ask opens it, and an ask that names it on an
+existing conversation no end user holds yet claims that conversation, in one conditional write, so
+two end users racing for it cannot both get it. From then on the conversation answers
+`CONVERSATION_NOT_FOUND`, exactly as a conversation that does not exist, to:
+
+- an ask with a different `end_user_id`, or with none;
+- a `run_workspace_card` or `talk_to_a_person` tap whose `caller.id` is not that `end_user_id`.
+
+Send the same id as `end_user_id` and as `caller.id`. A conversation no end user holds works as it
+always has.
+
+Deploy the Vocion version that knows `end_user_id` before your app starts sending it. An older
+server drops the key without an error, because the MCP server strips input a tool does not
+declare, so the ask succeeds and the conversation is not held to anyone. Every refusal of a held
+conversation is logged on the server with the workspace and conversation ids (never the end user's id), since the caller
+sees only `CONVERSATION_NOT_FOUND`.
+
+To show a person their past chats, read them back over REST with the same token. Both routes take
+`endUserId` (the id you send as `end_user_id`, required, trimmed, at most 200 characters) and need
+the `read_conversations` capability, which every token's role holds. `endUserId` travels in the
+URL, where request logs keep it, so make it your app's opaque id for the person, never an email,
+phone number or name.
+
+- `GET /api/v1/conversations?endUserId=&before=&limit=` lists that end user's conversations in the
+  workspace as `{ conversations: [{ id, title, messageCount, createdAt, updatedAt }], nextCursor }`,
+  most recently changed first (`updatedAt`, then `id`). `updatedAt` moves on any change to the
+  conversation (a message, a title, an end user claiming it, being marked ended). Pass `nextCursor`
+  as `before` for the next page; it is null on the last. `limit` defaults to 20, at most 50.
+- `GET /api/v1/conversations/:id/messages?endUserId=&after=&limit=` reads one conversation's
+  messages oldest first, as `{ messages: [{ id, role, content, status, createdAt, cards, tap? }], cursor }`.
+  `role` is `user`, `assistant` or `tap`: a workspace person's answer to a Decision the agent filed is
+  written for the agent and is left out. A `user` message's `content` is the `display_text` you sent
+  with it, when you sent one. A `tap` message is a button your user tapped that made or ran a run
+  (a `run_workspace_card` tap, or a `talk_to_a_person` tap): `content` is the button's label, and
+  `tap` is `{ actionId, cardId?, runId, status, outcome, retryable? }`, read as the tap's own answer
+  was. Vocion writes no words for it: your app words it, as it did when the tap answered. A repeat
+  tap that ran nothing new (`already_decided`, `already_underway`, `refreshed` while still `pending`)
+  adds no message, and neither does a refusal. A `failed` turn comes back with empty `content`, since
+  what is stored there is the internal reason it failed. `cards` are the cards that turn put up for
+  the end user, in the shape `ask_workspace` returned them. Pass `cursor` as `after` for newer
+  messages; it waits before a turn still `running`, so replace messages by `id`. `limit` defaults
+  to 100, at most 200. A conversation that is missing, in another workspace, held by no end user or
+  by another one answers the same 404 `CONVERSATION_NOT_FOUND`. Reading never claims a
+  conversation.
+
+The list is by workspace and `endUserId` only, not by token, so an end user's history survives a
+new token. The id is read as unique within the workspace: two apps sharing a workspace must not give
+the same id to different people.
 
 **A tap is not a workspace person's approval, unless the action says it is.** An action that opts in with
 `cardRunnable.tapIsApproval` (`zendesk.create_ticket` and `third_party_live_chat.start`, where the tap is the end user asking for exactly that) runs at once at
@@ -414,6 +481,10 @@ conversation take one lock, so two quick taps never pay for two writes: a tap th
 5 seconds for an earlier one returns outcome `already_underway` with its `underway.line`. That tap made
 no run, so `runId` is 0 and `status` reads `pending` even though nothing may have been opened yet:
 branch on `outcome` before `status`, show the line, and a tap a moment later gets the result.
+
+Pass `label`, the button's words as your user saw them (at most 200 characters): a tap that opens or
+runs a request is kept in the conversation as a `tap` message with that text (the action's name when
+you leave it out), so your user's history shows it.
 
 It returns `{ conversationId, actionId, runId, status, outcome, result, error?, retryable?, underway? }`,
 read exactly as `run_workspace_card`'s answer. Refusals carry a typed code and nothing ran:

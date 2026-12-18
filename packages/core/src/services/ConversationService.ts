@@ -65,6 +65,13 @@ export type ConversationRun
      */
     | { type: 'card'; id?: string; kind?: string; label: string; actionId: string; actionLabel?: string; input?: Record<string, unknown>; runId?: number; state?: string; reason?: string; rationale?: string; ref?: { type: string; id: number }; body?: string; fields?: Array<{ label: string; value: string; href?: string }>; href?: string; hrefLabel?: string; secondaryHref?: string; secondaryHrefLabel?: string; lastAttempt?: { at: string; reason: string; summary: string }; brand?: string; decision?: { action: string; at: string; by?: string; option?: string }; draft?: { prompt: string; missing: string }; endUser?: true; confidence?: number; tappedBy?: string }
     | { type: 'card_decision'; cardId: string; action: string; runId?: number; label?: string }
+    /**
+     * What an end user's tap did, on a `tap` row (`services/chat/tapMessage.ts`):
+     * the action, the card when there was one, the run it made or ran, the
+     * run's status, and how the tap went (`created` or `refreshed`).
+     * `retryable` is the run's own word on whether a failed one may be tapped again.
+     */
+    | { type: 'tap'; actionId: string; cardId?: string; runId: number; status: string; outcome: string; retryable?: boolean }
     /** A Decision this turn put in front of the person (`libs/decisions/decision.ts`), by id. */
     | { type: 'decision'; id: number; question: string; state?: string }
     /**
@@ -125,6 +132,8 @@ export async function createConversation(opts: {
   surface?: string;
   /** The conversation a person's assistant asked this one from (`ask_workspace`). */
   parentConversationId?: number;
+  /** The calling app's id for the end user it belongs to (`ask_workspace`'s `end_user_id`). */
+  endUserId?: string;
 }) {
   const title = (opts.initialTitle ?? DEFAULT_TITLE).trim() || DEFAULT_TITLE;
   const [row] = await db
@@ -139,6 +148,7 @@ export async function createConversation(opts: {
       contextJson: opts.context ?? null,
       ...(opts.surface ? { surface: opts.surface } : {}),
       ...(opts.parentConversationId !== undefined ? { parentConversationId: opts.parentConversationId } : {}),
+      ...(opts.endUserId !== undefined ? { endUserId: opts.endUserId } : {}),
     })
     .returning();
   if (opts.createdBy) {
@@ -268,6 +278,75 @@ export async function getConversation(opts: { orgId: string; id: number; viewerI
 }
 
 /**
+ * The longest end user id a calling app may send, the same 200 characters a
+ * tap's `caller.id` may have (`CardCallerSchema`), since the app sends one id
+ * as both. `ask_workspace`'s `end_user_id` and the end-user history routes
+ * (`GET /api/v1/conversations?endUserId=`) read it, so those two cannot drift;
+ * `CardCallerSchema` writes its own 200, so change it with this.
+ */
+export const MAX_END_USER_ID_CHARS = 200;
+
+/**
+ * Hold a conversation to one end user of the calling app, the person
+ * `ask_workspace`'s `end_user_id` names (`conversation.end_user_id`). The first
+ * id named on a conversation is kept, and every later one must match it. Taps
+ * read the same column through {@link conversationAllowsCaller}.
+ *
+ * The claim is one conditional update (`end_user_id IS NULL`), never a read
+ * followed by a write: two first asks with different ids racing on the same
+ * unclaimed conversation cannot both win, and the one that loses reads the
+ * winner's id back and is refused.
+ * @param opts - The claim.
+ * @param opts.orgId - The workspace the conversation must be in.
+ * @param opts.id - The conversation.
+ * @param opts.endUserId - The calling app's id for the end user asking now.
+ * @returns True when the conversation belongs to this end user (now, or
+ *   already). False when it belongs to another end user or is not in this
+ *   workspace; callers answer that as not found.
+ */
+export async function claimConversationForEndUser(opts: { orgId: string; id: number; endUserId: string }): Promise<boolean> {
+  const claimed = await db
+    .update(conversationSchema)
+    .set({ endUserId: opts.endUserId })
+    .where(and(
+      eq(conversationSchema.orgId, opts.orgId),
+      eq(conversationSchema.id, opts.id),
+      isNull(conversationSchema.endUserId),
+    ))
+    .returning({ id: conversationSchema.id });
+  if (claimed.length > 0) {
+    return true;
+  }
+  const [held] = await db
+    .select({ endUserId: conversationSchema.endUserId })
+    .from(conversationSchema)
+    .where(and(eq(conversationSchema.orgId, opts.orgId), eq(conversationSchema.id, opts.id)));
+  return held?.endUserId === opts.endUserId;
+}
+
+/**
+ * Whether a tap by this caller may act on the conversation. A conversation
+ * held to an end user (`end_user_id`) answers only to that end user's id; one
+ * no end user holds is left as it always was, open to any caller of the token
+ * that may reach it. A tap never claims a conversation: only an ask does
+ * ({@link claimConversationForEndUser}).
+ *
+ * The caller arrives unchecked (its own rules run later, as CALLER_INVALID),
+ * so its id is read here the way `CardCallerSchema` reads it, trimmed. A held
+ * conversation refuses a caller with no readable id: it cannot be the holder.
+ * @param conversation - The conversation as read.
+ * @param conversation.endUserId - Who holds it, or null.
+ * @param caller - The tapping caller, `{ id, name, email? }` from the calling app.
+ */
+export function conversationAllowsCaller(conversation: { endUserId: string | null }, caller: unknown): boolean {
+  if (conversation.endUserId === null) {
+    return true;
+  }
+  const id = caller !== null && typeof caller === 'object' && 'id' in caller ? caller.id : undefined;
+  return typeof id === 'string' && id.trim() === conversation.endUserId;
+}
+
+/**
  * The agent a thread is with: whoever wrote its last reply (so a turn another
  * agent answered — a hand-off — moves the thread), else the agent the thread
  * was opened with. Null while the thread has no reply yet: its first turn is
@@ -363,7 +442,7 @@ export async function listMessages(opts: { orgId: string; conversationId: number
  * @param role - Who the message is from; only an assistant turn takes a status.
  * @returns The status to write into the column.
  */
-function storableStatus(status: TurnStatus | null | undefined, role: 'user' | 'assistant' | 'decision'): TurnStatus | null {
+function storableStatus(status: TurnStatus | null | undefined, role: 'user' | 'assistant' | 'decision' | 'tap'): TurnStatus | null {
   if (role !== 'assistant') {
     return null;
   }
@@ -380,8 +459,18 @@ function storableStatus(status: TurnStatus | null | undefined, role: 'user' | 'a
 export async function appendMessage(opts: {
   orgId: string;
   conversationId: number;
-  role: 'user' | 'assistant' | 'decision';
+  role: 'user' | 'assistant' | 'decision' | 'tap';
   content: string;
+  /**
+   * What the end user saw in place of `content` (`conversation_message.display_content`),
+   * when the calling app sent the model other words than it showed: `ask_workspace` `display_text`.
+   */
+  displayContent?: string | null;
+  /**
+   * The calling app's own id for an end-user message (`conversation_message.external_id`):
+   * the `ask_workspace` `idempotency_key` on a `user` row, a tap's `external_id` on a `tap` row.
+   */
+  externalId?: string | null;
   runs?: ConversationRun[] | null;
   /** Cited source documents for an assistant turn — persisted so citations survive reload. */
   documents?: Array<{ document_id: string; semantic_identifier: string; link: string; source_type: string; blurb: string; citationIndex?: number; foundBy?: string }> | null;
@@ -418,7 +507,8 @@ export async function appendMessage(opts: {
     && opts.role === 'user'
     && conv.titleSource === 'auto'
     && (conv.title === DEFAULT_TITLE || conv.title === '');
-  const derivedTitle = isFirstUser ? firstMessageTitle(opts.content) : conv.title;
+  // Named from what the person saw: a calling app's end user never saw a hidden prompt (`displayContent`).
+  const derivedTitle = isFirstUser ? firstMessageTitle(opts.displayContent ?? opts.content) : conv.title;
   const cost = opts.role === 'assistant' && opts.cost ? opts.cost : null;
 
   const [msg] = await db
@@ -427,6 +517,8 @@ export async function appendMessage(opts: {
       conversationId: opts.conversationId,
       role: opts.role,
       content: opts.content,
+      displayContent: opts.displayContent ?? null,
+      externalId: opts.externalId ?? null,
       runsJson: opts.runs ?? null,
       documentsJson: opts.documents && opts.documents.length > 0 ? opts.documents : null,
       traceJson: opts.trace && opts.trace.length > 0 ? opts.trace : null,

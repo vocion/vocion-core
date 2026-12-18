@@ -60,10 +60,13 @@ const { db } = await import('@/libs/DB');
 const { eq } = await import('drizzle-orm');
 const { CardCallerSchema } = await import('@/libs/actions/cardRunnable');
 const { registerAction } = await import('@/libs/actions/registry');
-const { actionRunSchema, agentSchema, autonomyPolicySchema, conversationMessageSchema, conversationSchema, knowledgeSourceSchema, projectSchema, tenantAccountSchema, trustRuleSchema } = await import('@/models/Schema');
+const { actionRunSchema, agentSchema, askRequestSchema, autonomyPolicySchema, conversationMessageSchema, conversationSchema, knowledgeSourceSchema, projectSchema, tenantAccountSchema, trustRuleSchema } = await import('@/models/Schema');
 const { askWorkspace } = await import('@/services/chat/workspaceTurn');
-const { appendMessage, createConversation } = await import('@/services/ConversationService');
+const { askFingerprintOf } = await import('@/services/chat/askRequest');
+const { readEndUserMessages } = await import('@/services/chat/endUserHistory');
+const { appendMessage, claimConversationForEndUser, conversationAllowsCaller, createConversation } = await import('@/services/ConversationService');
 const { REQUEST_NOT_WRITTEN_MESSAGE } = await import('@/services/chat/talkToAPerson');
+const { withAdvisoryLock } = await import('@/libs/advisoryLock');
 const { buildServer } = await import('../server');
 const { CARD_INTERNAL_ERROR_MESSAGE, PAUSED_TALK_MESSAGE, TALK_INTERNAL_ERROR_MESSAGE } = await import('./chat-tools');
 const { logger } = await import('@/libs/Logger');
@@ -86,6 +89,28 @@ const cardActionRuns: Array<{ input: unknown; caller: unknown }> = [];
 const CARD_ACTION_ID = 'test.card_ticket';
 const OWNS_KEY_ACTION_ID = 'test.card_owns_key';
 const TAP_ONLY_ACTION_ID = 'test.card_tap_only';
+const FLAKY_ACTION_ID = 'test.card_flaky';
+
+/** The error the test-only flaky action throws next; null lets it succeed. */
+const flakyFailure: { message: string | null } = { message: null };
+
+// A tap is its approval, so it runs at once; only a failure whose text says "busy" is safe to repeat.
+registerAction({
+  id: FLAKY_ACTION_ID,
+  name: 'Test flaky ticket',
+  description: 'A test-only action that fails on demand, in a way safe to repeat or not.',
+  inputSchema: z.object({ topic: z.string().min(1), summary: z.string().min(1) }),
+  grant: 'test_card',
+  external: false,
+  cardRunnable: { callerSchema: CardCallerSchema, tapIsApproval: true },
+  retryableFailure: error => error.includes('busy'),
+  execute: async () => {
+    if (flakyFailure.message) {
+      throw new Error(flakyFailure.message);
+    }
+    return { ok: true };
+  },
+});
 
 // Runs only for the end user who tapped it, like `third_party_live_chat.start`.
 registerAction({
@@ -192,6 +217,7 @@ beforeEach(async () => {
   readRoute.mockReset();
   readRoute.mockRejectedValue(new Error('no model in this test'));
   await db.delete(actionRunSchema);
+  await db.delete(askRequestSchema);
   await db.delete(autonomyPolicySchema);
   await db.delete(trustRuleSchema);
   await db.delete(conversationMessageSchema);
@@ -201,6 +227,7 @@ beforeEach(async () => {
   await db.delete(projectSchema);
   await db.delete(tenantAccountSchema);
   cardActionRuns.length = 0;
+  flakyFailure.message = null;
   await db.insert(tenantAccountSchema).values({ id: 'acct_chat', name: 'Northwind', slug: 'northwind' });
   await db.insert(projectSchema).values({ id: ORG, accountId: 'acct_chat', slug: 'northwind', name: 'Northwind', leadAgentSlug: 'revenue-lead' });
   await db.insert(agentSchema).values([
@@ -1175,4 +1202,949 @@ describe('talk_to_a_person', () => {
       await server.close();
     }
   });
+});
+
+/** A second end user of the same app, who must not reach the first one's conversation. */
+const otherCaller = { id: 'app-user-99', name: 'Sam Ortiz' };
+
+/**
+ * The end user a conversation is held to, as stored.
+ * @param conversationId - The conversation.
+ */
+/** A conversation id no test creates, for the answer a missing conversation gets. */
+const MISSING_CONVERSATION_ID = 999_999;
+
+/**
+ * A tool's answer with every number swapped for N, so a refusal naming one
+ * conversation id compares equal to the same refusal naming another.
+ * @param result - The tool's answer.
+ */
+function withoutNumbers(result: ToolResult): string {
+  return text(result).replace(/\d+/g, 'N');
+}
+
+async function heldBy(conversationId: number): Promise<string | null> {
+  const [row] = await db.select({ endUserId: conversationSchema.endUserId }).from(conversationSchema).where(eq(conversationSchema.id, conversationId));
+  return row?.endUserId ?? null;
+}
+
+describe('ask_workspace end_user_id', () => {
+  it('keeps the end user on a new conversation, trimmed, and continues it only for that same end user', async () => {
+    scriptedTurn('Hello.');
+    const { client, server } = await setup();
+    try {
+      const first = parse<Reply>(await client.callTool({ name: 'ask_workspace', arguments: { message: 'Hi', agent_slug: 'revenue-lead', end_user_id: ' shopper-1 ' } }) as ToolResult);
+
+      expect(await heldBy(first.conversationId)).toBe('shopper-1');
+
+      const same = parse<Reply>(await client.callTool({ name: 'ask_workspace', arguments: { message: 'Again', conversation_id: first.conversationId, end_user_id: 'shopper-1' } }) as ToolResult);
+
+      expect(same.conversationId).toBe(first.conversationId);
+
+      const other = (await client.callTool({ name: 'ask_workspace', arguments: { message: 'Show me', conversation_id: first.conversationId, end_user_id: 'shopper-2' } })) as ToolResult;
+      const unnamed = (await client.callTool({ name: 'ask_workspace', arguments: { message: 'Show me', conversation_id: first.conversationId } })) as ToolResult;
+
+      const missing = (await client.callTool({ name: 'ask_workspace', arguments: { message: 'Show me', conversation_id: MISSING_CONVERSATION_ID, end_user_id: 'shopper-2' } })) as ToolResult;
+
+      expect(text(other)).toMatch(/^CONVERSATION_NOT_FOUND/);
+      // Word for word what a conversation that does not exist answers, so a refusal reveals nothing.
+      expect(withoutNumbers(other)).toBe(withoutNumbers(missing));
+      expect(withoutNumbers(unnamed)).toBe(withoutNumbers(missing));
+      // Neither refusal ran a turn or saved the message.
+      expect(runAgentDeep).toHaveBeenCalledTimes(2);
+
+      const [conv] = await db.select().from(conversationSchema).where(eq(conversationSchema.id, first.conversationId));
+
+      expect(conv).toMatchObject({ messageCount: 4, endUserId: 'shopper-1' });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('gives a conversation no end user holds to the first end user who asks on it, and refuses the next one', async () => {
+    scriptedTurn('Hello.');
+    const { client, server } = await setup();
+    try {
+      const opened = parse<Reply>(await client.callTool({ name: 'ask_workspace', arguments: { message: 'Hi', agent_slug: 'revenue-lead' } }) as ToolResult);
+
+      expect(await heldBy(opened.conversationId)).toBeNull();
+
+      parse<Reply>(await client.callTool({ name: 'ask_workspace', arguments: { message: 'Mine now', conversation_id: opened.conversationId, end_user_id: 'shopper-1' } }) as ToolResult);
+
+      expect(await heldBy(opened.conversationId)).toBe('shopper-1');
+
+      const second = (await client.callTool({ name: 'ask_workspace', arguments: { message: 'No, mine', conversation_id: opened.conversationId, end_user_id: 'shopper-2' } })) as ToolResult;
+
+      expect(text(second)).toMatch(/^CONVERSATION_NOT_FOUND/);
+      expect(await heldBy(opened.conversationId)).toBe('shopper-1');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('lets only one of two end users claiming the same conversation at once have it', async () => {
+    const conversation = await createConversation({ orgId: ORG, agentSlug: 'revenue-lead', createdBy: 'token:t1', surface: 'mcp' });
+
+    const claims = await Promise.all([
+      claimConversationForEndUser({ orgId: ORG, id: conversation.id, endUserId: 'shopper-1' }),
+      claimConversationForEndUser({ orgId: ORG, id: conversation.id, endUserId: 'shopper-2' }),
+    ]);
+
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    expect(await heldBy(conversation.id)).toBe(claims[0] ? 'shopper-1' : 'shopper-2');
+  });
+
+  it('never lets another workspace claim a conversation, even one no end user holds yet', async () => {
+    const conversation = await createConversation({ orgId: ORG, agentSlug: 'revenue-lead', createdBy: 'token:t1', surface: 'mcp' });
+
+    expect(await claimConversationForEndUser({ orgId: 'org_other', id: conversation.id, endUserId: 'shopper-1' })).toBe(false);
+    expect(await heldBy(conversation.id)).toBeNull();
+
+    // Held by the same id in its own workspace: still not this workspace's to continue.
+    expect(await claimConversationForEndUser({ orgId: ORG, id: conversation.id, endUserId: 'shopper-1' })).toBe(true);
+    expect(await claimConversationForEndUser({ orgId: 'org_other', id: conversation.id, endUserId: 'shopper-1' })).toBe(false);
+  });
+
+  it('refuses an end_user_id that is blank once trimmed, or longer than a caller.id may be, and opens nothing', async () => {
+    scriptedTurn('Hello.');
+    const { client, server } = await setup();
+    try {
+      const blank = (await client.callTool({ name: 'ask_workspace', arguments: { message: 'Hi', agent_slug: 'revenue-lead', end_user_id: '   ' } })) as ToolResult;
+      const tooLong = (await client.callTool({ name: 'ask_workspace', arguments: { message: 'Hi', agent_slug: 'revenue-lead', end_user_id: 'a'.repeat(201) } })) as ToolResult;
+
+      expect(blank.isError).toBe(true);
+      expect(text(blank)).toMatch(/end_user_id/);
+      expect(tooLong.isError).toBe(true);
+      expect(text(tooLong)).toMatch(/end_user_id/);
+      expect(await db.select().from(conversationSchema)).toHaveLength(0);
+
+      // The longest id a caller.id may carry is kept whole.
+      const longest = parse<Reply>(await client.callTool({ name: 'ask_workspace', arguments: { message: 'Hi', agent_slug: 'revenue-lead', end_user_id: 'a'.repeat(200) } }) as ToolResult);
+
+      expect(await heldBy(longest.conversationId)).toBe('a'.repeat(200));
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses a card tap from a caller who is not the conversation\'s end user, runs nothing, and reads the end user\'s own caller.id trimmed', async () => {
+    scriptedCardTurn(completeInput);
+    const { client, server } = await setup();
+    try {
+      const asked = parse<CardReply>(await client.callTool({ name: 'ask_workspace', arguments: { message: 'Open a ticket for the refund', agent_slug: 'revenue-lead', end_user_cards: true, end_user_id: tapper.id } }) as ToolResult);
+      const refused = (await client.callTool({ name: 'run_workspace_card', arguments: { conversation_id: asked.conversationId, card_id: asked.cards[0]!.id, caller: otherCaller } })) as ToolResult;
+      const missing = (await client.callTool({ name: 'run_workspace_card', arguments: { conversation_id: MISSING_CONVERSATION_ID, card_id: asked.cards[0]!.id, caller: otherCaller } })) as ToolResult;
+
+      expect(text(refused)).toMatch(/^CONVERSATION_NOT_FOUND/);
+      expect(withoutNumbers(refused)).toBe(withoutNumbers(missing));
+      expect(await db.select().from(actionRunSchema)).toHaveLength(0);
+
+      // Padded, as an app may send it: caller.id is read trimmed, the way end_user_id was stored.
+      const tapped = parse<{ status: string; outcome: string }>(await client.callTool({ name: 'run_workspace_card', arguments: { conversation_id: asked.conversationId, card_id: asked.cards[0]!.id, caller: { ...tapper, id: ` ${tapper.id} ` } } }) as ToolResult);
+
+      expect(tapped).toMatchObject({ status: 'pending', outcome: 'created' });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses a held conversation to a tap whose caller has no readable id, matches a padded id, and leaves an unheld one open', () => {
+    const held = { endUserId: 'shopper-1' };
+
+    expect(conversationAllowsCaller(held, undefined)).toBe(false);
+    expect(conversationAllowsCaller(held, null)).toBe(false);
+    expect(conversationAllowsCaller(held, { name: 'No id' })).toBe(false);
+    expect(conversationAllowsCaller(held, { id: 42, name: 'Number id' })).toBe(false);
+    expect(conversationAllowsCaller(held, { id: 'shopper-1', name: 'Holder' })).toBe(true);
+    // A direct service call skips the tool's schema, so the id is trimmed here too.
+    expect(conversationAllowsCaller(held, { id: ' shopper-1 ', name: 'Holder' })).toBe(true);
+    expect(conversationAllowsCaller({ endUserId: null }, undefined)).toBe(true);
+  });
+
+  it('refuses a Talk to a person tap from a caller who is not the conversation\'s end user, before writing anything', async () => {
+    const conversation = await createConversation({ orgId: ORG, agentSlug: 'revenue-lead', createdBy: 'token:t1', surface: 'mcp', endUserId: tapper.id });
+    await appendMessage({ orgId: ORG, conversationId: conversation.id, role: 'user', content: 'My order arrived damaged.' });
+    const invoke = scriptWriter(completeInput);
+    const { client, server } = await setup();
+    try {
+      const refused = (await client.callTool({ name: 'talk_to_a_person', arguments: { conversation_id: conversation.id, action_id: CARD_ACTION_ID, caller: otherCaller } })) as ToolResult;
+      const missing = (await client.callTool({ name: 'talk_to_a_person', arguments: { conversation_id: MISSING_CONVERSATION_ID, action_id: CARD_ACTION_ID, caller: otherCaller } })) as ToolResult;
+
+      expect(text(refused)).toMatch(/^CONVERSATION_NOT_FOUND/);
+      expect(withoutNumbers(refused)).toBe(withoutNumbers(missing));
+      expect(invoke).not.toHaveBeenCalled();
+      expect(await db.select().from(actionRunSchema)).toHaveLength(0);
+
+      const tapped = parse<{ status: string }>(await client.callTool({ name: 'talk_to_a_person', arguments: { conversation_id: conversation.id, action_id: CARD_ACTION_ID, caller: tapper } }) as ToolResult);
+
+      expect(tapped.status).toBe('pending');
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+type KeyedArgs = { message: string; idempotency_key?: string; end_user_id?: string; display_text?: string; conversation_id?: number; agent_slug?: string };
+
+/**
+ * Send one `ask_workspace` to the lead and hand back the raw tool answer.
+ * @param client - The MCP client.
+ * @param args - The tool arguments; the agent defaults to the lead.
+ */
+async function askRaw(client: Client, args: KeyedArgs): Promise<ToolResult> {
+  return await client.callTool({ name: 'ask_workspace', arguments: { agent_slug: 'revenue-lead', ...args } }) as ToolResult;
+}
+
+/**
+ * Every message row of a conversation, oldest first.
+ * @param conversationId - The conversation.
+ */
+async function rowsOf(conversationId: number) {
+  const rows = await db.select().from(conversationMessageSchema).where(eq(conversationMessageSchema.conversationId, conversationId));
+  return rows.sort((a, b) => a.id - b.id);
+}
+
+/**
+ * What the `conversationHistory` of the nth model run held, as `role: content`.
+ * @param run - Zero-based index of the model run.
+ */
+function historyOfRun(run: number): string[] {
+  const call = runAgentDeep.mock.calls[run]![0] as { conversationHistory: Array<{ role: string; content: string }> };
+  return call.conversationHistory.map(turn => `${turn.role}: ${turn.content}`);
+}
+
+describe('ask_workspace idempotency_key', () => {
+  it('replays the stored answer for a repeat: same ids, replayed true, one model run, one user row and one assistant row', async () => {
+    scriptedTurn('Your order ships Friday.');
+    const { client, server } = await setup();
+    try {
+      const first = parse<Reply & { replayed?: true }>(await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' }));
+      const again = parse<Reply & { replayed?: true }>(await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' }));
+
+      expect(first.replayed).toBeUndefined();
+      expect(again).toMatchObject({ replayed: true, reply: first.reply, conversationId: first.conversationId, turnId: first.turnId, userMessageId: first.userMessageId });
+      expect(runAgentDeep).toHaveBeenCalledTimes(1);
+      expect((await rowsOf(first.conversationId)).map(r => r.role)).toEqual(['user', 'assistant']);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses a key sent with a different message, and runs nothing and writes nothing', async () => {
+    scriptedTurn('Your order ships Friday.');
+    const { client, server } = await setup();
+    try {
+      const first = parse<Reply>(await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' }));
+      const out = await askRaw(client, { message: 'Cancel my order', idempotency_key: 'send-1' });
+
+      expect(out.isError).toBe(true);
+      expect(text(out)).toMatch(/^IDEMPOTENCY_KEY_REUSED/);
+      expect(runAgentDeep).toHaveBeenCalledTimes(1);
+      expect(await rowsOf(first.conversationId)).toHaveLength(2);
+      expect(await db.select().from(conversationSchema)).toHaveLength(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses a key sent for a different end user, so one end user never gets another\'s reply', async () => {
+    scriptedTurn('Your order ships Friday.');
+    const { client, server } = await setup();
+    try {
+      await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1', end_user_id: 'shopper-1' });
+      const out = await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1', end_user_id: 'shopper-2' });
+
+      expect(out.isError).toBe(true);
+      expect(text(out)).toMatch(/^IDEMPOTENCY_KEY_REUSED/);
+      expect(runAgentDeep).toHaveBeenCalledTimes(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses a key sent with different display_text', async () => {
+    scriptedTurn('Done.');
+    const { client, server } = await setup();
+    try {
+      await askRaw(client, { message: 'Draft the ticket for my refund', display_text: 'Draft my ticket', idempotency_key: 'send-1' });
+      const out = await askRaw(client, { message: 'Draft the ticket for my refund', display_text: 'Something else', idempotency_key: 'send-1' });
+
+      expect(text(out)).toMatch(/^IDEMPOTENCY_KEY_REUSED/);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('keeps keys per token: another token\'s call with the same key runs its own turn', async () => {
+    scriptedTurn('Your order ships Friday.');
+    const { client, server } = await setup();
+    try {
+      await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' });
+      const other = await askWorkspace({ orgId: ORG, actorId: 'token:t2', message: 'When does it ship?', agentSlug: 'revenue-lead', idempotencyKey: 'send-1' });
+
+      expect(other.replayed).toBeUndefined();
+      expect(runAgentDeep).toHaveBeenCalledTimes(2);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses a repeat with ASK_UNDERWAY while the first call still runs, then the first returns normally and a third repeat replays it', async () => {
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    runAgentDeep.mockImplementation(async () => {
+      await finished;
+      return { response: 'Slow answer.', traceId: 't', toolCalls: [] };
+    });
+    const { client, server } = await setup();
+    try {
+      const firstCall = askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' });
+      await vi.waitFor(async () => expect(await db.select().from(askRequestSchema)).toHaveLength(1));
+      const second = await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' });
+
+      expect(second.isError).toBe(true);
+      expect(text(second)).toMatch(/^ASK_UNDERWAY/);
+
+      finish();
+      const first = parse<Reply & { replayed?: true }>(await firstCall);
+      const third = parse<Reply & { replayed?: true }>(await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' }));
+
+      expect(first).toMatchObject({ reply: 'Slow answer.' });
+      expect(first.replayed).toBeUndefined();
+      expect(third).toMatchObject({ replayed: true, reply: 'Slow answer.', turnId: first.turnId });
+      expect(runAgentDeep).toHaveBeenCalledTimes(1);
+    } finally {
+      finish();
+      await server.close();
+    }
+  });
+
+  it('reruns a failed first call in the same conversation without a second user row or the message in the history, and ends answered at attempt 2', async () => {
+    runAgentDeep.mockRejectedValueOnce(new Error('model down'));
+    const { client, server } = await setup();
+    try {
+      const failed = await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' });
+
+      expect(text(failed)).toMatch(/^AGENT_FAILED/);
+
+      scriptedTurn('Your order ships Friday.');
+      const rerun = parse<Reply & { replayed?: true }>(await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' }));
+      const rows = await rowsOf(rerun.conversationId);
+
+      expect(rerun.replayed).toBeUndefined();
+      expect(rerun.reply).toBe('Your order ships Friday.');
+      expect(await db.select().from(conversationSchema)).toHaveLength(1);
+      expect(rows.filter(r => r.role === 'user')).toHaveLength(1);
+      expect(rerun.userMessageId).toBe(rows.find(r => r.role === 'user')!.id);
+      expect(historyOfRun(1).some(line => line.includes('When does it ship?'))).toBe(false);
+      expect((runAgentDeep.mock.calls[1]![0] as { message: string }).message).toContain('When does it ship?');
+
+      const [request] = await db.select().from(askRequestSchema);
+
+      expect(request).toMatchObject({ state: 'answered', attempt: 2, conversationId: rerun.conversationId });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('takes over a running row older than twice the turn limit and returns a normal, not replayed, result', async () => {
+    runAgentDeep.mockRejectedValueOnce(new Error('process died'));
+    const { client, server } = await setup();
+    try {
+      await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' });
+      await db.update(askRequestSchema).set({ state: 'running', updatedAt: new Date(Date.now() - 60 * 60 * 1000) });
+      scriptedTurn('Your order ships Friday.');
+      const out = parse<Reply & { replayed?: true }>(await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' }));
+
+      expect(out.replayed).toBeUndefined();
+      expect(out.reply).toBe('Your order ships Friday.');
+      expect(runAgentDeep).toHaveBeenCalledTimes(2);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('does not take over a running row younger than twice the turn limit', async () => {
+    runAgentDeep.mockRejectedValueOnce(new Error('model down'));
+    const { client, server } = await setup();
+    try {
+      await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' });
+      await db.update(askRequestSchema).set({ state: 'running', updatedAt: new Date() });
+      const out = await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' });
+
+      expect(text(out)).toMatch(/^ASK_UNDERWAY/);
+      expect(runAgentDeep).toHaveBeenCalledTimes(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('counts a reply cut at the time limit as answered: a repeat replays it, truncated, with one model run', async () => {
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    runAgentDeep.mockImplementation(async (opts: { onEvent?: (e: unknown) => void }) => {
+      opts.onEvent?.({ type: 'response_delta', delta: 'Half an answer' });
+      await finished;
+      return { response: 'Half an answer, and the rest.', traceId: 't', toolCalls: [] };
+    });
+    const input = { orgId: ORG, actorId: 'token:t1', message: 'Research the wiki for our voice', agentSlug: 'wiki-researcher', idempotencyKey: 'send-1', timeLimitMs: 50 };
+    try {
+      const first = await askWorkspace(input);
+      const again = await askWorkspace(input);
+
+      expect(first.truncated).toBe(true);
+      expect(again).toMatchObject({ replayed: true, truncated: true, reply: 'Half an answer', turnId: first.turnId });
+      expect(runAgentDeep).toHaveBeenCalledTimes(1);
+    } finally {
+      finish();
+    }
+  });
+
+  it('refuses a key longer than 200 characters at the boundary and accepts one of exactly 200', async () => {
+    scriptedTurn('Ok.');
+    const { client, server } = await setup();
+    try {
+      const tooLong = await askRaw(client, { message: 'Hi', idempotency_key: 'k'.repeat(201) });
+      const longest = await askRaw(client, { message: 'Hi', idempotency_key: 'k'.repeat(200) });
+
+      expect(tooLong.isError).toBe(true);
+      expect(longest.isError).toBeFalsy();
+      expect(runAgentDeep).toHaveBeenCalledTimes(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('fingerprints the trimmed message, so a repeat that differs only in padding is a retry', async () => {
+    expect(askFingerprintOf({ message: 'Hi', conversationId: undefined, agentSlug: ' revenue-lead ', displayText: undefined }))
+      .toBe(askFingerprintOf({ message: 'Hi', conversationId: undefined, agentSlug: 'revenue-lead', displayText: undefined }));
+
+    scriptedTurn('Ok.');
+    const { client, server } = await setup();
+    try {
+      await askRaw(client, { message: 'Hi', idempotency_key: 'send-1' });
+      const again = parse<Reply & { replayed?: true }>(await askRaw(client, { message: '  Hi  ', idempotency_key: 'send-1' }));
+
+      expect(again.replayed).toBe(true);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('ignores a late finisher: attempt 1 answering after attempt 2 took over leaves attempt 2\'s reply stored and replayed', async () => {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    scriptedTurn('Attempt two reply.');
+    runAgentDeep.mockImplementationOnce(async () => {
+      await released;
+      return { response: 'Attempt one reply.', traceId: 't1', toolCalls: [] };
+    });
+    const { client, server } = await setup();
+    try {
+      const slowFirst = askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' });
+      await vi.waitFor(() => expect(runAgentDeep).toHaveBeenCalledTimes(1));
+      await db.update(askRequestSchema).set({ updatedAt: new Date(Date.now() - 60 * 60 * 1000) });
+      const takeover = parse<Reply>(await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' }));
+
+      expect(takeover.reply).toBe('Attempt two reply.');
+
+      release();
+      await slowFirst;
+      const [request] = await db.select().from(askRequestSchema);
+      const again = parse<Reply & { replayed?: true }>(await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' }));
+
+      expect(request).toMatchObject({ state: 'answered', attempt: 2 });
+      expect(request!.resultJson).toMatchObject({ reply: 'Attempt two reply.' });
+      expect(again).toMatchObject({ replayed: true, reply: 'Attempt two reply.' });
+    } finally {
+      release();
+      await server.close();
+    }
+  });
+
+  it('lets only one of two simultaneous takeovers of an aged row run the model; the other is told ASK_UNDERWAY', async () => {
+    runAgentDeep.mockRejectedValueOnce(new Error('process died'));
+    const { client, server } = await setup();
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' });
+      await db.update(askRequestSchema).set({ updatedAt: new Date(Date.now() - 60 * 60 * 1000) });
+      runAgentDeep.mockImplementation(async () => {
+        await released;
+        return { response: 'Takeover reply.', traceId: 't', toolCalls: [] };
+      });
+      const calls = [askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' }), askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' })];
+      // The loser answers while the winner's model is still held.
+      const loser = await Promise.race(calls);
+
+      expect(text(loser)).toMatch(/^ASK_UNDERWAY/);
+
+      release();
+      const results = await Promise.all(calls);
+
+      expect(results.filter(r => r.isError)).toHaveLength(1);
+      expect(runAgentDeep).toHaveBeenCalledTimes(2);
+      expect((await db.select().from(askRequestSchema))[0]).toMatchObject({ state: 'answered', attempt: 2 });
+    } finally {
+      release();
+      await server.close();
+    }
+  });
+
+  it('lets only one of two simultaneous first calls with the same key run: one model run, one request row, one conversation, the other ASK_UNDERWAY', async () => {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    runAgentDeep.mockImplementation(async () => {
+      await released;
+      return { response: 'Only reply.', traceId: 't', toolCalls: [] };
+    });
+    const { client, server } = await setup();
+    try {
+      const calls = [askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' }), askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' })];
+      const loser = await Promise.race(calls);
+
+      expect(text(loser)).toMatch(/^ASK_UNDERWAY/);
+
+      release();
+      const results = await Promise.all(calls);
+
+      expect(results.filter(r => r.isError)).toHaveLength(1);
+      expect(runAgentDeep).toHaveBeenCalledTimes(1);
+      expect(await db.select().from(askRequestSchema)).toHaveLength(1);
+      expect(await db.select().from(conversationSchema)).toHaveLength(1);
+    } finally {
+      release();
+      await server.close();
+    }
+  });
+
+  it('reruns in the conversation a crashed first attempt made before it saved the message: no second conversation, exactly one user row', async () => {
+    const conversation = await createConversation({ orgId: ORG, agentSlug: 'revenue-lead', createdBy: 'token:t1', surface: 'mcp' });
+    await db.insert(askRequestSchema).values({
+      orgId: ORG,
+      actorId: 'token:t1',
+      idempotencyKey: 'send-1',
+      fingerprint: askFingerprintOf({ message: 'When does it ship?', conversationId: undefined, agentSlug: 'revenue-lead', displayText: undefined }),
+      state: 'failed',
+      conversationId: conversation.id,
+      userMessageId: null,
+    });
+    scriptedTurn('Your order ships Friday.');
+    const { client, server } = await setup();
+    try {
+      const out = parse<Reply>(await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' }));
+      const rows = await rowsOf(conversation.id);
+
+      expect(out.conversationId).toBe(conversation.id);
+      expect(await db.select().from(conversationSchema)).toHaveLength(1);
+      expect(rows.filter(r => r.role === 'user')).toHaveLength(1);
+      expect(rows.find(r => r.role === 'user')).toMatchObject({ id: out.userMessageId, content: 'When does it ship?' });
+      expect((await db.select().from(askRequestSchema))[0]).toMatchObject({ state: 'answered', attempt: 2 });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('keeps later messages in a rerun\'s history: a retry of A after B was answered sees B, and does not list A as history', async () => {
+    runAgentDeep.mockRejectedValueOnce(new Error('model down'));
+    const { client, server } = await setup();
+    try {
+      await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-A' });
+      const [conversation] = await db.select().from(conversationSchema);
+      scriptedTurn('Returns take 30 days.');
+      await askRaw(client, { message: 'And what about returns?', idempotency_key: 'send-B', conversation_id: conversation!.id });
+      scriptedTurn('Your order ships Friday.');
+      const rerun = parse<Reply>(await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-A' }));
+      const history = historyOfRun(2);
+
+      expect(rerun.conversationId).toBe(conversation!.id);
+      expect(history.some(line => line.includes('And what about returns?'))).toBe(true);
+      expect(history.some(line => line.includes('Returns take 30 days.'))).toBe(true);
+      expect(history.some(line => line.includes('When does it ship?'))).toBe(false);
+      expect((await rowsOf(conversation!.id)).filter(r => r.role === 'user')).toHaveLength(2);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses a keyed ask with end_user_tokens and no end_user_id as VALIDATION_FAILED, before any source check, with nothing run or stored', async () => {
+    scriptedTurn('Ok.');
+    const { client, server } = await setup();
+    try {
+      const out = await client.callTool({ name: 'ask_workspace', arguments: { agent_slug: 'revenue-lead', message: 'Where is my order?', idempotency_key: 'send-1', end_user_tokens: { 'no-such-source': 'tok-1' } } }) as ToolResult;
+
+      expect(out.isError).toBe(true);
+      expect(text(out)).toMatch(/^VALIDATION_FAILED/);
+      expect(runAgentDeep).not.toHaveBeenCalled();
+      expect(await db.select().from(askRequestSchema)).toHaveLength(0);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('deletes the request row with its conversation, so a repeat of the key runs again instead of replaying a reply nobody can see', async () => {
+    scriptedTurn('Your order ships Friday.');
+    const { client, server } = await setup();
+    try {
+      const first = parse<Reply>(await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' }));
+
+      expect(await db.select().from(askRequestSchema)).toHaveLength(1);
+
+      await db.delete(conversationMessageSchema).where(eq(conversationMessageSchema.conversationId, first.conversationId));
+      await db.delete(conversationSchema).where(eq(conversationSchema.id, first.conversationId));
+
+      expect(await db.select().from(askRequestSchema)).toHaveLength(0);
+
+      const again = parse<Reply & { replayed?: true }>(await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' }));
+
+      expect(again.replayed).toBeUndefined();
+      expect(again.conversationId).not.toBe(first.conversationId);
+      expect(runAgentDeep).toHaveBeenCalledTimes(2);
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+describe('ask_workspace display_text', () => {
+  const PROMPT = 'Draft a support ticket from this conversation: topic, summary and what the customer wants.';
+
+  it('stores the prompt as content and the label as displayContent, and the model reads the prompt', async () => {
+    scriptedTurn('Drafted.');
+    const { client, server } = await setup();
+    try {
+      const out = parse<Reply>(await askRaw(client, { message: PROMPT, display_text: ' Draft my ticket ' }));
+      const [userRow] = await rowsOf(out.conversationId);
+
+      expect(userRow).toMatchObject({ role: 'user', content: PROMPT, displayContent: 'Draft my ticket' });
+      expect((runAgentDeep.mock.calls[0]![0] as { message: string }).message).toContain(PROMPT);
+      expect(JSON.stringify(runAgentDeep.mock.calls[0]![0])).not.toContain('Draft my ticket');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('shows the end user the label in history, and the message itself when no display_text was sent', async () => {
+    scriptedTurn('Drafted.');
+    const { client, server } = await setup();
+    try {
+      const labelled = parse<Reply>(await askRaw(client, { message: PROMPT, display_text: 'Draft my ticket', end_user_id: 'shopper-1' }));
+      const plain = parse<Reply>(await askRaw(client, { message: 'Where is my order?', end_user_id: 'shopper-1' }));
+      const labelledRead = await readEndUserMessages({ orgId: ORG, endUserId: 'shopper-1', conversationId: labelled.conversationId });
+      const plainRead = await readEndUserMessages({ orgId: ORG, endUserId: 'shopper-1', conversationId: plain.conversationId });
+
+      expect(labelledRead!.messages.find(m => m.role === 'user')!.content).toBe('Draft my ticket');
+      expect(plainRead!.messages.find(m => m.role === 'user')!.content).toBe('Where is my order?');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('titles a new conversation from the display text, not the hidden prompt', async () => {
+    scriptedTurn('Drafted.');
+    const { client, server } = await setup();
+    try {
+      const out = parse<Reply>(await askRaw(client, { message: PROMPT, display_text: 'Track my order' }));
+      const [conversation] = await db.select().from(conversationSchema).where(eq(conversationSchema.id, out.conversationId));
+
+      expect(conversation!.title).toBe('Track my order');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses display_text over 200 characters', async () => {
+    scriptedTurn('Ok.');
+    const { client, server } = await setup();
+    try {
+      const out = await askRaw(client, { message: PROMPT, display_text: 'x'.repeat(201) });
+
+      expect(out.isError).toBe(true);
+      expect(runAgentDeep).not.toHaveBeenCalled();
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+/**
+ * Ask for a card as an end user, so the conversation is held by `tapper`.
+ * @param client - The MCP client.
+ */
+async function askForCardAsTapper(client: Client): Promise<CardReply> {
+  return parse<CardReply>(await client.callTool({ name: 'ask_workspace', arguments: { message: 'Open a ticket for the refund', agent_slug: 'revenue-lead', end_user_cards: true, end_user_id: tapper.id } }) as ToolResult);
+}
+
+/**
+ * The `tap` rows of a conversation.
+ * @param conversationId - The conversation.
+ */
+async function tapRowsOf(conversationId: number) {
+  return (await rowsOf(conversationId)).filter(r => r.role === 'tap');
+}
+
+describe('tap rows', () => {
+  it('writes one tap row for a tap that creates a run: the card label as content and the tap entry in runsJson', async () => {
+    scriptedCardTurn(completeInput);
+    const { client, server } = await setup();
+    try {
+      const asked = await askForCardAsTapper(client);
+      const tapped = parse<{ status: string; outcome: string; runId: number }>(await client.callTool({ name: 'run_workspace_card', arguments: { conversation_id: asked.conversationId, card_id: asked.cards[0]!.id, caller: tapper } }) as ToolResult);
+      const taps = await tapRowsOf(asked.conversationId);
+
+      expect(tapped.outcome).toBe('created');
+      expect(taps).toHaveLength(1);
+      expect(taps[0]).toMatchObject({ content: 'Open a ticket' });
+      expect(taps[0]!.runsJson).toEqual([expect.objectContaining({ type: 'tap', actionId: CARD_ACTION_ID, cardId: asked.cards[0]!.id, runId: tapped.runId, status: tapped.status, outcome: 'created' })]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('writes no second tap row when the same card is tapped again', async () => {
+    scriptedCardTurn(completeInput);
+    const { client, server } = await setup();
+    try {
+      const asked = await askForCardAsTapper(client);
+      const tapArgs = { conversation_id: asked.conversationId, card_id: asked.cards[0]!.id, caller: tapper };
+      await client.callTool({ name: 'run_workspace_card', arguments: tapArgs });
+      const second = parse<{ outcome: string; status: string }>(await client.callTool({ name: 'run_workspace_card', arguments: tapArgs }) as ToolResult);
+
+      expect(second.outcome).not.toBe('created');
+      expect(await tapRowsOf(asked.conversationId)).toHaveLength(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('writes no tap row for a refused tap', async () => {
+    scriptedCardTurn(completeInput);
+    const { client, server } = await setup();
+    try {
+      const asked = await askForCardAsTapper(client);
+      const out = (await client.callTool({ name: 'run_workspace_card', arguments: { conversation_id: asked.conversationId, card_id: 'no-such-card', caller: tapper } })) as ToolResult;
+
+      expect(text(out)).toMatch(/^CARD_NOT_FOUND/);
+      expect(await tapRowsOf(asked.conversationId)).toHaveLength(0);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('writes a Talk to a person tap row with the app\'s label and no cardId', async () => {
+    const conversationId = await conversationWith('My order arrived damaged.');
+    scriptWriter(completeInput);
+    const { client, server } = await setup();
+    try {
+      const tapped = parse<{ runId: number; status: string }>(await client.callTool({ name: 'talk_to_a_person', arguments: { conversation_id: conversationId, action_id: CARD_ACTION_ID, caller: tapper, label: 'Talk to a person' } }) as ToolResult);
+      const taps = await tapRowsOf(conversationId);
+
+      expect(taps).toHaveLength(1);
+      expect(taps[0]!.content).toBe('Talk to a person');
+
+      const entry = (taps[0]!.runsJson as Array<Record<string, unknown>>)[0]!;
+
+      expect(entry).toMatchObject({ type: 'tap', actionId: CARD_ACTION_ID, runId: tapped.runId, outcome: 'created' });
+      expect(entry).not.toHaveProperty('cardId');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('labels a Talk to a person tap with the action\'s registered name when no label is sent', async () => {
+    const conversationId = await conversationWith('My order arrived damaged.');
+    scriptWriter(completeInput);
+    const { client, server } = await setup();
+    try {
+      await client.callTool({ name: 'talk_to_a_person', arguments: { conversation_id: conversationId, action_id: CARD_ACTION_ID, caller: tapper } });
+
+      expect((await tapRowsOf(conversationId)).map(r => r.content)).toEqual(['Test card ticket']);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('never replays a tap row to the model: a follow-up ask sees no entry with the tap label', async () => {
+    scriptedCardTurn(completeInput);
+    const { client, server } = await setup();
+    try {
+      const asked = await askForCardAsTapper(client);
+      await client.callTool({ name: 'run_workspace_card', arguments: { conversation_id: asked.conversationId, card_id: asked.cards[0]!.id, caller: tapper } });
+
+      expect(await tapRowsOf(asked.conversationId)).toHaveLength(1);
+
+      scriptedTurn('Anything else?');
+      await askRaw(client, { message: 'Thanks', conversation_id: asked.conversationId, end_user_id: tapper.id });
+      const history = (runAgentDeep.mock.calls.at(-1)![0] as { conversationHistory: Array<{ role: string; content: string }> }).conversationHistory;
+
+      expect(history.length).toBeGreaterThan(0);
+      expect(history.some(turn => turn.content === 'Open a ticket' || turn.role === 'tap')).toBe(false);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('writes a second tap row when Try again runs a retryable failure again (refreshed, done), and the first row says retryable', async () => {
+    scriptedCardTurn(completeInput, FLAKY_ACTION_ID);
+    const { client, server } = await setup();
+    try {
+      const asked = await askForCardAsTapper(client);
+      const tapArgs = { conversation_id: asked.conversationId, card_id: asked.cards[0]!.id, caller: tapper };
+      flakyFailure.message = 'the service was busy';
+      const failed = parse<{ status: string; outcome: string; retryable?: true }>(await client.callTool({ name: 'run_workspace_card', arguments: tapArgs }) as ToolResult);
+
+      expect(failed).toMatchObject({ status: 'failed', outcome: 'created', retryable: true });
+
+      flakyFailure.message = null;
+      const again = parse<{ status: string; outcome: string }>(await client.callTool({ name: 'run_workspace_card', arguments: tapArgs }) as ToolResult);
+      const taps = await tapRowsOf(asked.conversationId);
+
+      expect(again).toMatchObject({ status: 'done', outcome: 'refreshed' });
+      expect(taps).toHaveLength(2);
+      expect(taps[0]!.runsJson).toEqual([expect.objectContaining({ type: 'tap', status: 'failed', outcome: 'created', retryable: true })]);
+      expect(taps[1]!.runsJson).toEqual([expect.objectContaining({ type: 'tap', status: 'done', outcome: 'refreshed' })]);
+      expect(taps[1]!.runsJson![0]).not.toHaveProperty('retryable');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('writes no second tap row when a tap after a non-retryable failure only refreshes the run back to pending', async () => {
+    scriptedCardTurn(completeInput, FLAKY_ACTION_ID);
+    const { client, server } = await setup();
+    try {
+      const asked = await askForCardAsTapper(client);
+      const tapArgs = { conversation_id: asked.conversationId, card_id: asked.cards[0]!.id, caller: tapper };
+      flakyFailure.message = 'the vendor rejected the input';
+      const failed = parse<{ status: string; retryable?: true }>(await client.callTool({ name: 'run_workspace_card', arguments: tapArgs }) as ToolResult);
+
+      expect(failed.status).toBe('failed');
+      expect(failed.retryable).toBeUndefined();
+
+      const again = parse<{ status: string; outcome: string }>(await client.callTool({ name: 'run_workspace_card', arguments: tapArgs }) as ToolResult);
+
+      expect(again).toMatchObject({ status: 'pending', outcome: 'refreshed' });
+      expect(await tapRowsOf(asked.conversationId)).toHaveLength(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('writes no tap row for a Talk to a person tap that answers already_underway while another tap holds the conversation', async () => {
+    const conversationId = await conversationWith('My order arrived damaged.');
+    scriptWriter(completeInput);
+    const { client, server } = await setup();
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      const holding = withAdvisoryLock(`talk_to_a_person:${ORG}:${CARD_ACTION_ID}:c${conversationId}`, () => released);
+      const tapped = parse<{ status: string; outcome: string; runId: number }>(await client.callTool({ name: 'talk_to_a_person', arguments: { conversation_id: conversationId, action_id: CARD_ACTION_ID, caller: tapper } }) as ToolResult);
+
+      expect(tapped).toMatchObject({ outcome: 'already_underway', runId: 0 });
+      expect(await tapRowsOf(conversationId)).toHaveLength(0);
+      expect(await db.select().from(actionRunSchema)).toHaveLength(0);
+
+      release();
+      await holding;
+    } finally {
+      release();
+      await server.close();
+    }
+  }, 20_000);
+
+  it('returns the tap row in the end user\'s history with role tap, the label, and what the tap did', async () => {
+    scriptedCardTurn(completeInput);
+    const { client, server } = await setup();
+    try {
+      const asked = await askForCardAsTapper(client);
+      const tapped = parse<{ runId: number; status: string; outcome: string }>(await client.callTool({ name: 'run_workspace_card', arguments: { conversation_id: asked.conversationId, card_id: asked.cards[0]!.id, caller: tapper } }) as ToolResult);
+      const read = await readEndUserMessages({ orgId: ORG, endUserId: tapper.id, conversationId: asked.conversationId });
+      const tap = read!.messages.find(m => m.role === 'tap');
+
+      expect(tap).toMatchObject({ role: 'tap', content: 'Open a ticket', tap: { actionId: CARD_ACTION_ID, cardId: asked.cards[0]!.id, runId: tapped.runId, status: tapped.status, outcome: 'created' } });
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+// The calling app draws the end user's message while it is sending, under its
+// own id, and matches that copy to the row it reads back by `externalId`.
+// Without it the app shows the message twice and keeps offering Try again
+// after a timed-out send has been answered.
+describe('externalId in the end user\'s history', () => {
+  it('hands back the idempotency_key as externalId on the end user\'s message, and null on the agent\'s reply and on an unkeyed message', async () => {
+    scriptedTurn('It ships in 3 days.');
+    const { client, server } = await setup();
+    try {
+      const keyed = parse<Reply>(await askRaw(client, { message: 'When does it ship?', idempotency_key: ' send-1 ', end_user_id: 'shopper-1' }));
+      const plain = parse<Reply>(await askRaw(client, { message: 'Where is my order?', end_user_id: 'shopper-1' }));
+      const keyedRead = await readEndUserMessages({ orgId: ORG, endUserId: 'shopper-1', conversationId: keyed.conversationId });
+      const plainRead = await readEndUserMessages({ orgId: ORG, endUserId: 'shopper-1', conversationId: plain.conversationId });
+
+      expect(keyedRead!.messages.find(m => m.role === 'user')!.externalId).toBe('send-1');
+      expect(keyedRead!.messages.find(m => m.role === 'assistant')!.externalId).toBeNull();
+      expect(plainRead!.messages.find(m => m.role === 'user')!.externalId).toBeNull();
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('keeps the key on the one user row when a failed keyed send is sent again', async () => {
+    runAgentDeep.mockRejectedValueOnce(new Error('model down'));
+    const { client, server } = await setup();
+    try {
+      await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1', end_user_id: 'shopper-1' });
+      scriptedTurn('Your order ships Friday.');
+      const rerun = parse<Reply>(await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1', end_user_id: 'shopper-1' }));
+      const read = await readEndUserMessages({ orgId: ORG, endUserId: 'shopper-1', conversationId: rerun.conversationId });
+
+      expect(read!.messages.filter(m => m.role === 'user').map(m => m.externalId)).toEqual(['send-1']);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('hands back a card tap\'s external_id on its tap row in the end user\'s history', async () => {
+    scriptedCardTurn(completeInput);
+    const { client, server } = await setup();
+    try {
+      const asked = await askForCardAsTapper(client);
+      await client.callTool({ name: 'run_workspace_card', arguments: { conversation_id: asked.conversationId, card_id: asked.cards[0]!.id, caller: tapper, external_id: 'tap-1' } });
+      const read = await readEndUserMessages({ orgId: ORG, endUserId: tapper.id, conversationId: asked.conversationId });
+
+      expect(read!.messages.find(m => m.role === 'tap')!.externalId).toBe('tap-1');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('keeps a Talk to a person tap\'s external_id on its tap row, and null when the app sent none', async () => {
+    const withId = await conversationWith('My order arrived damaged.');
+    const withoutId = await conversationWith('My order never came.');
+    scriptWriter(completeInput);
+    const { client, server } = await setup();
+    try {
+      await client.callTool({ name: 'talk_to_a_person', arguments: { conversation_id: withId, action_id: CARD_ACTION_ID, caller: tapper, label: 'Talk to a person', external_id: 'handoff-1' } });
+      await client.callTool({ name: 'talk_to_a_person', arguments: { conversation_id: withoutId, action_id: CARD_ACTION_ID, caller: tapper, label: 'Talk to a person' } });
+
+      expect((await tapRowsOf(withId)).map(row => row.externalId)).toEqual(['handoff-1']);
+      expect((await tapRowsOf(withoutId)).map(row => row.externalId)).toEqual([null]);
+    } finally {
+      await server.close();
+    }
+  }, 20_000);
 });

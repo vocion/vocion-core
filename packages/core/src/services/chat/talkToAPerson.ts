@@ -65,7 +65,8 @@ import { actionRunSchema, conversationMessageSchema, conversationSchema } from '
 import { CARD_DEDUP_PREFIX } from '@/services/ActionService';
 import { AuthzDeniedError, enforce } from '@/services/authz';
 import { chargeModelCall } from '@/services/budget/chargeModelCall';
-import { getConversation } from '@/services/ConversationService';
+import { recordTapMessage } from '@/services/chat/tapMessage';
+import { conversationAllowsCaller, getConversation } from '@/services/ConversationService';
 import { denialFor } from '@/services/grants/denyLists';
 import { cardActionEnabled, cardRunStatusOf, cardTapPrincipal, endUserCaller, failureAnswer, proposeEndUserRun, TAP_ONLY_FAILURE_WORDING, withCardLock, WorkspaceCardError } from './workspaceCards';
 
@@ -146,6 +147,13 @@ export type TalkToAPersonInput = {
   actionId: string;
   /** The end user, as the app sent them; checked against the action's caller rules. */
   caller: unknown;
+  /**
+   * The button's words as the app showed them, kept as the tap's row in the
+   * end user's history (`services/chat/tapMessage.ts`). Absent, the action's name.
+   */
+  label?: string;
+  /** The app's own id for this tap, kept on the tap's row for the end user's history (`services/chat/tapMessage.ts`). */
+  externalId?: string;
 };
 
 /** What a Talk to a person tap answers: a card tap's answer without a card. */
@@ -194,8 +202,14 @@ export function talkToAPersonDedupKey(actionId: string, conversationId: number, 
 export async function talkToAPerson(input: TalkToAPersonInput, deps: TalkToAPersonDeps = {}): Promise<TalkToAPersonResult> {
   const { orgId, conversationId } = input;
   const conversation = await getConversation({ orgId, id: conversationId });
-  // A member's dashboard chat, or a conversation another token started, answers the same as no conversation at all.
-  if (!conversation || conversation.surface !== APP_CONVERSATION_SURFACE || conversation.createdBy !== input.actorId) {
+  // A member's dashboard chat, a conversation another token started, or one held
+  // to another end user answers the same as no conversation at all.
+  const heldByAnother = conversation !== null && !conversationAllowsCaller(conversation, input.caller);
+  if (!conversation || conversation.surface !== APP_CONVERSATION_SURFACE || conversation.createdBy !== input.actorId || heldByAnother) {
+    if (heldByAnother) {
+      // Same words as a missing conversation to the caller; ids only here, never the end user's.
+      console.warn('talk to a person: refused a tap on a conversation held to another end user', { orgId, conversationId, actionId: input.actionId });
+    }
     throw new WorkspaceCardError('CONVERSATION_NOT_FOUND', `No conversation ${conversationId} in this workspace.`);
   }
   const action = getAction(input.actionId);
@@ -215,7 +229,7 @@ export async function talkToAPerson(input: TalkToAPersonInput, deps: TalkToAPers
   const locked = await withCardLock(`talk_to_a_person:${orgId}:${action.id}:c${conversationId}`, () => writeAndPropose(tap, deps));
   // Another tap in this conversation held the lock for the whole wait: nothing ran here.
   const ran: ProposeResult = locked?.value ?? { runId: 0, status: 'pending', outcome: 'already_underway', underway: { line: TALK_UNDERWAY_LINE } };
-  return {
+  const answer: TalkToAPersonResult = {
     conversationId,
     actionId: action.id,
     runId: ran.runId,
@@ -225,6 +239,8 @@ export async function talkToAPerson(input: TalkToAPersonInput, deps: TalkToAPers
     ...failureAnswer(ran, cardRunnableOf(action)?.tapOnly ? TAP_ONLY_FAILURE_WORDING : { failed: TALK_RUN_FAILED_MESSAGE, retryable: TALK_RUN_RETRYABLE_MESSAGE }),
     ...(ran.underway ? { underway: { line: ran.underway.line } } : {}),
   };
+  await recordTapMessage({ orgId, conversationId, label: input.label?.trim() || action.name, actionId: action.id, runId: answer.runId, status: answer.status, outcome: answer.outcome, ...(answer.retryable ? { retryable: true as const } : {}), ...(input.externalId !== undefined ? { externalId: input.externalId } : {}) });
+  return answer;
 }
 
 /**

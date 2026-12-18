@@ -1,0 +1,25 @@
+-- 0244 — an end user's history names each of their messages by the app's own id (AG-3784).
+--
+-- WHY. A calling app (Northwind's mobile app, say) draws the end user's message
+-- the moment they press Send, under its own id for that send, and later reads
+-- the conversation back (`GET /api/v1/conversations/:id/messages`). Without
+-- that id on the stored row it cannot tell the copy it drew from the row it
+-- read, so the message shows twice, and a send that timed out on the app's
+-- side keeps offering Try again after the answer has arrived. The id is the
+-- `idempotency_key` of the `ask_workspace` call that saved a `user` row, or
+-- the `external_id` sent with the tap that saved a `tap` row. It is copied
+-- onto the message rather than read from `ask_request` because a tap has no
+-- `ask_request` row, and because `ask_request` rows are meant to be swept
+-- after the retry window while history is kept.
+--
+-- EXPAND ONLY. A nullable column with no default on `conversation_message`,
+-- which rewrites nothing and takes only a brief lock. The previous release
+-- never reads or writes it, so it runs unchanged while containers roll.
+--
+-- NO INDEX. Nothing looks a message up by it: the history route reads a
+-- conversation's rows by `conversation_id` and returns this column with them.
+--
+-- REVERSE. Reverting the code alone is safe: the column stays, unread. Then,
+-- once no code reads it:
+--   ALTER TABLE "conversation_message" DROP COLUMN IF EXISTS "external_id";
+ALTER TABLE "conversation_message" ADD COLUMN IF NOT EXISTS "external_id" text;

@@ -70,7 +70,8 @@ import { withAdvisoryLock } from '@/libs/advisoryLock';
 import { ActionError, CARD_DEDUP_PREFIX, proposeAction } from '@/services/ActionService';
 import { draftPrompt } from '@/services/agents/cardBackstop';
 import { rungIndex } from '@/services/autonomy/rungs';
-import { getConversation, markCardRun, readCardRun } from '@/services/ConversationService';
+import { recordTapMessage } from '@/services/chat/tapMessage';
+import { conversationAllowsCaller, getConversation, markCardRun, readCardRun } from '@/services/ConversationService';
 
 /** A refusal with a code the calling app can branch on; nothing ran. */
 export class WorkspaceCardError extends Error {
@@ -209,6 +210,8 @@ export type RunWorkspaceCardInput = {
   cardId: string;
   /** The end user, as the calling app knows them. */
   caller: unknown;
+  /** The app's own id for this tap, kept on the tap's row for the end user's history (`services/chat/tapMessage.ts`). */
+  externalId?: string;
 };
 
 /**
@@ -600,9 +603,14 @@ export function endUserCaller(cardRunnable: NonNullable<ReturnType<typeof cardRu
  */
 export async function runWorkspaceCard(input: RunWorkspaceCardInput): Promise<RunWorkspaceCardResult> {
   const { orgId, conversationId, cardId } = input;
-  // The same door ask_workspace uses to continue a conversation.
+  // The same door ask_workspace uses to continue a conversation. One held to
+  // another end user answers the same as no conversation at all.
   const conversation = await getConversation({ orgId, id: conversationId });
-  if (!conversation) {
+  if (!conversation || !conversationAllowsCaller(conversation, input.caller)) {
+    if (conversation) {
+      // Same words as a missing conversation to the caller; ids only here, never the end user's.
+      console.warn('run_workspace_card: refused a tap on a conversation held to another end user', { orgId, conversationId, cardId });
+    }
     throw new WorkspaceCardError('CONVERSATION_NOT_FOUND', `No conversation ${conversationId} in this workspace.`);
   }
   const card = await readCardRun({ orgId, conversationId, cardId });
@@ -639,7 +647,7 @@ export async function runWorkspaceCard(input: RunWorkspaceCardInput): Promise<Ru
   const tapped = await withCardLock(`run_workspace_card:${orgId}:${dedupKey}`, () => tapUnderLock(tap));
   // Another tap on this card held the lock for the whole wait: nothing ran here.
   const ran: ProposeResult = tapped?.value ?? { runId: 0, status: 'pending', outcome: 'already_underway', underway: { line: 'Another tap on this card is running it right now. Tap again in a moment to see its result.' } };
-  return {
+  const answer: RunWorkspaceCardResult = {
     conversationId,
     cardId,
     actionId: action.id,
@@ -650,6 +658,8 @@ export async function runWorkspaceCard(input: RunWorkspaceCardInput): Promise<Ru
     ...failureAnswer(ran, cardRunnable.tapOnly ? TAP_ONLY_FAILURE_WORDING : CARD_FAILURE_WORDING),
     ...(ran.underway ? { underway: { line: ran.underway.line } } : {}),
   };
+  await recordTapMessage({ orgId, conversationId, label: card.label, actionId: action.id, cardId, runId: answer.runId, status: answer.status, outcome: answer.outcome, ...(answer.retryable ? { retryable: true as const } : {}), ...(input.externalId !== undefined ? { externalId: input.externalId } : {}) });
+  return answer;
 }
 
 /**
