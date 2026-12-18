@@ -11,7 +11,8 @@
  * unwraps and throws itself.
  *
  * The token is used for the `Authorization` header and nowhere else — never
- * in a message, a log line, a result or a thrown error.
+ * in a message, a log line, a result or a thrown error. An end user's token
+ * (`spec.ts` `endUserHeader`) is held to the same rule.
  */
 
 import type { RestMethod } from './spec';
@@ -174,6 +175,9 @@ function httpFailure(status: number, text: string): RestFailure {
   return { ok: false, error: 'http_4xx', status, message: `The API answered ${status}: it rejected the request. Response: ${excerpt}`, body };
 }
 
+/** The headers the client sets itself; an extra header never names one. */
+const CLIENT_HEADERS = new Set(['authorization', 'accept', 'content-type']);
+
 /**
  * One call to the API, with the bearer token on it.
  * @param req - The call.
@@ -182,10 +186,12 @@ function httpFailure(status: number, text: string): RestFailure {
  * @param req.path - The path, already rendered.
  * @param req.query - Query parameters, already rendered.
  * @param req.body - A JSON body, already rendered; sent for every method but GET.
+ * @param req.headers - Extra headers for this call (an end user's token, `spec.ts` `endUserHeader`); never logged, and never over the client's own.
  * @param req.timeoutMs - Override for tests.
  */
 export async function restCall(req: {
   credentials: RestCredentials;
+  headers?: Record<string, string>;
   method: RestMethod;
   path: string;
   query?: Record<string, string>;
@@ -193,7 +199,15 @@ export async function restCall(req: {
   timeoutMs?: number;
 }): Promise<RestResult> {
   const url = buildUrl(req.credentials.baseUrl, req.path, req.query);
+  // Header names are case-insensitive: an extra `authorization` beside our
+  // `Authorization` would be sent as a second value, so the client's own go
+  // first, and the extras are keyed lowercase so two that differ only in case
+  // collapse to one rather than both going out.
+  const extra = Object.entries(req.headers ?? {})
+    .map(([name, value]) => [name.toLowerCase(), value] as const)
+    .filter(([name]) => !CLIENT_HEADERS.has(name));
   const headers: Record<string, string> = {
+    ...Object.fromEntries(extra),
     Authorization: `Bearer ${req.credentials.token}`,
     Accept: 'application/json',
   };
@@ -210,13 +224,20 @@ export async function restCall(req: {
       headers,
       body: hasBody ? JSON.stringify(req.body) : undefined,
       signal: controller.signal,
+      // A redirect to another host drops Authorization but keeps every other
+      // header, so a call carrying an extra one (an end user's token) is not
+      // followed: the 3xx comes back as a failure instead.
+      ...(extra.length > 0 ? { redirect: 'manual' as const } : {}),
     });
   } catch (err) {
     const name = (err as { name?: string } | null)?.name;
     if (controller.signal.aborted || name === 'AbortError' || name === 'TimeoutError') {
       return { ok: false, error: 'timeout', status: null, message: `The API did not answer within ${Math.round((req.timeoutMs ?? REST_TIMEOUT_MS) / 1000)}s. Try again, or narrow the call.` };
     }
-    return { ok: false, error: 'network_error', status: null, message: `The API could not be reached: ${err instanceof Error ? err.message : String(err)}` };
+    // A header value fetch refuses is quoted in its error, so with an extra header (an end user's token) on
+    // the call the error's own text is never passed on.
+    const detail = extra.length > 0 ? 'the request could not be sent' : (err instanceof Error ? err.message : String(err));
+    return { ok: false, error: 'network_error', status: null, message: `The API could not be reached: ${detail}` };
   } finally {
     clearTimeout(timer);
   }

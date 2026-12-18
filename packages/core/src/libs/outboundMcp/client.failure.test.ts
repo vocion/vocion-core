@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ transportFailure: false, refused: false }));
+const state = vi.hoisted(() => ({ transportFailure: false, refused: false, requestInit: undefined as RequestInit | undefined }));
 const sdk = vi.hoisted(() => ({
   StreamableHTTPError: class extends Error {
     constructor(readonly code: number | undefined, message: string | undefined) {
@@ -9,7 +9,14 @@ const sdk = vi.hoisted(() => ({
   },
 }));
 vi.mock('@/libs/net/publicUrl', () => ({ resolvesPublicly: async () => ({ ok: true }) }));
-vi.mock('@modelcontextprotocol/sdk/client/streamableHttp.js', () => ({ StreamableHTTPClientTransport: class {}, StreamableHTTPError: sdk.StreamableHTTPError }));
+vi.mock('@modelcontextprotocol/sdk/client/streamableHttp.js', () => ({
+  StreamableHTTPClientTransport: class {
+    constructor(_url: URL, opts: { requestInit?: RequestInit }) {
+      state.requestInit = opts.requestInit;
+    }
+  },
+  StreamableHTTPError: sdk.StreamableHTTPError,
+}));
 vi.mock('@modelcontextprotocol/sdk/client/index.js', () => ({
   Client: class {
     async connect() {
@@ -54,5 +61,19 @@ describe('transport failures', () => {
     await expect(refused).rejects.not.toThrow('secret');
 
     state.refused = false;
+  });
+});
+
+describe('extra headers', () => {
+  it('sends one beside the bearer, keyed lowercase, and never lets one replace the bearer', async () => {
+    await withMcp({ baseUrl: 'https://example.com/mcp', token: 'test' }, async () => null, { 'X-Northwind-User-Token': 'end-user-1', 'authorization': 'Bearer forged' });
+
+    expect(state.requestInit).toEqual({ headers: { 'x-northwind-user-token': 'end-user-1', 'Authorization': 'Bearer test' }, redirect: 'error' });
+  });
+
+  it('sends only the bearer when there are none', async () => {
+    await withMcp({ baseUrl: 'https://example.com/mcp', token: 'test' }, async () => null);
+
+    expect(state.requestInit).toEqual({ headers: { Authorization: 'Bearer test' }, redirect: 'error' });
   });
 });

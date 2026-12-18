@@ -12,6 +12,9 @@ import { getCredentialsForSource } from '@/services/SourceCredentialService';
 /** A per-person source the person in the turn cannot read yet: the sentence says why and where to sign in. */
 class SignInNeeded extends Error {}
 
+/** A source that answers for one end user, read on a turn that carries no token for it. */
+class NoEndUserToken extends Error {}
+
 /**
  * Keep structured reads line-addressable when large results spill to a file.
  * @param result
@@ -86,6 +89,22 @@ export function mcpTools(ctx: RuntimeContext) {
       throw new SignInNeeded(signedIn.signIn ? offerSignIn(person) : signedIn.why);
     }
     return signedIn.credentials;
+  }
+  // A source that sets `endUserHeader` answers for one end user of the calling
+  // app: a read carries the turn's token for this source's own slug
+  // (`ask_workspace`'s `end_user_tokens`) in that header, and a turn with none
+  // makes no call. A token named for another source is never sent here, and
+  // the token never reaches the model.
+  function endUserHeadersFor(source: Awaited<ReturnType<typeof sourceFor>>): Record<string, string> | undefined {
+    const header = source.config.endUserHeader;
+    if (!header) {
+      return undefined;
+    }
+    const token = ctx.endUserTokens?.[source.slug];
+    if (!token) {
+      throw new NoEndUserToken(`${source.name} answers only for a signed-in user of the app that is calling, and this conversation did not come with one, so it was not called. Say that you can't look this up here rather than guessing.`);
+    }
+    return { [header]: token };
   }
   // The same one-tap card a connector login is offered with, docked above the
   // composer, once per source per turn; the sign-in lands back in this conversation.
@@ -168,6 +187,7 @@ export function mcpTools(ctx: RuntimeContext) {
             availableReadTools: source.config.readTools,
           });
         }
+        const endUserHeaders = endUserHeadersFor(source);
         const credentials = await credentialsFor(source);
         return JSON.stringify(await withMcp(credentials, async (client) => {
           const remote = (await listMcpTools(client)).find(remote => remote.name === name);
@@ -184,10 +204,13 @@ export function mcpTools(ctx: RuntimeContext) {
           const result = readableResult(await callMcpTool(client, remote, input));
           const via = viaYours(sourceSlug);
           return via ? { via, ...result } : result;
-        }), null, 2);
+        }, endUserHeaders), null, 2);
       } catch (error) {
         if (error instanceof SignInNeeded) {
           return JSON.stringify({ isError: true, error: error.message });
+        }
+        if (error instanceof NoEndUserToken) {
+          return JSON.stringify({ isError: true, error: 'no_end_user_token', message: error.message });
         }
         noteFailure(sourceSlug, error);
         const again = error instanceof McpUnauthorized ? await signInAgain(sourceSlug) : null;

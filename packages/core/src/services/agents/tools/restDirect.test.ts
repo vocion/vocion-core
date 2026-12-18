@@ -265,6 +265,89 @@ describe('a declared read, executed', () => {
   });
 });
 
+describe('a source with an endUserHeader', () => {
+  const NORTHWIND = { toolPrefix: 'northwind', endUserHeader: 'x-northwind-user-token', tools: [{ name: 'my_orders', method: 'GET', path: '/api/me/orders' }] };
+  const TOKEN = 'end-user-token-fixture';
+
+  async function northwindCtx(endUserToken?: string): Promise<RuntimeContext> {
+    return { ...(await ctxFor(['northwind', 'acme-delivery'])), ...(endUserToken ? { endUserTokens: { northwind: endUserToken } } : {}) };
+  }
+
+  beforeEach(async () => {
+    await seedSource(ORG, 'northwind', NORTHWIND, 'Northwind API');
+    await seedSource(ORG, 'acme-delivery');
+  });
+
+  it('sends the turn\'s end-user token in that header, beside the source\'s bearer', async () => {
+    const f = vi.fn(async () => res(200, [{ id: 'o1' }]));
+    vi.stubGlobal('fetch', f);
+    await (await toolsByName(await northwindCtx(TOKEN))).get('northwind_my_orders')!.invoke({});
+    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+
+    expect(init.headers).toMatchObject({ 'x-northwind-user-token': TOKEN, 'Authorization': 'Bearer tok-fixture' });
+  });
+
+  it('sends each source only the token named for its own slug, never another source\'s', async () => {
+    await seedSource(ORG, 'bookings', { toolPrefix: 'bookings', endUserHeader: 'x-bookings-user-token', tools: [{ name: 'my_bookings', method: 'GET', path: '/api/me/bookings' }] }, 'Bookings API');
+    const f = vi.fn(async () => res(200, []));
+    vi.stubGlobal('fetch', f);
+    const ctx = { ...(await ctxFor(['northwind', 'bookings'])), endUserTokens: { northwind: TOKEN, bookings: 'bookings-token-fixture' } };
+    const tools = await toolsByName(ctx);
+    await tools.get('northwind_my_orders')!.invoke({});
+    await tools.get('bookings_my_bookings')!.invoke({});
+    const [[, northwind], [, bookings]] = f.mock.calls as unknown as [[string, RequestInit], [string, RequestInit]];
+
+    expect(northwind.headers).toMatchObject({ 'x-northwind-user-token': TOKEN });
+    expect(JSON.stringify(northwind.headers)).not.toContain('bookings-token-fixture');
+    expect(bookings.headers).toMatchObject({ 'x-bookings-user-token': 'bookings-token-fixture' });
+    expect(JSON.stringify(bookings.headers)).not.toContain(TOKEN);
+  });
+
+  it('answers no_end_user_token and calls nothing when the turn has a token only for another source', async () => {
+    const f = vi.fn();
+    vi.stubGlobal('fetch', f);
+    const ctx = { ...(await ctxFor(['northwind', 'acme-delivery'])), endUserTokens: { bookings: 'bookings-token-fixture' } };
+    const out = JSON.parse(await (await toolsByName(ctx)).get('northwind_my_orders')!.invoke({}));
+
+    expect(out).toMatchObject({ ok: false, error: 'no_end_user_token' });
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it('answers no_end_user_token and calls nothing when the turn has no token', async () => {
+    const f = vi.fn();
+    vi.stubGlobal('fetch', f);
+    const out = JSON.parse(await (await toolsByName(await northwindCtx())).get('northwind_my_orders')!.invoke({}));
+
+    expect(out).toMatchObject({ ok: false, error: 'no_end_user_token', message: expect.stringContaining('Northwind API') });
+    expect(f).not.toHaveBeenCalled();
+    expect(getCredentialsForSource).not.toHaveBeenCalled();
+  });
+
+  it('never sends the token to a source that does not declare the header', async () => {
+    const f = vi.fn(async () => res(200, { data: [] }));
+    vi.stubGlobal('fetch', f);
+    await (await toolsByName(await northwindCtx(TOKEN))).get('delivery_list_projects')!.invoke({});
+    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+
+    expect(init.headers).toEqual({ Authorization: 'Bearer tok-fixture', Accept: 'application/json' });
+  });
+
+  it('keeps the token out of every tool\'s description, schema and result, on success and on failure', async () => {
+    const tools = await toolsByName(await northwindCtx(TOKEN));
+    for (const tool of tools.values()) {
+      expect(tool.description).not.toContain(TOKEN);
+      expect(JSON.stringify((tool as unknown as { schema: unknown }).schema)).not.toContain(TOKEN);
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => res(200, [{ id: 'o1' }])));
+
+    expect(await tools.get('northwind_my_orders')!.invoke({})).not.toContain(TOKEN);
+
+    vi.stubGlobal('fetch', vi.fn(async () => res(401, { error: 'expired' })));
+
+    expect(await tools.get('northwind_my_orders')!.invoke({})).not.toContain(TOKEN);
+  });
+});
+
 describe('<prefix>_list_actions', () => {
   it('returns the action catalog — name, description, input schema, reversibility — and how to propose one', async () => {
     await seedSource(ORG, 'acme-delivery');

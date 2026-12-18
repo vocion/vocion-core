@@ -58,6 +58,16 @@ export type TenantClaim = {
    */
   endUserCards?: boolean;
   /**
+   * The end user's own tokens for this turn, keyed by source slug
+   * (`ask_workspace`'s `end_user_tokens`), for the REST and MCP sources that
+   * send them (`tools/restDirect.ts`, `tools/mcpDirect.ts`). Signed, so the container can carry them but
+   * never set, swap or move one to another source. Signed is not sealed: the
+   * claim is readable by whatever holds it, the agent runtime included, for
+   * its short life — which is why the calling app should mint each token to
+   * outlive the turn by little.
+   */
+  endUserTokens?: Record<string, string>;
+  /**
    * The Project this invocation works for (`services/connect/connectionScope.ts`):
    * the endpoint runs each tool as that project's work, so it reaches that
    * project's connections and no other's. Signed, so the container can carry
