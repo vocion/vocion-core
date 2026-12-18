@@ -443,6 +443,13 @@ function checkedMessage(input: AskWorkspaceInput): string {
       throw new WorkspaceTurnError('VALIDATION_FAILED', `idempotency_key must be 1 to ${MAX_IDEMPOTENCY_KEY_CHARS} characters`);
     }
   }
+  // A repeat replays the stored reply without running, so the key must be
+  // held to one end user. The tokens cannot be: the app mints new ones for
+  // every send, retries included. So a keyed ask that reads an end user's
+  // own APIs must name that end user.
+  if (input.idempotencyKey !== undefined && input.endUserTokens && Object.keys(input.endUserTokens).length > 0 && input.endUserId === undefined) {
+    throw new WorkspaceTurnError('VALIDATION_FAILED', 'idempotency_key with end_user_tokens needs end_user_id, so a repeat is only ever replayed to the same end user');
+  }
   if (input.displayText !== undefined && (!input.displayText.trim() || input.displayText.length > MAX_DISPLAY_TEXT_CHARS)) {
     throw new WorkspaceTurnError('VALIDATION_FAILED', `display_text must be 1 to ${MAX_DISPLAY_TEXT_CHARS} characters`);
   }
@@ -562,10 +569,12 @@ async function runWorkspaceTurn(input: AskWorkspaceInput, message: string, deps:
   // log keeps the message as typed, with the routing decision beside it.
   // Each of the agent's replayed turns carries what it ran (services/chat/historyTools.ts).
   // A rerun of a keyed ask answers the message its first attempt saved, so
-  // the history stops just before that row and no second row is written.
+  // that row is left out of the history (the model gets it as the message)
+  // and no second row is written. Anything said after it stays in, so a rerun
+  // that comes after a newer exchange is not answered blind to it.
   const messages = await listMessages({ orgId, conversationId });
   const savedUserMessage = savedUserMessageOf(messages, keyed?.userMessageId ?? null);
-  const history = toHistoryTurns(savedUserMessage ? messages.filter(m => m.id < savedUserMessage.id) : messages, { timeZone });
+  const history = toHistoryTurns(savedUserMessage ? messages.filter(m => m.id !== savedUserMessage.id) : messages, { timeZone });
   const userMessage = savedUserMessage ?? await appendMessage({
     orgId,
     conversationId,
@@ -856,10 +865,20 @@ async function actionsFor(orgId: string, workspace: WorkspaceAddress | null, fil
   if (byId.size === 0) {
     return [];
   }
-  const rows = await db
-    .select({ id: actionRunSchema.id, actionId: actionRunSchema.actionId, status: actionRunSchema.status, result: actionRunSchema.result })
-    .from(actionRunSchema)
-    .where(and(eq(actionRunSchema.orgId, orgId), inArray(actionRunSchema.id, [...byId.keys()])));
+  // By now the reply is saved and paid for. A read that fails here is logged
+  // and answers no actions, rather than failing a turn that answered: a
+  // failure would mark a keyed ask failed, and its retry would run and charge
+  // the whole turn again.
+  let rows: Array<{ id: number; actionId: string; status: string; result: Record<string, unknown> | null }>;
+  try {
+    rows = await db
+      .select({ id: actionRunSchema.id, actionId: actionRunSchema.actionId, status: actionRunSchema.status, result: actionRunSchema.result })
+      .from(actionRunSchema)
+      .where(and(eq(actionRunSchema.orgId, orgId), inArray(actionRunSchema.id, [...byId.keys()])));
+  } catch (error) {
+    console.warn('ask_workspace: could not read back the runs the turn filed; answering without them', { orgId, runIds: [...byId.keys()] }, error);
+    return [];
+  }
   const rowById = new Map(rows.map(r => [r.id, r]));
   return [...byId.values()].flatMap((f) => {
     const row = rowById.get(f.runId);

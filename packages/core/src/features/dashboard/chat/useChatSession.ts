@@ -1555,9 +1555,12 @@ export function useChatSession({
           const stash = readStreamStash();
           const last = hydrated[hydrated.length - 1];
           const stashHere = stash && (stash.conversationId === storedId || (stash.conversationId == null && stash.agentSlug === slug));
-          if (stashHere && last?.role === 'user') {
+          // A tap row (an end user's button, drawn on the person's side) is
+          // not a message waiting on a reply: the tap starts no stream.
+          const lastAwaitsReply = last?.role === 'user' && !last.tap;
+          if (stashHere && lastAwaitsReply) {
             void resumeStream(stash);
-          } else if (last?.role === 'user' || last?.status === 'running') {
+          } else if (lastAwaitsReply || last?.status === 'running') {
             // NO HANDLE TO RE-ATTACH TO (another tab, an older stash, a
             // reload while the turn's row still says running): the server is
             // still answering, so wait for its reply to land rather than

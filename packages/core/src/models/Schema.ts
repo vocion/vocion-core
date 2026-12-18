@@ -2248,7 +2248,8 @@ export const conversationMessageSchema = pgTable('conversation_message', {
  * it belongs to, so a slow first attempt finishing late cannot overwrite the
  * second.
  *
- * Rows are not purged yet.
+ * A row is deleted with its conversation. Rows past the retry window are not
+ * swept yet; that is a follow-up.
  */
 export const askRequestSchema = pgTable(
   'ask_request',
@@ -2269,10 +2270,11 @@ export const askRequestSchema = pgTable(
     attempt: integer('attempt').default(1).notNull(),
     /**
      * The conversation the turn runs in, once known (made by the turn for a
-     * first message). No foreign key, like `third_party_live_chat`: a deleted
-     * conversation leaves the row, and a rerun then refuses CONVERSATION_NOT_FOUND.
+     * first message). Deleting the conversation deletes this row too, so the
+     * stored reply goes with it and a repeat of the key runs afresh rather
+     * than replaying a reply nobody can see any more.
      */
-    conversationId: integer('conversation_id'),
+    conversationId: integer('conversation_id').references(() => conversationSchema.id, { onDelete: 'cascade' }),
     /** The end user's message row, once saved; a rerun answers it rather than saving it again. */
     userMessageId: integer('user_message_id'),
     /** The whole result once answered, returned unchanged to a repeat. */
@@ -2283,6 +2285,8 @@ export const askRequestSchema = pgTable(
   },
   table => [
     uniqueIndex('ask_request_key_uq').on(table.orgId, table.actorId, table.idempotencyKey),
+    // The cascade's lookup when a conversation is deleted.
+    index('ask_request_conversation_idx').on(table.conversationId),
   ],
 );
 

@@ -23,6 +23,9 @@ export function transcriptOf(messages: ChatMessage[], agentName?: string | null)
   const who = (m: ChatMessage): string => (m.role === 'user' ? 'You' : (agentName?.trim() || 'Assistant'));
   return messages
     .map((m) => {
+      if (m.tap) {
+        return `${who(m)}:\n(tapped “${m.tap.label}”)`;
+      }
       const body = m.content.trim();
       // A turn can be all tool work and no prose. Say so rather than emitting
       // a name followed by nothing, which reads as a bug in the copy.

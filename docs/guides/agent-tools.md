@@ -235,7 +235,9 @@ charged. It returns the stored result with `replayed: true` once the first call 
 reply cut at the time limit counts), is refused with `ASK_UNDERWAY` while the first call is still
 running, and runs the turn again on the message already saved, without saving it twice, if the first
 call failed. The same key with a different message, `conversation_id`, `agent_slug`, `display_text`
-or `end_user_id` is refused with `IDEMPOTENCY_KEY_REUSED`. Keys are kept per token. When you send the
+or `end_user_id` is refused with `IDEMPOTENCY_KEY_REUSED`. Keys are kept per token. A keyed ask that
+sends `end_user_tokens` must also send `end_user_id` (else `VALIDATION_FAILED`), so a stored reply is
+only ever replayed to the end user it was written for. When you send the
 agent other words than your user saw, such as a draft card's `draft.prompt` after a tap on its
 label, send what they saw as `display_text` (at most 200 characters): their history shows it, and
 the agent and the dashboard read `message`. Pass `end_user_tokens`, keyed by source slug

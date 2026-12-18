@@ -232,7 +232,7 @@ export async function titleAfterFirstReply(opts: { orgId: string; conversationId
     return { titled: false, reason: 'not-auto' };
   }
   const rows = await db
-    .select({ role: conversationMessageSchema.role, content: conversationMessageSchema.content })
+    .select({ role: conversationMessageSchema.role, content: conversationMessageSchema.content, displayContent: conversationMessageSchema.displayContent })
     .from(conversationMessageSchema)
     .where(and(
       eq(conversationMessageSchema.conversationId, opts.conversationId),
@@ -245,7 +245,8 @@ export async function titleAfterFirstReply(opts: { orgId: string; conversationId
   if (replies.length !== 1 || !question) {
     return { titled: false, reason: 'not-first-reply' };
   }
-  const title = await generateTitle({ orgId: opts.orgId, question: question.content, answer: replies[0]!.content, model: opts.model });
+  // What the person saw, when a calling app sent the model a prompt they never read (`display_content`).
+  const title = await generateTitle({ orgId: opts.orgId, question: question.displayContent ?? question.content, answer: replies[0]!.content, model: opts.model });
   if (!title) {
     return { titled: false, reason: 'no-title' };
   }

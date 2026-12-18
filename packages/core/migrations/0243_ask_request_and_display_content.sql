@@ -23,12 +23,22 @@
 -- The previous release never reads or writes either, so it runs unchanged
 -- against the new schema while containers roll.
 --
--- THE INDEX IS BUILT HERE, not in concurrent/: `ask_request` is created by this
--- same migration, so nothing can be writing to it yet (CONVENTIONS.md, section 1).
+-- DELETED WITH ITS CONVERSATION. `conversation_id` cascades, so deleting a
+-- conversation deletes the stored reply in `result_json` with it, and a repeat
+-- of the key runs afresh instead of replaying a reply nobody can see. Adding
+-- the constraint locks `conversation` only briefly: `ask_request` is empty, so
+-- there is nothing to validate.
+--
+-- THE INDEXES ARE BUILT HERE, not in concurrent/: `ask_request` is created by
+-- this same migration, so nothing can be writing to it yet (CONVENTIONS.md,
+-- section 1). `ask_request_conversation_idx` is the cascade's lookup.
+--
+-- NOT PURGED YET. Rows are kept until their conversation is deleted. A sweep
+-- of rows past the retry window is a follow-up.
 --
 -- REVERSE. Reverting the code alone is safe: the table and the column stay,
 -- unread. Then, once no code reads them:
---   DROP TABLE IF EXISTS "ask_request";
+--   DROP TABLE IF EXISTS "ask_request";  (drops its constraint and indexes too)
 --   ALTER TABLE "conversation_message" DROP COLUMN IF EXISTS "display_content";
 CREATE TABLE IF NOT EXISTS "ask_request" (
   "id" serial PRIMARY KEY NOT NULL,
@@ -46,6 +56,14 @@ CREATE TABLE IF NOT EXISTS "ask_request" (
   "updated_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "ask_request" ADD CONSTRAINT "ask_request_conversation_id_conversation_id_fk" FOREIGN KEY ("conversation_id") REFERENCES "public"."conversation"("id") ON DELETE cascade ON UPDATE no action;
+EXCEPTION
+  WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
 CREATE UNIQUE INDEX IF NOT EXISTS "ask_request_key_uq" ON "ask_request" USING btree ("org_id","actor_id","idempotency_key");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "ask_request_conversation_idx" ON "ask_request" USING btree ("conversation_id");
 --> statement-breakpoint
 ALTER TABLE "conversation_message" ADD COLUMN IF NOT EXISTS "display_content" text;

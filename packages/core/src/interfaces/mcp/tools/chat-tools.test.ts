@@ -66,6 +66,7 @@ const { askFingerprintOf } = await import('@/services/chat/askRequest');
 const { readEndUserMessages } = await import('@/services/chat/endUserHistory');
 const { appendMessage, claimConversationForEndUser, conversationAllowsCaller, createConversation } = await import('@/services/ConversationService');
 const { REQUEST_NOT_WRITTEN_MESSAGE } = await import('@/services/chat/talkToAPerson');
+const { withAdvisoryLock } = await import('@/libs/advisoryLock');
 const { buildServer } = await import('../server');
 const { CARD_INTERNAL_ERROR_MESSAGE, PAUSED_TALK_MESSAGE, TALK_INTERNAL_ERROR_MESSAGE } = await import('./chat-tools');
 const { logger } = await import('@/libs/Logger');
@@ -88,6 +89,28 @@ const cardActionRuns: Array<{ input: unknown; caller: unknown }> = [];
 const CARD_ACTION_ID = 'test.card_ticket';
 const OWNS_KEY_ACTION_ID = 'test.card_owns_key';
 const TAP_ONLY_ACTION_ID = 'test.card_tap_only';
+const FLAKY_ACTION_ID = 'test.card_flaky';
+
+/** The error the test-only flaky action throws next; null lets it succeed. */
+const flakyFailure: { message: string | null } = { message: null };
+
+// A tap is its approval, so it runs at once; only a failure whose text says "busy" is safe to repeat.
+registerAction({
+  id: FLAKY_ACTION_ID,
+  name: 'Test flaky ticket',
+  description: 'A test-only action that fails on demand, in a way safe to repeat or not.',
+  inputSchema: z.object({ topic: z.string().min(1), summary: z.string().min(1) }),
+  grant: 'test_card',
+  external: false,
+  cardRunnable: { callerSchema: CardCallerSchema, tapIsApproval: true },
+  retryableFailure: error => error.includes('busy'),
+  execute: async () => {
+    if (flakyFailure.message) {
+      throw new Error(flakyFailure.message);
+    }
+    return { ok: true };
+  },
+});
 
 // Runs only for the end user who tapped it, like `third_party_live_chat.start`.
 registerAction({
@@ -204,6 +227,7 @@ beforeEach(async () => {
   await db.delete(projectSchema);
   await db.delete(tenantAccountSchema);
   cardActionRuns.length = 0;
+  flakyFailure.message = null;
   await db.insert(tenantAccountSchema).values({ id: 'acct_chat', name: 'Northwind', slug: 'northwind' });
   await db.insert(projectSchema).values({ id: ORG, accountId: 'acct_chat', slug: 'northwind', name: 'Northwind', leadAgentSlug: 'revenue-lead' });
   await db.insert(agentSchema).values([
@@ -1610,6 +1634,187 @@ describe('ask_workspace idempotency_key', () => {
       await server.close();
     }
   });
+
+  it('ignores a late finisher: attempt 1 answering after attempt 2 took over leaves attempt 2\'s reply stored and replayed', async () => {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    scriptedTurn('Attempt two reply.');
+    runAgentDeep.mockImplementationOnce(async () => {
+      await released;
+      return { response: 'Attempt one reply.', traceId: 't1', toolCalls: [] };
+    });
+    const { client, server } = await setup();
+    try {
+      const slowFirst = askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' });
+      await vi.waitFor(() => expect(runAgentDeep).toHaveBeenCalledTimes(1));
+      await db.update(askRequestSchema).set({ updatedAt: new Date(Date.now() - 60 * 60 * 1000) });
+      const takeover = parse<Reply>(await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' }));
+
+      expect(takeover.reply).toBe('Attempt two reply.');
+
+      release();
+      await slowFirst;
+      const [request] = await db.select().from(askRequestSchema);
+      const again = parse<Reply & { replayed?: true }>(await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' }));
+
+      expect(request).toMatchObject({ state: 'answered', attempt: 2 });
+      expect(request!.resultJson).toMatchObject({ reply: 'Attempt two reply.' });
+      expect(again).toMatchObject({ replayed: true, reply: 'Attempt two reply.' });
+    } finally {
+      release();
+      await server.close();
+    }
+  });
+
+  it('lets only one of two simultaneous takeovers of an aged row run the model; the other is told ASK_UNDERWAY', async () => {
+    runAgentDeep.mockRejectedValueOnce(new Error('process died'));
+    const { client, server } = await setup();
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' });
+      await db.update(askRequestSchema).set({ updatedAt: new Date(Date.now() - 60 * 60 * 1000) });
+      runAgentDeep.mockImplementation(async () => {
+        await released;
+        return { response: 'Takeover reply.', traceId: 't', toolCalls: [] };
+      });
+      const calls = [askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' }), askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' })];
+      // The loser answers while the winner's model is still held.
+      const loser = await Promise.race(calls);
+
+      expect(text(loser)).toMatch(/^ASK_UNDERWAY/);
+
+      release();
+      const results = await Promise.all(calls);
+
+      expect(results.filter(r => r.isError)).toHaveLength(1);
+      expect(runAgentDeep).toHaveBeenCalledTimes(2);
+      expect((await db.select().from(askRequestSchema))[0]).toMatchObject({ state: 'answered', attempt: 2 });
+    } finally {
+      release();
+      await server.close();
+    }
+  });
+
+  it('lets only one of two simultaneous first calls with the same key run: one model run, one request row, one conversation, the other ASK_UNDERWAY', async () => {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    runAgentDeep.mockImplementation(async () => {
+      await released;
+      return { response: 'Only reply.', traceId: 't', toolCalls: [] };
+    });
+    const { client, server } = await setup();
+    try {
+      const calls = [askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' }), askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' })];
+      const loser = await Promise.race(calls);
+
+      expect(text(loser)).toMatch(/^ASK_UNDERWAY/);
+
+      release();
+      const results = await Promise.all(calls);
+
+      expect(results.filter(r => r.isError)).toHaveLength(1);
+      expect(runAgentDeep).toHaveBeenCalledTimes(1);
+      expect(await db.select().from(askRequestSchema)).toHaveLength(1);
+      expect(await db.select().from(conversationSchema)).toHaveLength(1);
+    } finally {
+      release();
+      await server.close();
+    }
+  });
+
+  it('reruns in the conversation a crashed first attempt made before it saved the message: no second conversation, exactly one user row', async () => {
+    const conversation = await createConversation({ orgId: ORG, agentSlug: 'revenue-lead', createdBy: 'token:t1', surface: 'mcp' });
+    await db.insert(askRequestSchema).values({
+      orgId: ORG,
+      actorId: 'token:t1',
+      idempotencyKey: 'send-1',
+      fingerprint: askFingerprintOf({ message: 'When does it ship?', conversationId: undefined, agentSlug: 'revenue-lead', displayText: undefined }),
+      state: 'failed',
+      conversationId: conversation.id,
+      userMessageId: null,
+    });
+    scriptedTurn('Your order ships Friday.');
+    const { client, server } = await setup();
+    try {
+      const out = parse<Reply>(await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' }));
+      const rows = await rowsOf(conversation.id);
+
+      expect(out.conversationId).toBe(conversation.id);
+      expect(await db.select().from(conversationSchema)).toHaveLength(1);
+      expect(rows.filter(r => r.role === 'user')).toHaveLength(1);
+      expect(rows.find(r => r.role === 'user')).toMatchObject({ id: out.userMessageId, content: 'When does it ship?' });
+      expect((await db.select().from(askRequestSchema))[0]).toMatchObject({ state: 'answered', attempt: 2 });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('keeps later messages in a rerun\'s history: a retry of A after B was answered sees B, and does not list A as history', async () => {
+    runAgentDeep.mockRejectedValueOnce(new Error('model down'));
+    const { client, server } = await setup();
+    try {
+      await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-A' });
+      const [conversation] = await db.select().from(conversationSchema);
+      scriptedTurn('Returns take 30 days.');
+      await askRaw(client, { message: 'And what about returns?', idempotency_key: 'send-B', conversation_id: conversation!.id });
+      scriptedTurn('Your order ships Friday.');
+      const rerun = parse<Reply>(await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-A' }));
+      const history = historyOfRun(2);
+
+      expect(rerun.conversationId).toBe(conversation!.id);
+      expect(history.some(line => line.includes('And what about returns?'))).toBe(true);
+      expect(history.some(line => line.includes('Returns take 30 days.'))).toBe(true);
+      expect(history.some(line => line.includes('When does it ship?'))).toBe(false);
+      expect((await rowsOf(conversation!.id)).filter(r => r.role === 'user')).toHaveLength(2);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses a keyed ask with end_user_tokens and no end_user_id as VALIDATION_FAILED, before any source check, with nothing run or stored', async () => {
+    scriptedTurn('Ok.');
+    const { client, server } = await setup();
+    try {
+      const out = await client.callTool({ name: 'ask_workspace', arguments: { agent_slug: 'revenue-lead', message: 'Where is my order?', idempotency_key: 'send-1', end_user_tokens: { 'no-such-source': 'tok-1' } } }) as ToolResult;
+
+      expect(out.isError).toBe(true);
+      expect(text(out)).toMatch(/^VALIDATION_FAILED/);
+      expect(runAgentDeep).not.toHaveBeenCalled();
+      expect(await db.select().from(askRequestSchema)).toHaveLength(0);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('deletes the request row with its conversation, so a repeat of the key runs again instead of replaying a reply nobody can see', async () => {
+    scriptedTurn('Your order ships Friday.');
+    const { client, server } = await setup();
+    try {
+      const first = parse<Reply>(await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' }));
+
+      expect(await db.select().from(askRequestSchema)).toHaveLength(1);
+
+      await db.delete(conversationMessageSchema).where(eq(conversationMessageSchema.conversationId, first.conversationId));
+      await db.delete(conversationSchema).where(eq(conversationSchema.id, first.conversationId));
+
+      expect(await db.select().from(askRequestSchema)).toHaveLength(0);
+
+      const again = parse<Reply & { replayed?: true }>(await askRaw(client, { message: 'When does it ship?', idempotency_key: 'send-1' }));
+
+      expect(again.replayed).toBeUndefined();
+      expect(again.conversationId).not.toBe(first.conversationId);
+      expect(runAgentDeep).toHaveBeenCalledTimes(2);
+    } finally {
+      await server.close();
+    }
+  });
 });
 
 describe('ask_workspace display_text', () => {
@@ -1641,6 +1846,19 @@ describe('ask_workspace display_text', () => {
 
       expect(labelledRead!.messages.find(m => m.role === 'user')!.content).toBe('Draft my ticket');
       expect(plainRead!.messages.find(m => m.role === 'user')!.content).toBe('Where is my order?');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('titles a new conversation from the display text, not the hidden prompt', async () => {
+    scriptedTurn('Drafted.');
+    const { client, server } = await setup();
+    try {
+      const out = parse<Reply>(await askRaw(client, { message: PROMPT, display_text: 'Track my order' }));
+      const [conversation] = await db.select().from(conversationSchema).where(eq(conversationSchema.id, out.conversationId));
+
+      expect(conversation!.title).toBe('Track my order');
     } finally {
       await server.close();
     }
@@ -1776,6 +1994,76 @@ describe('tap rows', () => {
       await server.close();
     }
   });
+
+  it('writes a second tap row when Try again runs a retryable failure again (refreshed, done), and the first row says retryable', async () => {
+    scriptedCardTurn(completeInput, FLAKY_ACTION_ID);
+    const { client, server } = await setup();
+    try {
+      const asked = await askForCardAsTapper(client);
+      const tapArgs = { conversation_id: asked.conversationId, card_id: asked.cards[0]!.id, caller: tapper };
+      flakyFailure.message = 'the service was busy';
+      const failed = parse<{ status: string; outcome: string; retryable?: true }>(await client.callTool({ name: 'run_workspace_card', arguments: tapArgs }) as ToolResult);
+
+      expect(failed).toMatchObject({ status: 'failed', outcome: 'created', retryable: true });
+
+      flakyFailure.message = null;
+      const again = parse<{ status: string; outcome: string }>(await client.callTool({ name: 'run_workspace_card', arguments: tapArgs }) as ToolResult);
+      const taps = await tapRowsOf(asked.conversationId);
+
+      expect(again).toMatchObject({ status: 'done', outcome: 'refreshed' });
+      expect(taps).toHaveLength(2);
+      expect(taps[0]!.runsJson).toEqual([expect.objectContaining({ type: 'tap', status: 'failed', outcome: 'created', retryable: true })]);
+      expect(taps[1]!.runsJson).toEqual([expect.objectContaining({ type: 'tap', status: 'done', outcome: 'refreshed' })]);
+      expect(taps[1]!.runsJson![0]).not.toHaveProperty('retryable');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('writes no second tap row when a tap after a non-retryable failure only refreshes the run back to pending', async () => {
+    scriptedCardTurn(completeInput, FLAKY_ACTION_ID);
+    const { client, server } = await setup();
+    try {
+      const asked = await askForCardAsTapper(client);
+      const tapArgs = { conversation_id: asked.conversationId, card_id: asked.cards[0]!.id, caller: tapper };
+      flakyFailure.message = 'the vendor rejected the input';
+      const failed = parse<{ status: string; retryable?: true }>(await client.callTool({ name: 'run_workspace_card', arguments: tapArgs }) as ToolResult);
+
+      expect(failed.status).toBe('failed');
+      expect(failed.retryable).toBeUndefined();
+
+      const again = parse<{ status: string; outcome: string }>(await client.callTool({ name: 'run_workspace_card', arguments: tapArgs }) as ToolResult);
+
+      expect(again).toMatchObject({ status: 'pending', outcome: 'refreshed' });
+      expect(await tapRowsOf(asked.conversationId)).toHaveLength(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('writes no tap row for a Talk to a person tap that answers already_underway while another tap holds the conversation', async () => {
+    const conversationId = await conversationWith('My order arrived damaged.');
+    scriptWriter(completeInput);
+    const { client, server } = await setup();
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      const holding = withAdvisoryLock(`talk_to_a_person:${ORG}:${CARD_ACTION_ID}:c${conversationId}`, () => released);
+      const tapped = parse<{ status: string; outcome: string; runId: number }>(await client.callTool({ name: 'talk_to_a_person', arguments: { conversation_id: conversationId, action_id: CARD_ACTION_ID, caller: tapper } }) as ToolResult);
+
+      expect(tapped).toMatchObject({ outcome: 'already_underway', runId: 0 });
+      expect(await tapRowsOf(conversationId)).toHaveLength(0);
+      expect(await db.select().from(actionRunSchema)).toHaveLength(0);
+
+      release();
+      await holding;
+    } finally {
+      release();
+      await server.close();
+    }
+  }, 20_000);
 
   it('returns the tap row in the end user\'s history with role tap, the label, and what the tap did', async () => {
     scriptedCardTurn(completeInput);

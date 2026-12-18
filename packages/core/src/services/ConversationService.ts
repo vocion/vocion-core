@@ -502,7 +502,8 @@ export async function appendMessage(opts: {
     && opts.role === 'user'
     && conv.titleSource === 'auto'
     && (conv.title === DEFAULT_TITLE || conv.title === '');
-  const derivedTitle = isFirstUser ? firstMessageTitle(opts.content) : conv.title;
+  // Named from what the person saw: a calling app's end user never saw a hidden prompt (`displayContent`).
+  const derivedTitle = isFirstUser ? firstMessageTitle(opts.displayContent ?? opts.content) : conv.title;
   const cost = opts.role === 'assistant' && opts.cost ? opts.cost : null;
 
   const [msg] = await db

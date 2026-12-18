@@ -120,7 +120,8 @@ export async function claimAskRequest(input: {
     eq(askRequestSchema.idempotencyKey, input.idempotencyKey),
   ));
   if (!earlier) {
-    // The conflicting row was there for the insert and gone for the read: nothing deletes these rows today.
+    // The conflicting row was there for the insert and gone for the read (its
+    // conversation was deleted in between). A repeat a moment later claims afresh.
     return { kind: 'underway' };
   }
   return claimEarlierRequest(earlier, input);
@@ -150,11 +151,12 @@ async function claimEarlierRequest(
     return { kind: 'underway' };
   }
   // Failed, or running past any turn's limit: take it over. Only one caller
-  // raises the attempt it read; any other gets no row back and is told the
-  // ask is underway.
+  // raises the attempt it read, and only from the state it read: an attempt
+  // that answered between the read and this write keeps its answer, and the
+  // caller is told the ask is underway (its next repeat replays the answer).
   const [taken] = await db.update(askRequestSchema)
     .set({ state: 'running', attempt: earlier.attempt + 1, updatedAt: input.now })
-    .where(and(eq(askRequestSchema.id, earlier.id), eq(askRequestSchema.attempt, earlier.attempt)))
+    .where(and(eq(askRequestSchema.id, earlier.id), eq(askRequestSchema.attempt, earlier.attempt), eq(askRequestSchema.state, earlier.state)))
     .returning({ attempt: askRequestSchema.attempt });
   if (!taken) {
     return { kind: 'underway' };
