@@ -282,6 +282,32 @@ declare, so the ask succeeds and the conversation is not held to anyone. Every r
 conversation is logged on the server with the workspace and conversation ids (never the end user's id), since the caller
 sees only `CONVERSATION_NOT_FOUND`.
 
+To show a person their past chats, read them back over REST with the same token. Both routes take
+`endUserId` (the id you send as `end_user_id`, required, trimmed, at most 200 characters) and need
+the `read_conversations` capability, which every token's role holds. `endUserId` travels in the
+URL, where request logs keep it, so make it your app's opaque id for the person, never an email,
+phone number or name.
+
+- `GET /api/v1/conversations?endUserId=&before=&limit=` lists that end user's conversations in the
+  workspace as `{ conversations: [{ id, title, messageCount, createdAt, updatedAt }], nextCursor }`,
+  most recently changed first (`updatedAt`, then `id`). `updatedAt` moves on any change to the
+  conversation (a message, a title, an end user claiming it, being marked ended). Pass `nextCursor`
+  as `before` for the next page; it is null on the last. `limit` defaults to 20, at most 50.
+- `GET /api/v1/conversations/:id/messages?endUserId=&after=&limit=` reads one conversation's
+  messages oldest first, as `{ messages: [{ id, role, content, status, createdAt, cards }], cursor }`.
+  `role` is `user` or `assistant`: a workspace person's answer to a Decision the agent filed is
+  written for the agent and is left out. A `failed` turn comes back with empty `content`, since
+  what is stored there is the internal reason it failed. `cards` are the cards that turn put up for
+  the end user, in the shape `ask_workspace` returned them. Pass `cursor` as `after` for newer
+  messages; it waits before a turn still `running`, so replace messages by `id`. `limit` defaults
+  to 100, at most 200. A conversation that is missing, in another workspace, held by no end user or
+  by another one answers the same 404 `CONVERSATION_NOT_FOUND`. Reading never claims a
+  conversation.
+
+The list is by workspace and `endUserId` only, not by token, so an end user's history survives a
+new token. The id is read as unique within the workspace: two apps sharing a workspace must not give
+the same id to different people.
+
 **A tap is not a workspace person's approval, unless the action says it is.** An action that opts in with
 `cardRunnable.tapIsApproval` (`zendesk.create_ticket` and `third_party_live_chat.start`, where the tap is the end user asking for exactly that) runs at once at
 `execute-with-approval`; it is still turned off by a rung below that. For `zendesk.create_ticket` a declared gate's hold still keeps it

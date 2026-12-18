@@ -125,6 +125,10 @@ async function identifyCaller(req: Request | undefined, ip: string | null): Prom
  *   (`/api/v1/sources`, `/api/v1/sources/:slug/sync`) and read agent budgets
  *   (`/api/v1/budgets`). Nothing grants it by role, so a tenant token driving
  *   the registry must carry `manage_sources` or `*` in its grants.
+ * - `read_conversations`, read an end user's chat history back
+ *   (`/api/v1/conversations?endUserId=`,
+ *   `/api/v1/conversations/:id/messages`). Every token's role holds it today:
+ *   `verifyToken` makes each one admin or member, and both hold `*`.
  * Note that this is a grant check in mode `'mutate'`: an owner/PM token and any
  * `['*']` token pass whatever the string, and a narrow-grant token is refused
  * the plain reads too. That asymmetry is deliberate, the registry says which

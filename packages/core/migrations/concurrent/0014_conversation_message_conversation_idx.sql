@@ -1,0 +1,37 @@
+-- Applied outside a transaction by infra/aws/apply-migrations.sh, straight
+-- after the numbered 0014 that creates `conversation_message` with both
+-- columns indexed here.
+--
+-- Nothing indexed `conversation_id` before this: the table had only its
+-- primary key and the full-text index (concurrent/0094), so every read of one
+-- conversation's messages walked the primary key or scanned the whole table.
+-- Those reads all filter on one `conversation_id` and order by `id`, mostly
+-- with a LIMIT:
+--   - an end user's messages, oldest first after a cursor (`id > after`),
+--     services/chat/endUserHistory.ts `readEndUserMessages`;
+--   - the history a turn is handed, oldest first, ConversationService.ts
+--     `listMessages`, and the newest few, `tailMessages`;
+--   - the latest message of a kind, `ORDER BY id DESC LIMIT 1`, across
+--     ConversationService.ts, gates/turnReads.ts, agents/priorTurn.ts,
+--     chat/talkToAPerson.ts, objectives/goalGuard.ts, chat/conversationTitle.ts,
+--     chat/conversationChannel.ts, preview/descriptors.ts and
+--     libs/actions/third-party-live-chat-start.ts.
+-- (`conversation_id`, `id`) answers the filter, the order in either direction
+-- and the `id > after` range in one index scan that stops at the LIMIT, with
+-- no sort. On `conversation_id` alone, rows of one conversation sit in no
+-- particular order, so each read would fetch all of them and sort. A `role`
+-- filter some reads add is checked on the rows the scan returns. It also
+-- serves the ON DELETE CASCADE from `conversation`, which finds a deleted
+-- conversation's messages by this column.
+--
+-- `conversation_message` already exists, so a plain CREATE INDEX would block
+-- every write to it for the length of the build. Numbered 0014 because that is
+-- the migration introducing both columns (CONVENTIONS.md, section 1); the
+-- applier runs any file it has not recorded, so an existing database builds it
+-- on its next deploy.
+--
+-- The DROP clears an INVALID index left behind by a build that died partway:
+-- `IF NOT EXISTS` alone would then skip the retry forever.
+DROP INDEX IF EXISTS "conversation_message_conversation_idx";
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "conversation_message_conversation_idx"
+  ON "conversation_message" USING btree ("conversation_id", "id");

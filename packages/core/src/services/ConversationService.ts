@@ -271,6 +271,15 @@ export async function getConversation(opts: { orgId: string; id: number; viewerI
 }
 
 /**
+ * The longest end user id a calling app may send, the same 200 characters a
+ * tap's `caller.id` may have (`CardCallerSchema`), since the app sends one id
+ * as both. `ask_workspace`'s `end_user_id` and the end-user history routes
+ * (`GET /api/v1/conversations?endUserId=`) read it, so those two cannot drift;
+ * `CardCallerSchema` writes its own 200, so change it with this.
+ */
+export const MAX_END_USER_ID_CHARS = 200;
+
+/**
  * Hold a conversation to one end user of the calling app, the person
  * `ask_workspace`'s `end_user_id` names (`conversation.end_user_id`). The first
  * id named on a conversation is kept, and every later one must match it. Taps

@@ -556,6 +556,15 @@ export default defineConfig<ChromaticConfig>({
       testDir: './e2e/agent-budgets',
       timeout: 60 * 1000,
     },
+    // AG-3784 — one end user's chat history over real HTTP with a minted
+    // member token: the list, its cursor, the messages with their cards, and
+    // the one 404 for every conversation not theirs. `request` fixture only.
+    // Run with: npx playwright test --project=end-user-history
+    {
+      name: 'end-user-history',
+      testDir: './e2e/end-user-history',
+      timeout: 60 * 1000,
+    },
     // #396 — the generated OpenAPI document, and the reference page that
     // renders it. Mostly the `request` fixture; one browser check that the
     // page is behind the login.

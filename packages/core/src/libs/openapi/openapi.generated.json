@@ -1895,6 +1895,203 @@
         ]
       }
     },
+    "/api/v1/conversations": {
+      "get": {
+        "operationId": "get_conversations",
+        "summary": "One end user's conversations in this workspace, most recently changed first, so an app can show the person their past chats.",
+        "tags": [
+          "conversations"
+        ],
+        "security": [
+          {
+            "bearerToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was malformed or failed validation. Codes: `VALIDATION_FAILED`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token or session was missing or invalid. Codes: `UNAUTHORIZED`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is authenticated but not allowed to do this. Codes: `FORBIDDEN`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "One end user's conversations in this workspace, most recently changed first,\nso an app can show the person their past chats. A conversation is theirs\nwhen an `ask_workspace` that named them as `end_user_id` opened or claimed it\n(`conversation.end_user_id`). The list is the workspace's and the end\nuser's, never the token's: any token of the workspace lists the same\nconversations, so the history outlives the token that started it. Send only\nthe id of the person signed in to your app, from your backend's session.\n`endUserId` travels in the URL, where request logs keep it, so make it your\napp's opaque id for the person, never an email, phone number or name.\n\nAnswers 200 with `{ conversations, nextCursor }`. Each conversation is\n`{ id, title, messageCount, createdAt, updatedAt }` (times ISO 8601 in UTC),\nordered by `updatedAt`, then `id`, both newest first. `updatedAt` moves on\nany change to the conversation (a message, a title, an end user claiming it,\nbeing marked ended). `nextCursor` is null on the last page; otherwise pass\nit as `before` for the next. A conversation that changes while you page\nmoves to the top, so it is not on a later page. No conversations is\n`{ conversations: [], nextCursor: null }`, never a 404. Read one with\n`GET /api/v1/conversations/:id/messages`.\nA missing or blank `endUserId` (or one holding a NUL character), a `limit`\nthat is not a whole number from 1, or a `before` this API did not return\nanswers 400 `VALIDATION_FAILED`.\n\nQuery parameters:\n- `endUserId` — required. Your app's id for the person, the `end_user_id` it sends to `ask_workspace`. Trimmed, at most 200 characters.\n- `before` — the `nextCursor` of the previous page. Leave it out for the first.\n- `limit` — at most this many conversations, at least 1 (default 20, at most 50).\n\nRequires the `read_conversations` capability.\nAuth: tenant API token or dashboard session.\n\n**Requires the `read_conversations` capability.** A token without it is refused with 403, and so is a member whose role does not carry it.",
+        "parameters": [
+          {
+            "name": "endUserId",
+            "in": "query",
+            "required": false,
+            "description": "required. Your app's id for the person, the `end_user_id` it sends to `ask_workspace`. Trimmed, at most 200 characters.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "description": "the `nextCursor` of the previous page. Leave it out for the first.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "at most this many conversations, at least 1 (default 20, at most 50).",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "x-required-capability": [
+          "read_conversations"
+        ]
+      }
+    },
+    "/api/v1/conversations/{id}/messages": {
+      "get": {
+        "operationId": "get_conversations_id_messages",
+        "summary": "The messages of one end user's conversation, oldest first by `id`, so an app can show the person a past chat.",
+        "tags": [
+          "conversations"
+        ],
+        "security": [
+          {
+            "bearerToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was malformed or failed validation. Codes: `VALIDATION_FAILED`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token or session was missing or invalid. Codes: `UNAUTHORIZED`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is authenticated but not allowed to do this. Codes: `FORBIDDEN`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such record in this organization. Codes: `CONVERSATION_NOT_FOUND`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "The messages of one end user's conversation, oldest first by `id`, so an app\ncan show the person a past chat. The conversation must be held to this end\nuser (`ask_workspace`'s `end_user_id`): one that does not exist, is in\nanother workspace, is held by no end user, or is held by a different one all\nanswer 404 `CONVERSATION_NOT_FOUND` with the same words, the answer\n`ask_workspace` gives, so the app cannot tell which. Reading never claims a\nconversation; only an ask does. `endUserId` travels in the URL, where\nrequest logs keep it, so make it your app's opaque id for the person, never\nan email, phone number or name.\n\nAnswers 200 with `{ messages, cursor }`. Each message is\n`{ id, role, content, status, createdAt, cards }`: `role` is `user` (the\nperson) or `assistant` (the agent); a workspace person's answer to a\nDecision the agent filed is left out, since it is written for the agent and\ncan carry that person's note. `status` is how an agent turn ended\n(`complete`, `truncated` when the rest arrives as a later `continued`\nmessage, `running` while it is being answered, `failed` when it never\nfinished, with empty `content`), and null on the person's own messages;\n`createdAt` is ISO 8601 in UTC; `cards` are the cards that turn put up for the end user, in the\nshape `ask_workspace` returned them (`{ id, label, actionId, actionLabel?,\ninput, rationale?, draft? }`), empty for most messages. Pass `cursor` as\n`after` on the next read to get only newer messages. The cursor never moves\npast a message still `running`, so a read can repeat a message already seen,\nwith its final text: replace messages by `id`. A bad query parameter answers\n400 `VALIDATION_FAILED`.\n\nQuery parameters:\n- `endUserId` — required. Your app's id for the person, the `end_user_id` it sends to `ask_workspace`. Trimmed, at most 200 characters.\n- `after` — only messages after this cursor.\n- `limit` — at most this many messages, at least 1 (default 100, at most 200).\n\nRequires the `read_conversations` capability.\nAuth: tenant API token or dashboard session.\n\n**Requires the `read_conversations` capability.** A token without it is refused with 403, and so is a member whose role does not carry it.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id from the URL.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "endUserId",
+            "in": "query",
+            "required": false,
+            "description": "required. Your app's id for the person, the `end_user_id` it sends to `ask_workspace`. Trimmed, at most 200 characters.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "only messages after this cursor.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "at most this many messages, at least 1 (default 100, at most 200).",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "x-required-capability": [
+          "read_conversations"
+        ]
+      }
+    },
     "/api/v1/conversations/{id}/records": {
       "get": {
         "operationId": "get_conversations_id_records",

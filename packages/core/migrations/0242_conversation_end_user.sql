@@ -6,18 +6,22 @@
 -- app's own id for the person asking. It is kept here when the conversation is
 -- opened, or by the first ask that names one on a conversation that had none,
 -- and every later ask, card tap and Talk to a person tap must come from that
--- same id. A later change lists an end user's conversations by this column.
+-- same id. The calling app also lists an end user's conversations by this
+-- column (`GET /api/v1/conversations?endUserId=`).
 --
 -- EXPAND ONLY. A nullable column with no default: adding it rewrites nothing
 -- and takes only a brief lock. The previous release never reads or writes it,
 -- so it runs unchanged against the new schema while containers roll. NULL keeps
 -- the meaning it has today: no end user was named.
 --
--- NO INDEX YET. Nothing filters on it in this change; the listing that does
--- adds its index as a concurrent build (CONVENTIONS.md, section 1). The id is
--- the calling app's own, unique only within that app, and one workspace can
--- have several apps (tokens): the listing filters on `created_by` (the token)
--- as well, and indexes (org_id, created_by, end_user_id).
+-- NO INDEX HERE. `conversation` already exists, so its index is a concurrent
+-- build: concurrent/0242_conversation_end_user_idx.sql, on (org_id,
+-- end_user_id, updated_at, id) (CONVENTIONS.md, section 1). The listing filters
+-- on the workspace (`org_id`) and `end_user_id` only, never on `created_by`
+-- (the token): the app's token will be replaced, and a listing by token would
+-- hide every end user's history from the new one. So an id is read as unique
+-- within the workspace, and two apps in one workspace must not give the same
+-- id to different people.
 --
 -- REVERSE. Reverting the code alone is safe and loses nothing: the column and
 -- its values stay, unread, and conversations already held answer as they did

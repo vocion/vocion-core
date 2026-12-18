@@ -1975,9 +1975,10 @@ export const conversationSchema = pgTable(
      * and a card tap or a Talk to a person tap must come from a caller with
      * that id, or the conversation answers as not found
      * (`claimConversationForEndUser`, `conversationAllowsCaller`). NULL for a
-     * member's chat and for any caller that names no end user. The id is unique
-     * only within the app that sent it, so anything that looks conversations up
-     * by it also filters on `createdBy` (the app's token).
+     * member's chat and for any caller that names no end user. Anything that
+     * looks conversations up by it filters on `orgId` and this id only, never
+     * on `createdBy` (the app's token): the token will be replaced, and the end
+     * user's history must outlive it (`services/chat/endUserHistory.ts`).
      */
     endUserId: text('end_user_id'),
     /**
@@ -2043,6 +2044,10 @@ export const conversationSchema = pgTable(
     // together.
     index('conversation_org_agent_updated_idx').on(table.orgId, table.agentSlug, table.updatedAt),
     index('conversation_org_scope_idx').on(table.orgId, table.scopeRef, table.updatedAt),
+    // One end user's conversations, newest first, keyset on (updated_at, id)
+    // (`services/chat/endUserHistory.ts`). Built CONCURRENTLY in
+    // migrations/concurrent/0242 — declared here for the ORM.
+    index('conversation_org_end_user_updated_idx').on(table.orgId, table.endUserId, table.updatedAt, table.id),
   ],
 );
 
@@ -2196,6 +2201,11 @@ export const conversationMessageSchema = pgTable('conversation_message', {
   // Full-text search over message content for the rail's history search.
   // Built CONCURRENTLY in migrations/concurrent/0094 — declared here for the ORM.
   index('conversation_message_content_fts_idx').using('gin', sql`to_tsvector('simple', ${table.content})`),
+  // One conversation's messages in id order, either direction, and after a
+  // cursor (`readEndUserMessages`, `listMessages`, every "latest message"
+  // read). Built CONCURRENTLY in migrations/concurrent/0014 — declared here
+  // for the ORM.
+  index('conversation_message_conversation_idx').on(table.conversationId, table.id),
 ]);
 
 /**

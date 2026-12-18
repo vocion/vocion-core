@@ -42,6 +42,7 @@ import { logger } from '@/libs/Logger';
 import { failureForLog, talkToAPerson } from '@/services/chat/talkToAPerson';
 import { runWorkspaceCard, WorkspaceCardError } from '@/services/chat/workspaceCards';
 import { askWorkspace, listAgentRoster, MAX_MESSAGE_CHARS, WorkspaceTurnError } from '@/services/chat/workspaceTurn';
+import { MAX_END_USER_ID_CHARS } from '@/services/ConversationService';
 import { WorkspacePausedError } from '@/services/workspacePause';
 import { mcpCaller } from './mcpCaller';
 
@@ -80,7 +81,7 @@ export function chatTools(config: McpConfig, identity?: { userId: string; princi
         conversation_id: z.number().int().positive().optional().describe('Continue this conversation (from an earlier reply). Its agent answers; no routing.'),
         title: z.string().min(1).max(200).optional().describe('Title for a new conversation. Omit and the first message names it.'),
         end_user_cards: z.boolean().optional().describe('Set true only if your app has end users who tap buttons and will call run_workspace_card: cards for actions an end user may run then come back in `cards` instead of going to Review. Default false: cards are filed to Review for a person and no `cards` key is returned.'),
-        end_user_id: z.string().trim().min(1).max(200).optional().describe('Your app\'s own id for the end user asking (the same id you send as `caller.id` on a tap), from your backend\'s session, never from the browser. A new conversation is kept for that end user; an existing one no end user holds yet becomes theirs. From then on the conversation answers CONVERSATION_NOT_FOUND to an ask with a different end_user_id or none, and to a tap whose caller.id differs. Send it on every ask when your app has end users, and give each of them their own conversation.'),
+        end_user_id: z.string().trim().min(1).max(MAX_END_USER_ID_CHARS).optional().describe('Your app\'s own id for the end user asking (the same id you send as `caller.id` on a tap), from your backend\'s session, never from the browser. A new conversation is kept for that end user; an existing one no end user holds yet becomes theirs. From then on the conversation answers CONVERSATION_NOT_FOUND to an ask with a different end_user_id or none, and to a tap whose caller.id differs. Send it on every ask when your app has end users, and give each of them their own conversation.'),
       },
       handler: async (input) => {
         const { message, agent_slug, conversation_id, title, end_user_cards, end_user_id } = input as { message: string; agent_slug?: string; conversation_id?: number; title?: string; end_user_cards?: boolean; end_user_id?: string };
