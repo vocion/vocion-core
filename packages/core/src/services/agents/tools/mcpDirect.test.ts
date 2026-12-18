@@ -3,14 +3,15 @@ import type { RuntimeContext } from '../types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/libs/DB');
-vi.mock('@/libs/outboundMcp/sources', async importOriginal => ({ ...await importOriginal<typeof import('@/libs/outboundMcp/sources')>(), loadMcpSources: async () => [{ slug: 'finance', config: { readTools: ['read'], writeTools: ['write'] } }] }));
+const remote = vi.hoisted(() => ({ readOnly: true, calls: 0, sessions: 0, fail: false, transportFail: false, result: { ok: true } as Record<string, unknown>, endUserHeader: undefined as string | undefined, headers: [] as Array<Record<string, string> | undefined> }));
+vi.mock('@/libs/outboundMcp/sources', async importOriginal => ({ ...await importOriginal<typeof import('@/libs/outboundMcp/sources')>(), loadMcpSources: async () => [{ slug: 'finance', name: 'Finance', config: remote.endUserHeader ? { readTools: ['read'], writeTools: [], endUserHeader: remote.endUserHeader } : { readTools: ['read'], writeTools: ['write'] } }] }));
 vi.mock('@/services/SourceCredentialService', () => ({ getCredentialsForSource: async () => ({ baseUrl: 'https://example.com/mcp', token: 'test' }) }));
-const remote = vi.hoisted(() => ({ readOnly: true, calls: 0, sessions: 0, fail: false, transportFail: false, result: { ok: true } as Record<string, unknown> }));
 vi.mock('@/libs/outboundMcp/client', async importOriginal => ({
   ...await importOriginal<typeof import('@/libs/outboundMcp/client')>(),
   mcpCredentialsOf: (x: unknown) => x,
-  withMcp: async (_x: unknown, fn: (x: unknown) => unknown) => {
+  withMcp: async (_x: unknown, fn: (x: unknown) => unknown, headers?: Record<string, string>) => {
     remote.sessions++;
+    remote.headers.push(headers);
     if (remote.transportFail) {
       throw new Error('secret-transport-token');
     }
@@ -33,7 +34,7 @@ function context(allowed = ['finance']): RuntimeContext {
 }
 
 describe('MCP source scope', () => {
-  beforeEach(() => Object.assign(remote, { readOnly: true, calls: 0, sessions: 0, fail: false, transportFail: false, result: { ok: true } }));
+  beforeEach(() => Object.assign(remote, { readOnly: true, calls: 0, sessions: 0, fail: false, transportFail: false, result: { ok: true }, endUserHeader: undefined, headers: [] }));
 
   it('formats structured results once, preserving other content and metadata', async () => {
     const structuredContent = { records: Array.from({ length: 25 }, (_, id) => ({ id, description: 'Expense record' })) };
@@ -154,5 +155,59 @@ describe('MCP source scope', () => {
     expect(JSON.parse(result).isError).toBe(true);
     expect(result).not.toContain('secret-');
     expect(remote.calls).toBe(0);
+  });
+});
+
+describe('a source with an endUserHeader', () => {
+  const TOKEN = 'end-user-token-fixture';
+
+  beforeEach(() => Object.assign(remote, { readOnly: true, calls: 0, sessions: 0, fail: false, transportFail: false, result: { ok: true }, endUserHeader: 'x-finance-user-token', headers: [] }));
+
+  it('sends the turn\'s token for its own slug in that header on a read', async () => {
+    const read = mcpTools({ ...context(), endUserTokens: { finance: TOKEN } }).find(t => t.name === 'mcp_read')!;
+    const result = await read.invoke({ sourceSlug: 'finance', name: 'read', input: {} }) as string;
+
+    expect(remote.headers).toEqual([{ 'x-finance-user-token': TOKEN }]);
+    expect(remote.calls).toBe(1);
+    expect(result).not.toContain(TOKEN);
+  });
+
+  it.each([
+    ['no token', undefined],
+    ['a token only for another source', { bookings: 'bookings-token-fixture' }],
+  ])('answers no_end_user_token and opens no session when the turn has %s', async (_label, endUserTokens) => {
+    const read = mcpTools({ ...context(), ...(endUserTokens ? { endUserTokens } : {}) }).find(t => t.name === 'mcp_read')!;
+    const result = await read.invoke({ sourceSlug: 'finance', name: 'read', input: {} }) as string;
+
+    expect(JSON.parse(result)).toMatchObject({ isError: true, error: 'no_end_user_token', message: expect.stringContaining('Finance') });
+    expect(result).not.toContain('bookings-token-fixture');
+    expect(remote.sessions).toBe(0);
+    expect(remote.calls).toBe(0);
+  });
+
+  it('discovers tools with the workspace credential alone, with or without a token', async () => {
+    const list = mcpTools({ ...context(), endUserTokens: { finance: TOKEN } }).find(t => t.name === 'mcp_list_tools')!;
+    const result = await list.invoke({ sourceSlug: 'finance' }) as string;
+
+    expect(JSON.parse(result).tools).toHaveLength(1);
+    expect(remote.headers).toEqual([undefined]);
+    expect(result).not.toContain(TOKEN);
+  });
+
+  it('keeps the token out of the answer when the read fails', async () => {
+    remote.transportFail = true;
+    const read = mcpTools({ ...context(), endUserTokens: { finance: TOKEN } }).find(t => t.name === 'mcp_read')!;
+    const result = await read.invoke({ sourceSlug: 'finance', name: 'read', input: {} }) as string;
+
+    expect(JSON.parse(result).isError).toBe(true);
+    expect(result).not.toContain(TOKEN);
+  });
+
+  it('never sends a token to a source that declares no header', async () => {
+    remote.endUserHeader = undefined;
+    const read = mcpTools({ ...context(), endUserTokens: { finance: TOKEN } }).find(t => t.name === 'mcp_read')!;
+    await read.invoke({ sourceSlug: 'finance', name: 'read', input: {} });
+
+    expect(remote.headers).toEqual([undefined]);
   });
 });

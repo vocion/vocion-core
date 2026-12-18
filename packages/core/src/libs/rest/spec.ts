@@ -43,6 +43,16 @@ export const REST_LIST_ACTIONS_TOOL = 'list_actions';
  */
 const RESERVED_HEADERS = new Set(['authorization', 'proxy-authorization', 'accept', 'content-type', 'content-length', 'content-encoding', 'host', 'cookie', 'connection', 'keep-alive', 'transfer-encoding', 'te', 'upgrade']);
 
+/**
+ * The name of a header that carries an end user's own token: a header name,
+ * and never one of {@link RESERVED_HEADERS}. One rule for every source kind
+ * that takes an `endUserHeader` (`libs/outboundMcp/sources.ts` adds the
+ * headers its own transport sets).
+ */
+export const endUserHeaderName = z.string()
+  .regex(/^[a-z0-9-]+$/i, 'must be an HTTP header name: letters, digits and dashes')
+  .refine(name => !RESERVED_HEADERS.has(name.toLowerCase()), 'is set by the client or the credential; name a header of the API\'s own');
+
 /** An endpoint or tool name: a snake_case identifier, so `<prefix>_<name>` is a valid tool name. */
 const NameSchema = z.string().regex(/^[a-z][a-z0-9_]*$/, 'must be snake_case: lowercase letters, digits and underscores, starting with a letter');
 
@@ -184,10 +194,7 @@ export const restConfigSchema = z.object({
    * only: a write runs after review, when no end user's turn is open, so a
    * source that sets this declares no `actions`.
    */
-  endUserHeader: z.string()
-    .regex(/^[a-z0-9-]+$/i, 'must be an HTTP header name: letters, digits and dashes')
-    .refine(name => !RESERVED_HEADERS.has(name.toLowerCase()), 'is set by the client or the credential; name a header of the API\'s own')
-    .optional(),
+  endUserHeader: endUserHeaderName.optional(),
   /** The path Test connection GETs. Any 2xx counts. */
   healthPath: z.string().regex(/^\//, 'must start with /').default('/'),
   /** Live READ endpoints — one agent tool each. */

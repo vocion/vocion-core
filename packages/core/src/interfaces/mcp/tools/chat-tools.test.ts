@@ -293,7 +293,8 @@ describe('ask_workspace', () => {
 
   /**
    * Two REST sources that take an end user's token, one that does not, and
-   * one the revenue lead does not hold; the revenue lead holds the first three.
+   * one the revenue lead does not hold; an MCP source that takes one and one
+   * that does not. The revenue lead holds all but `contoso`.
    */
   async function seedTokenSources() {
     const rest = (toolPrefix: string, endUserHeader?: string) => ({ _connector: 'rest', toolPrefix, ...(endUserHeader ? { endUserHeader } : {}), tools: [{ name: 'mine', method: 'GET', path: '/me' }] });
@@ -302,12 +303,14 @@ describe('ask_workspace', () => {
       { orgId: ORG, slug: 'bookings', kind: 'plugin', configJson: rest('bookings', 'x-bookings-user-token') },
       { orgId: ORG, slug: 'acme-delivery', kind: 'plugin', configJson: rest('delivery') },
       { orgId: ORG, slug: 'contoso', kind: 'plugin', configJson: rest('contoso', 'x-contoso-user-token') },
+      { orgId: ORG, slug: 'kestrel', kind: 'plugin', configJson: { _connector: 'mcp', readTools: ['my_account'], endUserHeader: 'x-kestrel-user-token' } },
+      { orgId: ORG, slug: 'larkfield', kind: 'plugin', configJson: { _connector: 'mcp', readTools: ['search'] } },
     ]);
-    await db.update(agentSchema).set({ connectorSources: ['northwind', 'bookings', 'acme-delivery'] }).where(eq(agentSchema.slug, 'revenue-lead'));
+    await db.update(agentSchema).set({ connectorSources: ['northwind', 'bookings', 'acme-delivery', 'kestrel', 'larkfield'] }).where(eq(agentSchema.slug, 'revenue-lead'));
   }
 
   it('hands each end-user token to the turn under its own source, and nowhere else: not the message, not the stored conversation, not the reply', async () => {
-    const TOKENS = { northwind: 'northwind-token-fixture', bookings: 'bookings-token-fixture' };
+    const TOKENS = { northwind: 'northwind-token-fixture', bookings: 'bookings-token-fixture', kestrel: 'kestrel-token-fixture' };
     await seedTokenSources();
     scriptedTurn('You have two orders.');
     const { client, server } = await setup();
@@ -334,6 +337,7 @@ describe('ask_workspace', () => {
   it.each([
     ['a misspelt slug', { northwnd: 'refused-token-fixture' }, 'northwnd'],
     ['a source with no endUserHeader', { 'acme-delivery': 'refused-token-fixture' }, 'acme-delivery'],
+    ['an MCP source with no endUserHeader', { larkfield: 'refused-token-fixture' }, 'larkfield'],
     ['a source the agent does not hold', { contoso: 'refused-token-fixture' }, 'contoso'],
   ])('refuses the whole call, before any conversation or turn, for %s', async (_label, tokens, refused) => {
     await seedTokenSources();

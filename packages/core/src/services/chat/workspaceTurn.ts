@@ -38,6 +38,7 @@ import { newCardId } from '@/libs/cards/card';
 import { db } from '@/libs/DB';
 import { appBaseUrl, workspaceUrl } from '@/libs/links';
 import { readModelPrefs } from '@/libs/llm/modelPrefs';
+import { loadMcpSources } from '@/libs/outboundMcp/sources';
 import { loadRestSources } from '@/libs/rest/sources';
 import { workspaceTimeZone } from '@/libs/time/workspaceTimeZone';
 import { actionRunSchema } from '@/models/Schema';
@@ -171,11 +172,12 @@ export type AskWorkspaceInput = {
   endUserCards?: boolean;
   /**
    * The end user's own tokens, which the calling app minted for this turn,
-   * keyed by source slug (`end_user_tokens`). A REST source sends only the
-   * token under its own slug, in its `endUserHeader`, so each API answers for
-   * this end user and no other, and the caller (never the model's choice of
-   * tool) decides which API gets which token (`services/agents/tools/restDirect.ts`).
-   * Every slug must be a REST source with an `endUserHeader` the answering
+   * keyed by source slug (`end_user_tokens`). A REST or MCP source sends only
+   * the token under its own slug, in its `endUserHeader`, so each API answers
+   * for this end user and no other, and the caller (never the model's choice
+   * of tool) decides which API gets which token
+   * (`services/agents/tools/restDirect.ts`, `mcpDirect.ts`).
+   * Every slug must be a REST or MCP source with an `endUserHeader` the answering
    * agent can read, or the turn is refused before it runs
    * (`END_USER_TOKEN_SOURCE`). Secrets: they ride the turn's runtime context
    * and the signed tool claim and nothing else — not the message, the
@@ -267,8 +269,8 @@ function surfaceNote(actorId: string, endUserCards: boolean): string {
 
 /**
  * Refuses a turn whose `end_user_tokens` names a source that would not take
- * its token: one that is not a REST source with an `endUserHeader` in this
- * workspace, or one the answering agent cannot read (not in its
+ * its token: one that is not a REST or MCP source with an `endUserHeader` in
+ * this workspace, or one the answering agent cannot read (not in its
  * `connectorSources`, or outside the caller's source ACL). The whole call is
  * refused rather than the bad slug dropped, so a typo fails at once and not
  * as a `no_end_user_token` after a full agent turn. The message names slugs,
@@ -282,12 +284,13 @@ function surfaceNote(actorId: string, endUserCards: boolean): string {
  */
 async function checkEndUserTokenSources(args: { orgId: string; agentSlug: string; connectorSources: readonly string[]; allowedSourceSlugs: readonly string[]; slugs: string[] }): Promise<void> {
   const readable = args.slugs.filter(slug => args.connectorSources.includes(slug) && args.allowedSourceSlugs.includes(slug));
-  const taking = new Set((await loadRestSources(args.orgId, readable)).filter(spec => spec.config.endUserHeader).map(spec => spec.slug));
+  const [rest, mcp] = await Promise.all([loadRestSources(args.orgId, readable), loadMcpSources(args.orgId, readable)]);
+  const taking = new Set([...rest, ...mcp].filter(source => source.config.endUserHeader).map(source => source.slug));
   const refused = args.slugs.filter(slug => !taking.has(slug));
   if (refused.length > 0) {
     throw new WorkspaceTurnError(
       'END_USER_TOKEN_SOURCE',
-      `end_user_tokens names ${refused.map(slug => `"${slug}"`).join(', ')}, which agent "${args.agentSlug}" cannot send an end-user token to: each slug must be a REST source with an endUserHeader that this agent reads. Nothing was run.`,
+      `end_user_tokens names ${refused.map(slug => `"${slug}"`).join(', ')}, which agent "${args.agentSlug}" cannot send an end-user token to: each slug must be a REST or MCP source with an endUserHeader that this agent reads. Nothing was run.`,
       { refused },
     );
   }

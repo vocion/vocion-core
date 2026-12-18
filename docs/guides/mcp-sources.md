@@ -13,6 +13,29 @@ config:
 
 Connect a **REST or MCP API (bearer token)** credential to the source, using the complete HTTPS MCP endpoint as `baseUrl`. The existing credential platform supports multiple independent endpoint/token pairs per workspace. Credentials remain in the vault, never in YAML. Redirects and private network endpoints are refused.
 
+## Reads for one end user (`endUserHeader`)
+
+Some servers answer for one end user of *your* app: a shopper's orders, a member's bookings. Those people are not members of the workspace, so `auth: person` does not fit them. Set `endUserHeader` to the header your server reads the end user's token from:
+
+```yaml
+slug: northwind
+name: Northwind
+kind: mcp
+config:
+  endUserHeader: x-northwind-user-token
+  readTools: [my_orders, my_account]
+```
+
+The calling app passes its user's token per message in `ask_workspace`'s `end_user_tokens`, under this source's slug ([Asking the workspace](agent-tools.md#asking-the-workspace)). It is the same key, the same token map and the same rules as a REST source's ([Reads for one end user](rest.md#reads-for-one-end-user), which also says how the calling app should mint the token):
+
+- **A read sends the token for this source's slug** in that header, beside the workspace's bearer in `Authorization`. The caller chooses which server gets which token; the model's choice of tool does not.
+- **No token, no call.** `mcp_read` on a turn with no token for this slug answers `no_end_user_token` and opens no session.
+- **Discovery needs no end user.** `mcp_list_tools` and Test connection send the workspace's bearer alone, so the server must answer `initialize` and `tools/list` without the header and require it on `tools/call`.
+- **Reads only.** The source declares no `writeTools`, `actTools` or `updatesTool`: each of those runs when no end user's turn is open. It is a `token` source, never `auth: person`.
+- **The name** is letters, digits and dashes, and never one the credential or the transport sets (`Authorization`, `Content-Type`, `Mcp-Session-Id`, `Mcp-Protocol-Version`, `Last-Event-ID` and the rest of the REST list, in any case).
+
+The token is never stored, logged or shown to the model. A turn that carries one gets no AgentCore Memory.
+
 ## Each person signs in (`auth: person`)
 
 A server that answers each person by their own identity, with its own document permissions, roles or MFA, cannot be read with one workspace token: everyone would read as whoever pasted it. Declare the endpoint and let each person sign in:

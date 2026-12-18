@@ -30,14 +30,16 @@ export function mcpCredentialsOf(raw: Record<string, unknown> | undefined): McpC
  * One authenticated session per operation; no credentials or clients cross tenants.
  * @param credentials - Credentials for this source only.
  * @param work - The operation to run in this session.
+ * @param extraHeaders - Extra headers for this session (an end user's token, `sources.ts` `endUserHeader`); never logged, and never over the bearer.
  */
-export async function withMcp<T>(credentials: McpCredentials, work: (client: Client) => Promise<T>): Promise<T> {
+export async function withMcp<T>(credentials: McpCredentials, work: (client: Client) => Promise<T>, extraHeaders?: Record<string, string>): Promise<T> {
   if (!(await resolvesPublicly(credentials.baseUrl)).ok) {
     throw new Error('MCP endpoint must resolve to a public address.');
   }
   const client = new Client({ name: 'vocion', version: '1.0.0' });
   const transport = new StreamableHTTPClientTransport(new URL(credentials.baseUrl), {
-    requestInit: { headers: { Authorization: `Bearer ${credentials.token}` }, redirect: 'error' },
+    // Extras are keyed lowercase and go first, so none is sent beside or over the bearer.
+    requestInit: { headers: { ...Object.fromEntries(Object.entries(extraHeaders ?? {}).map(([name, value]) => [name.toLowerCase(), value]).filter(([name]) => name !== 'authorization')), Authorization: `Bearer ${credentials.token}` }, redirect: 'error' },
   });
   try {
     await client.connect(transport, { timeout: 30_000 });

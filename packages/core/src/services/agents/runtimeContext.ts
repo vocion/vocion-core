@@ -197,10 +197,10 @@ export type RuntimeContextOptions = {
   endUserCards?: boolean;
   /**
    * The end user's own tokens for this turn, keyed by source slug
-   * (`ask_workspace` with `end_user_tokens`). A REST source that declares an
-   * `endUserHeader` sends only the token under its own slug
-   * (`tools/restDirect.ts`). Secrets: never logged, never persisted, never
-   * shown to the model.
+   * (`ask_workspace` with `end_user_tokens`). A REST or MCP source that
+   * declares an `endUserHeader` sends only the token under its own slug
+   * (`tools/restDirect.ts`, `tools/mcpDirect.ts`). Secrets: never logged,
+   * never persisted, never shown to the model.
    */
   endUserTokens?: Record<string, string>;
   /** Where the person is in the app right now, read by the `page_context` tool. */

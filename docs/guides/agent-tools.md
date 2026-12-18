@@ -228,12 +228,13 @@ agent answers, no routing), `title` to name a new one, and `end_user_cards: true
 end users who tap buttons (default `false`: every card the agent puts up is filed to Review for a
 person, and the result has no `cards` key). Pass `end_user_tokens`, keyed by source slug
 (`{ "northwind": "<token>" }`, each token at most 4096 characters, at most 20 sources), with your
-end user's own short-lived token for each of your APIs the agent reads through a REST source that
-sets `endUserHeader`. Each source sends only the token under its own slug, in that header, on every
-read this turn; a source with no token here answers `no_end_user_token` and is not called. Every
-slug must be a REST source with an `endUserHeader` that the answering agent reads, or the whole
-call is refused with `END_USER_TOKEN_SOURCE` before the agent runs. Tokens are never stored or shown
-to the agent ([REST sources](rest.md#reads-for-one-end-user)). A turn longer than `VOCION_CHAT_TURN_LIMIT_MS` (120s) returns what was said so far
+end user's own short-lived token for each of your APIs the agent reads through a REST or MCP source
+that sets `endUserHeader`. Each source sends only the token under its own slug, in that header, on
+every read this turn; a source with no token here answers `no_end_user_token` and is not called.
+Every slug must be a REST or MCP source with an `endUserHeader` that the answering agent reads, or
+the whole call is refused with `END_USER_TOKEN_SOURCE` before the agent runs. Tokens are never
+stored or shown to the agent ([REST sources](rest.md#reads-for-one-end-user),
+[MCP sources](mcp-sources.md#reads-for-one-end-user-enduserheader)). A turn longer than `VOCION_CHAT_TURN_LIMIT_MS` (120s) returns what was said so far
 with `truncated: true`; the rest lands in the conversation when the turn finishes. With
 `end_user_cards: true`, `cards` holds the cards put up before the cut; a card the agent puts up
 after it has no reply left to ride on, so it is filed to Review as without cards. `list_agents` is

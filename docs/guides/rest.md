@@ -325,8 +325,9 @@ the source then sends that token in that header, beside the credential's own
 - **One token per source, chosen by the caller.** A source sends only the
   token under its own slug, so which API gets which token is the calling
   app's choice, never the model's choice of tool. A slug that is not a REST
-  source with `endUserHeader` the agent reads refuses the whole call
-  (`END_USER_TOKEN_SOURCE`) before the agent runs.
+  or MCP source with `endUserHeader` the agent reads refuses the whole call
+  (`END_USER_TOKEN_SOURCE`) before the agent runs. An MCP source takes the
+  same key ([MCP sources](mcp-sources.md#reads-for-one-end-user-enduserheader)).
 - **No token, no call.** A turn with no token for the source — the
   dashboard, Slack, a mission, an app that left it out — gets
   `no_end_user_token` and the API is never called.
