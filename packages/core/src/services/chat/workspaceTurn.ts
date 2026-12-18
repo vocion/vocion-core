@@ -27,6 +27,7 @@
 import type { RoutingDecision } from '@/services/agents/router';
 import type { AgentEvent } from '@/services/agents/types';
 import type { RunCostScope } from '@/services/budget/runCost';
+import type { AskRequestHold } from '@/services/chat/askRequest';
 import type { CollectedDoc } from '@/services/chat/runCollector';
 import type { WorkspaceCard } from '@/services/chat/workspaceCards';
 import type { WorkspaceAddress } from '@/services/ProjectService';
@@ -48,6 +49,7 @@ import { listAgents, runAgentDeep } from '@/services/AgentService';
 import { askUrlFor } from '@/services/AskService';
 import { withRunCost } from '@/services/budget/runCost';
 import { preflightCheck } from '@/services/BudgetService';
+import { askFingerprintOf, claimAskRequest, failAskRequest, finishAskRequest, MAX_IDEMPOTENCY_KEY_CHARS, recordAskProgress } from '@/services/chat/askRequest';
 import { autoProposeRecommendationDetailed } from '@/services/chat/autoPropose';
 import { scheduleConversationTitle } from '@/services/chat/conversationTitle';
 import { RunCollector } from '@/services/chat/runCollector';
@@ -60,6 +62,9 @@ import { stoppedShort } from './turnStatus';
 
 /** The most a caller may say in one turn. */
 export const MAX_MESSAGE_CHARS = 20_000;
+
+/** The longest `display_text`: a button's label, not a message. */
+export const MAX_DISPLAY_TEXT_CHARS = 200;
 
 const DEFAULT_TURN_TIME_LIMIT_MS = 120_000;
 
@@ -193,6 +198,23 @@ export type AskWorkspaceInput = {
    */
   endUserTokens?: Record<string, string>;
   /**
+   * The calling app's id for this one send (`idempotency_key`, 1-200
+   * characters), so a send it repeats runs the turn once: a repeat gets the
+   * stored result (`replayed: true`), ASK_UNDERWAY while the first still runs,
+   * or a rerun on the saved message when it failed
+   * (`services/chat/askRequest.ts`). Sent again with a different message,
+   * conversation, agent, display text or end user it is refused,
+   * IDEMPOTENCY_KEY_REUSED. Absent, every call runs.
+   */
+  idempotencyKey?: string;
+  /**
+   * What the end user saw in place of `message` (`display_text`, at most 200
+   * characters), such as a draft card's label while `message` is its
+   * `draft.prompt`. Stored on the message row (`display_content`) and shown in
+   * the end user's history; the model and the dashboard read `message`.
+   */
+  displayText?: string;
+  /**
    * The note under the message telling the agent how it is being reached.
    * Absent, the MCP note: there is no screen beside the reply.
    */
@@ -240,6 +262,12 @@ export type AskWorkspaceResult = {
   cards?: WorkspaceCard[];
   /** The conversation in the dashboard, workspace-aware. */
   url: string;
+  /**
+   * True when this is the stored result of an earlier call with the same
+   * `idempotency_key`: nothing ran and nothing was charged this time. Absent
+   * on a call that ran the turn.
+   */
+  replayed?: true;
 };
 
 /** Dependency seam so the turn is testable without a model. */
@@ -338,12 +366,70 @@ async function checkEndUserTokenSources(args: { orgId: string; agentSlug: string
  * agent over budget (`BUDGET_EXCEEDED`). A turn that fails inside the harness throws
  * `AGENT_FAILED` after the message is already in the conversation — the same
  * trail the web route leaves when a stream errors.
+ *
+ * With an `idempotencyKey`, a repeat of the same send runs nothing and returns
+ * the stored result with `replayed: true`; it is refused with `ASK_UNDERWAY`
+ * while the first call still runs, and with `IDEMPOTENCY_KEY_REUSED` when the
+ * key came with a different ask or end user (`services/chat/askRequest.ts`).
  * @param input - The turn.
  * @param overrides - Test seam; anything omitted uses the real thing.
  */
 export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<WorkspaceTurnDeps> = {}): Promise<AskWorkspaceResult> {
   const deps: WorkspaceTurnDeps = { ...defaultDeps, ...overrides };
-  const { orgId, actorId } = input;
+  const message = checkedMessage(input);
+  const idempotencyKey = input.idempotencyKey?.trim();
+  if (!idempotencyKey) {
+    return runWorkspaceTurn(input, message, deps, null);
+  }
+
+  const claim = await claimAskRequest({
+    orgId: input.orgId,
+    actorId: input.actorId,
+    idempotencyKey,
+    endUserId: input.endUserId,
+    fingerprint: askFingerprintOf({ message, conversationId: input.conversationId, agentSlug: input.agentSlug, displayText: input.displayText }),
+    staleAfterMs: 2 * (input.timeLimitMs ?? turnTimeLimitMs()),
+    now: new Date(),
+  });
+  if (claim.kind === 'answered') {
+    return { ...claim.result, replayed: true };
+  }
+  if (claim.kind === 'underway') {
+    throw new WorkspaceTurnError('ASK_UNDERWAY', 'An ask with this idempotency_key is still running. Nothing new was run. Send it again in a moment to get the answer once it is saved.');
+  }
+  if (claim.kind === 'reused') {
+    throw new WorkspaceTurnError('IDEMPOTENCY_KEY_REUSED', 'This idempotency_key was sent before with a different message, conversation_id, agent_slug, display_text or end_user_id. Nothing was run. Send a new key for a new message.');
+  }
+
+  const keyed: KeyedTurn = claim.kind === 'new'
+    ? { hold: claim.hold, conversationId: null, userMessageId: null }
+    : { hold: claim.hold, conversationId: claim.conversationId, userMessageId: claim.userMessageId };
+  let result: AskWorkspaceResult;
+  try {
+    result = await runWorkspaceTurn(input, message, deps, keyed);
+  } catch (error) {
+    await failAskRequest(keyed.hold, new Date()).catch((writeError: unknown) => console.warn('ask_workspace: could not mark the keyed ask failed', { orgId: input.orgId, requestId: keyed.hold.requestId }, writeError));
+    throw error;
+  }
+  // A result the row does not keep is still the answer: this caller gets it,
+  // and a repeat finds the row running and, past twice the turn limit, runs again.
+  await finishAskRequest(keyed.hold, result, new Date()).catch((writeError: unknown) => console.warn('ask_workspace: could not keep the keyed ask\'s result', { orgId: input.orgId, requestId: keyed.hold.requestId }, writeError));
+  return result;
+}
+
+/**
+ * A turn under an `idempotency_key`: the row it holds, and what an earlier
+ * attempt saved (both null on the first call). A rerun continues the saved
+ * conversation and answers the saved message instead of writing it again.
+ */
+type KeyedTurn = { hold: AskRequestHold; conversationId: number | null; userMessageId: number | null };
+
+/**
+ * Check what the caller sent before anything is claimed or run.
+ * @param input - The turn.
+ * @returns The message, trimmed.
+ */
+function checkedMessage(input: AskWorkspaceInput): string {
   const message = input.message.trim();
   if (!message) {
     throw new WorkspaceTurnError('VALIDATION_FAILED', 'message is required');
@@ -351,14 +437,49 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
   if (message.length > MAX_MESSAGE_CHARS) {
     throw new WorkspaceTurnError('VALIDATION_FAILED', `message is longer than ${MAX_MESSAGE_CHARS} characters`);
   }
+  if (input.idempotencyKey !== undefined) {
+    const key = input.idempotencyKey.trim();
+    if (!key || key.length > MAX_IDEMPOTENCY_KEY_CHARS) {
+      throw new WorkspaceTurnError('VALIDATION_FAILED', `idempotency_key must be 1 to ${MAX_IDEMPOTENCY_KEY_CHARS} characters`);
+    }
+  }
+  if (input.displayText !== undefined && (!input.displayText.trim() || input.displayText.length > MAX_DISPLAY_TEXT_CHARS)) {
+    throw new WorkspaceTurnError('VALIDATION_FAILED', `display_text must be 1 to ${MAX_DISPLAY_TEXT_CHARS} characters`);
+  }
+  return message;
+}
 
+/**
+ * The end user's message an earlier attempt saved, when it is still in the
+ * conversation.
+ * @param messages - The conversation's messages, oldest first.
+ * @param userMessageId - The id the keyed row kept, or null.
+ */
+function savedUserMessageOf<T extends { id: number; role: string }>(messages: T[], userMessageId: number | null): T | null {
+  if (userMessageId === null) {
+    return null;
+  }
+  return messages.find(m => m.id === userMessageId && m.role === 'user') ?? null;
+}
+
+/**
+ * One turn: route (or address), run, persist. {@link askWorkspace} without the key.
+ * @param input - The turn.
+ * @param message - The message, checked and trimmed.
+ * @param deps - The model and the budget check.
+ * @param keyed - The `idempotency_key` row this call holds, or null when none was sent.
+ */
+async function runWorkspaceTurn(input: AskWorkspaceInput, message: string, deps: WorkspaceTurnDeps, keyed: KeyedTurn | null): Promise<AskWorkspaceResult> {
+  const { orgId, actorId } = input;
   const [agents, lead] = await Promise.all([listAgents(orgId), getWorkspaceLead(orgId)]);
   const activeSlugs = agents.filter(a => a.active === 'true').map(a => a.slug);
 
-  // The conversation first: continuing one fixes the agent.
+  // The conversation first: continuing one fixes the agent. A rerun of a
+  // keyed ask continues the conversation its first attempt opened.
+  const continuedId = keyed?.conversationId ?? input.conversationId;
   let conversation: Awaited<ReturnType<typeof getConversation>> | undefined;
-  if (input.conversationId !== undefined) {
-    conversation = await getConversation({ orgId, id: input.conversationId });
+  if (continuedId !== undefined) {
+    conversation = await getConversation({ orgId, id: continuedId });
     if (!conversation || !(await endUserMayContinue(orgId, conversation, input.endUserId))) {
       if (conversation) {
         // The caller hears the same words as for a missing conversation, so this
@@ -367,7 +488,7 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
         // means a different one. Ids only, never the end user's id.
         console.warn('ask_workspace: refused a conversation held to another end user', { orgId, conversationId: conversation.id, namedEndUser: input.endUserId !== undefined });
       }
-      throw new WorkspaceTurnError('CONVERSATION_NOT_FOUND', `No conversation ${input.conversationId} in this workspace.`);
+      throw new WorkspaceTurnError('CONVERSATION_NOT_FOUND', `No conversation ${continuedId} in this workspace.`);
     }
   }
 
@@ -423,6 +544,11 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
       ...(input.parentConversationId !== undefined ? { parentConversationId: input.parentConversationId } : {}),
       ...(input.endUserId !== undefined ? { endUserId: input.endUserId } : {}),
     });
+    if (keyed) {
+      // Kept before the message is written, so a rerun after a crash between
+      // the two reuses this conversation rather than opening another.
+      await recordAskProgress(keyed.hold, { conversationId: conversation.id }, new Date());
+    }
   }
   const conversationId = conversation.id;
   const modelPrefs = readModelPrefs(conversation);
@@ -435,8 +561,23 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
   // History BEFORE the new message, so the model does not see it twice. The
   // log keeps the message as typed, with the routing decision beside it.
   // Each of the agent's replayed turns carries what it ran (services/chat/historyTools.ts).
-  const history = toHistoryTurns(await listMessages({ orgId, conversationId }), { timeZone });
-  const userMessage = await appendMessage({ orgId, conversationId, role: 'user', content: message, userId: actorId, ...(routing ? { routing } : {}) });
+  // A rerun of a keyed ask answers the message its first attempt saved, so
+  // the history stops just before that row and no second row is written.
+  const messages = await listMessages({ orgId, conversationId });
+  const savedUserMessage = savedUserMessageOf(messages, keyed?.userMessageId ?? null);
+  const history = toHistoryTurns(savedUserMessage ? messages.filter(m => m.id < savedUserMessage.id) : messages, { timeZone });
+  const userMessage = savedUserMessage ?? await appendMessage({
+    orgId,
+    conversationId,
+    role: 'user',
+    content: message,
+    userId: actorId,
+    ...(routing ? { routing } : {}),
+    ...(input.displayText !== undefined ? { displayContent: input.displayText.trim() } : {}),
+  });
+  if (keyed && !savedUserMessage) {
+    await recordAskProgress(keyed.hold, { conversationId, userMessageId: userMessage.id }, new Date());
+  }
 
   const collector = new RunCollector();
   const filed: FiledRun[] = [];

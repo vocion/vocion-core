@@ -70,6 +70,7 @@ import { withAdvisoryLock } from '@/libs/advisoryLock';
 import { ActionError, CARD_DEDUP_PREFIX, proposeAction } from '@/services/ActionService';
 import { draftPrompt } from '@/services/agents/cardBackstop';
 import { rungIndex } from '@/services/autonomy/rungs';
+import { recordTapMessage } from '@/services/chat/tapMessage';
 import { conversationAllowsCaller, getConversation, markCardRun, readCardRun } from '@/services/ConversationService';
 
 /** A refusal with a code the calling app can branch on; nothing ran. */
@@ -644,7 +645,7 @@ export async function runWorkspaceCard(input: RunWorkspaceCardInput): Promise<Ru
   const tapped = await withCardLock(`run_workspace_card:${orgId}:${dedupKey}`, () => tapUnderLock(tap));
   // Another tap on this card held the lock for the whole wait: nothing ran here.
   const ran: ProposeResult = tapped?.value ?? { runId: 0, status: 'pending', outcome: 'already_underway', underway: { line: 'Another tap on this card is running it right now. Tap again in a moment to see its result.' } };
-  return {
+  const answer: RunWorkspaceCardResult = {
     conversationId,
     cardId,
     actionId: action.id,
@@ -655,6 +656,8 @@ export async function runWorkspaceCard(input: RunWorkspaceCardInput): Promise<Ru
     ...failureAnswer(ran, cardRunnable.tapOnly ? TAP_ONLY_FAILURE_WORDING : CARD_FAILURE_WORDING),
     ...(ran.underway ? { underway: { line: ran.underway.line } } : {}),
   };
+  await recordTapMessage({ orgId, conversationId, label: card.label, actionId: action.id, cardId, runId: answer.runId, status: answer.status, outcome: answer.outcome, ...(answer.retryable ? { retryable: true as const } : {}) });
+  return answer;
 }
 
 /**

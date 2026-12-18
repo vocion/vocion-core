@@ -290,6 +290,12 @@ export type ChatMessage = {
   effort?: TurnEffort;
   role: 'user' | 'assistant';
   content: string;
+  /**
+   * On a `user`-side message rebuilt from a `tap` row: an end user of a
+   * calling app tapped a button (`services/chat/tapMessage.ts`). Drawn as a
+   * small line, never as words they typed.
+   */
+  tap?: { label: string };
   /** The person's thumb on this turn (assistant rows only), as stored. */
   feedback?: { rating: 'up' | 'down' | null; note: string | null };
   /** When a turn was routed to a specialist (`@agent`), who answered — rendered as the speaker (§9). */

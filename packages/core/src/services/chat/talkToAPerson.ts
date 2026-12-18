@@ -65,6 +65,7 @@ import { actionRunSchema, conversationMessageSchema, conversationSchema } from '
 import { CARD_DEDUP_PREFIX } from '@/services/ActionService';
 import { AuthzDeniedError, enforce } from '@/services/authz';
 import { chargeModelCall } from '@/services/budget/chargeModelCall';
+import { recordTapMessage } from '@/services/chat/tapMessage';
 import { conversationAllowsCaller, getConversation } from '@/services/ConversationService';
 import { denialFor } from '@/services/grants/denyLists';
 import { cardActionEnabled, cardRunStatusOf, cardTapPrincipal, endUserCaller, failureAnswer, proposeEndUserRun, TAP_ONLY_FAILURE_WORDING, withCardLock, WorkspaceCardError } from './workspaceCards';
@@ -146,6 +147,11 @@ export type TalkToAPersonInput = {
   actionId: string;
   /** The end user, as the app sent them; checked against the action's caller rules. */
   caller: unknown;
+  /**
+   * The button's words as the app showed them, kept as the tap's row in the
+   * end user's history (`services/chat/tapMessage.ts`). Absent, the action's name.
+   */
+  label?: string;
 };
 
 /** What a Talk to a person tap answers: a card tap's answer without a card. */
@@ -221,7 +227,7 @@ export async function talkToAPerson(input: TalkToAPersonInput, deps: TalkToAPers
   const locked = await withCardLock(`talk_to_a_person:${orgId}:${action.id}:c${conversationId}`, () => writeAndPropose(tap, deps));
   // Another tap in this conversation held the lock for the whole wait: nothing ran here.
   const ran: ProposeResult = locked?.value ?? { runId: 0, status: 'pending', outcome: 'already_underway', underway: { line: TALK_UNDERWAY_LINE } };
-  return {
+  const answer: TalkToAPersonResult = {
     conversationId,
     actionId: action.id,
     runId: ran.runId,
@@ -231,6 +237,8 @@ export async function talkToAPerson(input: TalkToAPersonInput, deps: TalkToAPers
     ...failureAnswer(ran, cardRunnableOf(action)?.tapOnly ? TAP_ONLY_FAILURE_WORDING : { failed: TALK_RUN_FAILED_MESSAGE, retryable: TALK_RUN_RETRYABLE_MESSAGE }),
     ...(ran.underway ? { underway: { line: ran.underway.line } } : {}),
   };
+  await recordTapMessage({ orgId, conversationId, label: input.label?.trim() || action.name, actionId: action.id, runId: answer.runId, status: answer.status, outcome: answer.outcome, ...(answer.retryable ? { retryable: true as const } : {}) });
+  return answer;
 }
 
 /**

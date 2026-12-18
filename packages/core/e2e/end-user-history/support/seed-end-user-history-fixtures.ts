@@ -82,11 +82,15 @@ async function main(): Promise<void> {
   await db.insert(conversationMessageSchema).values([
     { conversationId: newest, role: 'user', content: 'My cart will not charge' },
     { conversationId: newest, role: 'assistant', content: 'I can open a ticket for that.', status: 'complete', runsJson: [{ type: 'text', text: 'I can open a ticket for that.' }, END_USER_CARD, REVIEW_CARD] },
+    // The end user tapped the card (`services/chat/tapMessage.ts`), then sent a
+    // draft card's prompt that they saw only as its label (`display_text`).
+    { conversationId: newest, role: 'tap', content: 'Open a ticket', runsJson: [{ type: 'tap', actionId: 'zendesk.create_ticket', cardId: 'card-1', runId: 41, status: 'done', outcome: 'created' }] },
+    { conversationId: newest, role: 'user', content: 'Write the ticket from this draft: the cart at the range will not take a card.', displayContent: 'Draft my ticket' },
     { conversationId: anotherEndUsers, role: 'user', content: 'Book Saturday at nine' },
     { conversationId: unheld, role: 'user', content: 'Summarise this week' },
   ]);
   // The count `appendMessage` would have kept, read by the list.
-  await db.update(conversationSchema).set({ messageCount: 2, updatedAt: sql`'2026-12-01 08:02:00'::timestamp` }).where(eq(conversationSchema.id, newest));
+  await db.update(conversationSchema).set({ messageCount: 4, updatedAt: sql`'2026-12-01 08:02:00'::timestamp` }).where(eq(conversationSchema.id, newest));
 
   const token = await issueToken({ orgId, name: 'e2e end user history', role: 'member', createdBy: 'e2e-seed-end-user-history-fixtures' });
   process.stdout.write(`${JSON.stringify({ orgId, token: token.token, conversations: { oldest, middle, newest, anotherEndUsers, unheld } })}\n`);

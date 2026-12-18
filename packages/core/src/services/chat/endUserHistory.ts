@@ -20,8 +20,13 @@
  * The cost: an id is the app's own, so two apps in one workspace that give the
  * same id to different people would read each other's history.
  *
- * ONLY WHAT WAS SAID TO THE END USER. A read returns the end user's messages
- * and the agent's (`user`, `assistant`). A `decision` row is left out: it is a
+ * ONLY WHAT WAS SAID TO THE END USER. A read returns the end user's messages,
+ * the agent's, and the end user's taps (`user`, `assistant`, `tap`). A `tap`
+ * row is a button they tapped (`services/chat/tapMessage.ts`): its `content`
+ * is the button's label and `tap` says what the tap did, for the app to word.
+ * A `user` row shows what the end user saw (`display_content`, from
+ * `ask_workspace` `display_text`) when the app sent the model other words,
+ * such as a draft card's prompt. A `decision` row is left out: it is a
  * workspace person's answer to a Decision the agent filed, appended by the
  * hand-back (`services/inbox/handBack.ts`), and it is written for the agent,
  * with the person's own note when they left one. `ask_workspace` never handed
@@ -92,7 +97,7 @@ import { conversationMessageSchema, conversationSchema } from '@/models/Schema';
 import { workspaceCardsOf } from '@/services/chat/workspaceCards';
 
 /** The roles a history read returns; see "ONLY WHAT WAS SAID TO THE END USER" above. */
-const END_USER_VISIBLE_ROLES = ['user', 'assistant'];
+const END_USER_VISIBLE_ROLES = ['user', 'assistant', 'tap'];
 /** A conversation list with no `limit` returns this many. */
 export const DEFAULT_CONVERSATIONS_PAGE = 20;
 /** The most conversations one list returns; a larger `limit` gets this many. */
@@ -136,9 +141,13 @@ export type EndUserConversation = {
 /** One message of an end user's conversation. */
 export type EndUserMessage = {
   id: number;
-  /** `user` (the end user) or `assistant` (the agent). */
+  /** `user` (the end user), `assistant` (the agent) or `tap` (a button the end user tapped). */
   role: string;
-  /** The text. Empty on a `failed` agent row, whose stored text is internal. */
+  /**
+   * The text. On a `user` row, what the end user saw when the app sent
+   * `display_text`; on a `tap` row, the button's label. Empty on a `failed`
+   * agent row, whose stored text is internal.
+   */
   content: string;
   /**
    * How an agent turn ended (`services/chat/turnStatus.ts`): `complete`,
@@ -151,7 +160,16 @@ export type EndUserMessage = {
   createdAt: string;
   /** The cards this turn put up for the end user, as `ask_workspace` returned them; empty for most messages. */
   cards: WorkspaceCard[];
+  /**
+   * On a `tap` row only: what the tap did, as `run_workspace_card` or
+   * `talk_to_a_person` answered it. `cardId` is absent for Talk to a person.
+   * The app words it; Vocion writes no text for it.
+   */
+  tap?: EndUserTap;
 };
+
+/** What one end-user tap did (`services/chat/tapMessage.ts`). */
+export type EndUserTap = { actionId: string; cardId?: string; runId: number; status: string; outcome: string; retryable?: boolean };
 
 /** Where the next page of conversations starts: the last one already returned. */
 type ConversationCursor = { updatedAt: string; id: number };
@@ -311,6 +329,7 @@ export async function readEndUserMessages(input: { orgId: string; endUserId: str
       id: conversationMessageSchema.id,
       role: conversationMessageSchema.role,
       content: conversationMessageSchema.content,
+      displayContent: conversationMessageSchema.displayContent,
       status: conversationMessageSchema.status,
       createdAt: conversationMessageSchema.createdAt,
       runs: conversationMessageSchema.runsJson,
@@ -337,24 +356,58 @@ export async function readEndUserMessages(input: { orgId: string; endUserId: str
  * @param row.id - Its id.
  * @param row.role - Who wrote it.
  * @param row.content - Its text.
+ * @param row.displayContent - What the end user saw instead, when the app said so.
  * @param row.status - How an agent turn ended.
  * @param row.createdAt - When it was saved.
- * @param row.runs - Its stored runs, where its cards are.
+ * @param row.runs - Its stored runs, where its cards and its tap are.
  */
-function messageViewOf(row: { id: number; role: string; content: string; status: string | null; createdAt: Date; runs: ConversationRun[] | null }): EndUserMessage {
-  return { id: row.id, role: row.role, content: contentForEndUser(row), status: row.status, createdAt: row.createdAt.toISOString(), cards: endUserCardsOf(row.runs ?? []) };
+function messageViewOf(row: { id: number; role: string; content: string; displayContent: string | null; status: string | null; createdAt: Date; runs: ConversationRun[] | null }): EndUserMessage {
+  const tap = row.role === 'tap' ? tapOf(row.runs ?? []) : null;
+  return {
+    id: row.id,
+    role: row.role,
+    content: contentForEndUser(row),
+    status: row.status,
+    createdAt: row.createdAt.toISOString(),
+    cards: endUserCardsOf(row.runs ?? []),
+    ...(tap ? { tap } : {}),
+  };
 }
 
 /**
- * A row's text as the end user may read it: empty on a `failed` row, whose
- * content is either empty already or the internal reason the turn failed; see
- * the module docstring.
+ * A row's text as the end user may read it: what they saw when the app sent
+ * `display_text`, and empty on a `failed` row, whose content is either empty
+ * already or the internal reason the turn failed; see the module docstring.
  * @param row - The stored message.
  * @param row.content - Its stored text.
+ * @param row.displayContent - What the end user saw instead, or null.
  * @param row.status - How its turn ended.
  */
-function contentForEndUser(row: { content: string; status: string | null }): string {
-  return row.status === 'failed' ? '' : row.content;
+function contentForEndUser(row: { content: string; displayContent: string | null; status: string | null }): string {
+  if (row.status === 'failed') {
+    return '';
+  }
+  return row.displayContent ?? row.content;
+}
+
+/**
+ * The tap entry a `tap` row stores, as the history returns it.
+ * @param runs - The row's stored runs.
+ */
+function tapOf(runs: readonly ConversationRun[]): EndUserTap | null {
+  for (const run of runs) {
+    if (run.type === 'tap') {
+      return {
+        actionId: run.actionId,
+        ...(run.cardId !== undefined ? { cardId: run.cardId } : {}),
+        runId: run.runId,
+        status: run.status,
+        outcome: run.outcome,
+        ...(run.retryable ? { retryable: true } : {}),
+      };
+    }
+  }
+  return null;
 }
 
 /**

@@ -228,7 +228,17 @@ agent answers, no routing), `title` to name a new one, and `end_user_cards: true
 end users who tap buttons (default `false`: every card the agent puts up is filed to Review for a
 person, and the result has no `cards` key). An app with end users also sends `end_user_id`, its own
 id for the person asking, taken from its backend's session and never from the browser (see
-[one conversation per end user](#one-conversation-per-end-user)). Pass `end_user_tokens`, keyed by source slug
+[one conversation per end user](#one-conversation-per-end-user)). Send `idempotency_key`, your own id
+for the send (1-200 characters), so a send you retry runs once: send the same key again when your
+request failed or timed out, and a new one for every new message. A repeat runs nothing and is not
+charged. It returns the stored result with `replayed: true` once the first call has answered (a
+reply cut at the time limit counts), is refused with `ASK_UNDERWAY` while the first call is still
+running, and runs the turn again on the message already saved, without saving it twice, if the first
+call failed. The same key with a different message, `conversation_id`, `agent_slug`, `display_text`
+or `end_user_id` is refused with `IDEMPOTENCY_KEY_REUSED`. Keys are kept per token. When you send the
+agent other words than your user saw, such as a draft card's `draft.prompt` after a tap on its
+label, send what they saw as `display_text` (at most 200 characters): their history shows it, and
+the agent and the dashboard read `message`. Pass `end_user_tokens`, keyed by source slug
 (`{ "northwind": "<token>" }`, each token at most 4096 characters, at most 20 sources), with your
 end user's own short-lived token for each of your APIs the agent reads through a REST or MCP source
 that sets `endUserHeader`. Each source sends only the token under its own slug, in that header, on
@@ -313,9 +323,15 @@ phone number or name.
   conversation (a message, a title, an end user claiming it, being marked ended). Pass `nextCursor`
   as `before` for the next page; it is null on the last. `limit` defaults to 20, at most 50.
 - `GET /api/v1/conversations/:id/messages?endUserId=&after=&limit=` reads one conversation's
-  messages oldest first, as `{ messages: [{ id, role, content, status, createdAt, cards }], cursor }`.
-  `role` is `user` or `assistant`: a workspace person's answer to a Decision the agent filed is
-  written for the agent and is left out. A `failed` turn comes back with empty `content`, since
+  messages oldest first, as `{ messages: [{ id, role, content, status, createdAt, cards, tap? }], cursor }`.
+  `role` is `user`, `assistant` or `tap`: a workspace person's answer to a Decision the agent filed is
+  written for the agent and is left out. A `user` message's `content` is the `display_text` you sent
+  with it, when you sent one. A `tap` message is a button your user tapped that made or ran a run
+  (a `run_workspace_card` tap, or a `talk_to_a_person` tap): `content` is the button's label, and
+  `tap` is `{ actionId, cardId?, runId, status, outcome, retryable? }`, read as the tap's own answer
+  was. Vocion writes no words for it: your app words it, as it did when the tap answered. A repeat
+  tap that ran nothing new (`already_decided`, `already_underway`, `refreshed` while still `pending`)
+  adds no message, and neither does a refusal. A `failed` turn comes back with empty `content`, since
   what is stored there is the internal reason it failed. `cards` are the cards that turn put up for
   the end user, in the shape `ask_workspace` returned them. Pass `cursor` as `after` for newer
   messages; it waits before a turn still `running`, so replace messages by `id`. `limit` defaults
@@ -463,6 +479,10 @@ conversation take one lock, so two quick taps never pay for two writes: a tap th
 5 seconds for an earlier one returns outcome `already_underway` with its `underway.line`. That tap made
 no run, so `runId` is 0 and `status` reads `pending` even though nothing may have been opened yet:
 branch on `outcome` before `status`, show the line, and a tap a moment later gets the result.
+
+Pass `label`, the button's words as your user saw them (at most 200 characters): a tap that opens or
+runs a request is kept in the conversation as a `tap` message with that text (the action's name when
+you leave it out), so your user's history shows it.
 
 It returns `{ conversationId, actionId, runId, status, outcome, result, error?, retryable?, underway? }`,
 read exactly as `run_workspace_card`'s answer. Refusals carry a typed code and nothing ran:

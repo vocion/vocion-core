@@ -65,6 +65,13 @@ export type ConversationRun
      */
     | { type: 'card'; id?: string; kind?: string; label: string; actionId: string; actionLabel?: string; input?: Record<string, unknown>; runId?: number; state?: string; reason?: string; rationale?: string; ref?: { type: string; id: number }; body?: string; fields?: Array<{ label: string; value: string; href?: string }>; href?: string; hrefLabel?: string; secondaryHref?: string; secondaryHrefLabel?: string; lastAttempt?: { at: string; reason: string; summary: string }; brand?: string; decision?: { action: string; at: string; by?: string; option?: string }; draft?: { prompt: string; missing: string }; endUser?: true; confidence?: number; tappedBy?: string }
     | { type: 'card_decision'; cardId: string; action: string; runId?: number; label?: string }
+    /**
+     * What an end user's tap did, on a `tap` row (`services/chat/tapMessage.ts`):
+     * the action, the card when there was one, the run it made or ran, the
+     * run's status, and how the tap went (`created` or `refreshed`).
+     * `retryable` is the run's own word on whether a failed one may be tapped again.
+     */
+    | { type: 'tap'; actionId: string; cardId?: string; runId: number; status: string; outcome: string; retryable?: boolean }
     /** A Decision this turn put in front of the person (`libs/decisions/decision.ts`), by id. */
     | { type: 'decision'; id: number; question: string; state?: string }
     /**
@@ -435,7 +442,7 @@ export async function listMessages(opts: { orgId: string; conversationId: number
  * @param role - Who the message is from; only an assistant turn takes a status.
  * @returns The status to write into the column.
  */
-function storableStatus(status: TurnStatus | null | undefined, role: 'user' | 'assistant' | 'decision'): TurnStatus | null {
+function storableStatus(status: TurnStatus | null | undefined, role: 'user' | 'assistant' | 'decision' | 'tap'): TurnStatus | null {
   if (role !== 'assistant') {
     return null;
   }
@@ -452,8 +459,13 @@ function storableStatus(status: TurnStatus | null | undefined, role: 'user' | 'a
 export async function appendMessage(opts: {
   orgId: string;
   conversationId: number;
-  role: 'user' | 'assistant' | 'decision';
+  role: 'user' | 'assistant' | 'decision' | 'tap';
   content: string;
+  /**
+   * What the end user saw in place of `content` (`conversation_message.display_content`),
+   * when the calling app sent the model other words than it showed: `ask_workspace` `display_text`.
+   */
+  displayContent?: string | null;
   runs?: ConversationRun[] | null;
   /** Cited source documents for an assistant turn — persisted so citations survive reload. */
   documents?: Array<{ document_id: string; semantic_identifier: string; link: string; source_type: string; blurb: string; citationIndex?: number; foundBy?: string }> | null;
@@ -499,6 +511,7 @@ export async function appendMessage(opts: {
       conversationId: opts.conversationId,
       role: opts.role,
       content: opts.content,
+      displayContent: opts.displayContent ?? null,
       runsJson: opts.runs ?? null,
       documentsJson: opts.documents && opts.documents.length > 0 ? opts.documents : null,
       traceJson: opts.trace && opts.trace.length > 0 ? opts.trace : null,

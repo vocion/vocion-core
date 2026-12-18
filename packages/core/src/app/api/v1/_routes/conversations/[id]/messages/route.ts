@@ -24,10 +24,13 @@ const MessagesQuery = z.object({
  * an email, phone number or name.
  *
  * Answers 200 with `{ messages, cursor }`. Each message is
- * `{ id, role, content, status, createdAt, cards }`: `role` is `user` (the
- * person) or `assistant` (the agent); a workspace person's answer to a
+ * `{ id, role, content, status, createdAt, cards, tap? }`: `role` is `user` (the
+ * person), `assistant` (the agent) or `tap` (a button the person tapped that
+ * made or ran a run: `content` is its label, `tap` is `{ actionId, cardId?,
+ * runId, status, outcome, retryable? }`); a workspace person's answer to a
  * Decision the agent filed is left out, since it is written for the agent and
- * can carry that person's note. `status` is how an agent turn ended
+ * can carry that person's note. A `user` message's `content` is what the
+ * person saw (`ask_workspace` `display_text`) when the app sent one. `status` is how an agent turn ended
  * (`complete`, `truncated` when the rest arrives as a later `continued`
  * message, `running` while it is being answered, `failed` when it never
  * finished, with empty `content`), and null on the person's own messages;

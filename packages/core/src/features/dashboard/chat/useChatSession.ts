@@ -145,8 +145,11 @@ function writePreferredAutonomy(a: ConversationAutonomy): void {
 /** One persisted conversation row, as the conversations router returns it. */
 type PersistedMessageRow = {
   id?: number;
-  /** `decision`: a person's answer to a Decision given on its card — drawn as a receipt, never as their words. */
-  role: 'user' | 'assistant' | 'decision';
+  /**
+   * `decision`: a person's answer to a Decision given on its card — drawn as a receipt, never as their words.
+   * `tap`: an end user of a calling app tapped a button; `content` is its label — drawn as a small line.
+   */
+  role: 'user' | 'assistant' | 'decision' | 'tap';
   content: string;
   runsJson: unknown;
   documentsJson: unknown;
@@ -227,6 +230,15 @@ function hydrateTranscript(rows: PersistedMessageRow[], nameOf: (slug: string) =
         role: 'user' as const,
         content: '',
         ...(decisionAnswer ? { decisionAnswer } : {}),
+      };
+    }
+    if (row.role === 'tap') {
+      return {
+        ...(typeof row.id === 'number' ? { id: row.id } : {}),
+        ...(savedAt !== undefined ? { createdAt: savedAt } : {}),
+        role: 'user' as const,
+        content: '',
+        tap: { label: row.content },
       };
     }
     return {
