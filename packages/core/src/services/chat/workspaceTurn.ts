@@ -50,7 +50,7 @@ import { autoProposeRecommendationDetailed } from '@/services/chat/autoPropose';
 import { scheduleConversationTitle } from '@/services/chat/conversationTitle';
 import { RunCollector } from '@/services/chat/runCollector';
 import { judgeCard, workspaceCardsOf } from '@/services/chat/workspaceCards';
-import { appendMessage, createConversation, getConversation, listMessages, toHistoryTurns } from '@/services/ConversationService';
+import { appendMessage, claimConversationForEndUser, createConversation, getConversation, listMessages, toHistoryTurns } from '@/services/ConversationService';
 import { workspaceAddressById } from '@/services/ProjectService';
 import { allowedSourceSlugsForUser } from '@/services/SourceAccessService';
 import { getWorkspaceLead } from '@/services/TeamService';
@@ -147,6 +147,13 @@ export type AskWorkspaceInput = {
   agentSlug?: string;
   /** Continue this conversation — its agent answers, no routing. Absent, a new one is opened. */
   conversationId?: number;
+  /**
+   * The calling app's own id for the end user asking (`conversation.end_user_id`).
+   * Kept on a new conversation, and claims an existing one no end user holds
+   * yet. A conversation held to an end user answers CONVERSATION_NOT_FOUND to
+   * any other id, and to an ask that names none.
+   */
+  endUserId?: string;
   /** Title for a new conversation; absent, the first message names it. */
   title?: string;
   /** Test seam; production reads {@link turnTimeLimitMs}. */
@@ -251,6 +258,28 @@ function surfaceNote(actorId: string, endUserCards: boolean): string {
 }
 
 /**
+ * Whether this ask may continue the conversation, as far as its end user goes
+ * (`conversation.end_user_id`). An ask that names an end user claims a
+ * conversation no one holds yet, or must match the one who does. An ask that
+ * names none continues only a conversation no end user holds, so a calling
+ * app that forgets the id on one request cannot read an end user's thread.
+ * @param orgId - The workspace.
+ * @param conversation - The conversation as read.
+ * @param conversation.id - Its id.
+ * @param conversation.endUserId - Who holds it, or null.
+ * @param endUserId - The id this ask names, if any.
+ */
+async function endUserMayContinue(orgId: string, conversation: { id: number; endUserId: string | null }, endUserId: string | undefined): Promise<boolean> {
+  if (endUserId === undefined) {
+    return conversation.endUserId === null;
+  }
+  if (conversation.endUserId !== null) {
+    return conversation.endUserId === endUserId;
+  }
+  return claimConversationForEndUser({ orgId, id: conversation.id, endUserId });
+}
+
+/**
  * Ask the workspace: route (or address), run one turn, persist it. See the
  * module comment.
  *
@@ -283,7 +312,14 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
   let conversation: Awaited<ReturnType<typeof getConversation>> | undefined;
   if (input.conversationId !== undefined) {
     conversation = await getConversation({ orgId, id: input.conversationId });
-    if (!conversation) {
+    if (!conversation || !(await endUserMayContinue(orgId, conversation, input.endUserId))) {
+      if (conversation) {
+        // The caller hears the same words as for a missing conversation, so this
+        // line is the only place a refused end user shows. `namedEndUser` false
+        // means the app sent no end_user_id (likely a bug in the app); true
+        // means a different one. Ids only, never the end user's id.
+        console.warn('ask_workspace: refused a conversation held to another end user', { orgId, conversationId: conversation.id, namedEndUser: input.endUserId !== undefined });
+      }
       throw new WorkspaceTurnError('CONVERSATION_NOT_FOUND', `No conversation ${input.conversationId} in this workspace.`);
     }
   }
@@ -326,6 +362,7 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
       ...(named ? { titleSource: 'person' as const } : {}),
       surface: input.surface ?? 'mcp',
       ...(input.parentConversationId !== undefined ? { parentConversationId: input.parentConversationId } : {}),
+      ...(input.endUserId !== undefined ? { endUserId: input.endUserId } : {}),
     });
   }
   const conversationId = conversation.id;

@@ -62,7 +62,7 @@ const { CardCallerSchema } = await import('@/libs/actions/cardRunnable');
 const { registerAction } = await import('@/libs/actions/registry');
 const { actionRunSchema, agentSchema, autonomyPolicySchema, conversationMessageSchema, conversationSchema, projectSchema, tenantAccountSchema, trustRuleSchema } = await import('@/models/Schema');
 const { askWorkspace } = await import('@/services/chat/workspaceTurn');
-const { appendMessage, createConversation } = await import('@/services/ConversationService');
+const { appendMessage, claimConversationForEndUser, conversationAllowsCaller, createConversation } = await import('@/services/ConversationService');
 const { REQUEST_NOT_WRITTEN_MESSAGE } = await import('@/services/chat/talkToAPerson');
 const { buildServer } = await import('../server');
 const { CARD_INTERNAL_ERROR_MESSAGE, PAUSED_TALK_MESSAGE, TALK_INTERNAL_ERROR_MESSAGE } = await import('./chat-tools');
@@ -1073,6 +1073,186 @@ describe('talk_to_a_person', () => {
       expect(loggedErrors).toContainEqual(['talk_to_a_person failed unexpectedly', expect.objectContaining({ conversationId, kind: 'Error', frames: expect.stringContaining('at ') })]);
       // The message quotes what was being written, so it never reaches the log either.
       expect(JSON.stringify(loggedErrors)).not.toMatch(/jo@example\.com|duplicate key/);
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+/** A second end user of the same app, who must not reach the first one's conversation. */
+const otherCaller = { id: 'app-user-99', name: 'Sam Ortiz' };
+
+/**
+ * The end user a conversation is held to, as stored.
+ * @param conversationId - The conversation.
+ */
+/** A conversation id no test creates, for the answer a missing conversation gets. */
+const MISSING_CONVERSATION_ID = 999_999;
+
+/**
+ * A tool's answer with every number swapped for N, so a refusal naming one
+ * conversation id compares equal to the same refusal naming another.
+ * @param result - The tool's answer.
+ */
+function withoutNumbers(result: ToolResult): string {
+  return text(result).replace(/\d+/g, 'N');
+}
+
+async function heldBy(conversationId: number): Promise<string | null> {
+  const [row] = await db.select({ endUserId: conversationSchema.endUserId }).from(conversationSchema).where(eq(conversationSchema.id, conversationId));
+  return row?.endUserId ?? null;
+}
+
+describe('ask_workspace end_user_id', () => {
+  it('keeps the end user on a new conversation, trimmed, and continues it only for that same end user', async () => {
+    scriptedTurn('Hello.');
+    const { client, server } = await setup();
+    try {
+      const first = parse<Reply>(await client.callTool({ name: 'ask_workspace', arguments: { message: 'Hi', agent_slug: 'revenue-lead', end_user_id: ' shopper-1 ' } }) as ToolResult);
+
+      expect(await heldBy(first.conversationId)).toBe('shopper-1');
+
+      const same = parse<Reply>(await client.callTool({ name: 'ask_workspace', arguments: { message: 'Again', conversation_id: first.conversationId, end_user_id: 'shopper-1' } }) as ToolResult);
+
+      expect(same.conversationId).toBe(first.conversationId);
+
+      const other = (await client.callTool({ name: 'ask_workspace', arguments: { message: 'Show me', conversation_id: first.conversationId, end_user_id: 'shopper-2' } })) as ToolResult;
+      const unnamed = (await client.callTool({ name: 'ask_workspace', arguments: { message: 'Show me', conversation_id: first.conversationId } })) as ToolResult;
+
+      const missing = (await client.callTool({ name: 'ask_workspace', arguments: { message: 'Show me', conversation_id: MISSING_CONVERSATION_ID, end_user_id: 'shopper-2' } })) as ToolResult;
+
+      expect(text(other)).toMatch(/^CONVERSATION_NOT_FOUND/);
+      // Word for word what a conversation that does not exist answers, so a refusal reveals nothing.
+      expect(withoutNumbers(other)).toBe(withoutNumbers(missing));
+      expect(withoutNumbers(unnamed)).toBe(withoutNumbers(missing));
+      // Neither refusal ran a turn or saved the message.
+      expect(runAgentDeep).toHaveBeenCalledTimes(2);
+
+      const [conv] = await db.select().from(conversationSchema).where(eq(conversationSchema.id, first.conversationId));
+
+      expect(conv).toMatchObject({ messageCount: 4, endUserId: 'shopper-1' });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('gives a conversation no end user holds to the first end user who asks on it, and refuses the next one', async () => {
+    scriptedTurn('Hello.');
+    const { client, server } = await setup();
+    try {
+      const opened = parse<Reply>(await client.callTool({ name: 'ask_workspace', arguments: { message: 'Hi', agent_slug: 'revenue-lead' } }) as ToolResult);
+
+      expect(await heldBy(opened.conversationId)).toBeNull();
+
+      parse<Reply>(await client.callTool({ name: 'ask_workspace', arguments: { message: 'Mine now', conversation_id: opened.conversationId, end_user_id: 'shopper-1' } }) as ToolResult);
+
+      expect(await heldBy(opened.conversationId)).toBe('shopper-1');
+
+      const second = (await client.callTool({ name: 'ask_workspace', arguments: { message: 'No, mine', conversation_id: opened.conversationId, end_user_id: 'shopper-2' } })) as ToolResult;
+
+      expect(text(second)).toMatch(/^CONVERSATION_NOT_FOUND/);
+      expect(await heldBy(opened.conversationId)).toBe('shopper-1');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('lets only one of two end users claiming the same conversation at once have it', async () => {
+    const conversation = await createConversation({ orgId: ORG, agentSlug: 'revenue-lead', createdBy: 'token:t1', surface: 'mcp' });
+
+    const claims = await Promise.all([
+      claimConversationForEndUser({ orgId: ORG, id: conversation.id, endUserId: 'shopper-1' }),
+      claimConversationForEndUser({ orgId: ORG, id: conversation.id, endUserId: 'shopper-2' }),
+    ]);
+
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    expect(await heldBy(conversation.id)).toBe(claims[0] ? 'shopper-1' : 'shopper-2');
+  });
+
+  it('never lets another workspace claim a conversation, even one no end user holds yet', async () => {
+    const conversation = await createConversation({ orgId: ORG, agentSlug: 'revenue-lead', createdBy: 'token:t1', surface: 'mcp' });
+
+    expect(await claimConversationForEndUser({ orgId: 'org_other', id: conversation.id, endUserId: 'shopper-1' })).toBe(false);
+    expect(await heldBy(conversation.id)).toBeNull();
+
+    // Held by the same id in its own workspace: still not this workspace's to continue.
+    expect(await claimConversationForEndUser({ orgId: ORG, id: conversation.id, endUserId: 'shopper-1' })).toBe(true);
+    expect(await claimConversationForEndUser({ orgId: 'org_other', id: conversation.id, endUserId: 'shopper-1' })).toBe(false);
+  });
+
+  it('refuses an end_user_id that is blank once trimmed, or longer than a caller.id may be, and opens nothing', async () => {
+    scriptedTurn('Hello.');
+    const { client, server } = await setup();
+    try {
+      const blank = (await client.callTool({ name: 'ask_workspace', arguments: { message: 'Hi', agent_slug: 'revenue-lead', end_user_id: '   ' } })) as ToolResult;
+      const tooLong = (await client.callTool({ name: 'ask_workspace', arguments: { message: 'Hi', agent_slug: 'revenue-lead', end_user_id: 'a'.repeat(201) } })) as ToolResult;
+
+      expect(blank.isError).toBe(true);
+      expect(text(blank)).toMatch(/end_user_id/);
+      expect(tooLong.isError).toBe(true);
+      expect(text(tooLong)).toMatch(/end_user_id/);
+      expect(await db.select().from(conversationSchema)).toHaveLength(0);
+
+      // The longest id a caller.id may carry is kept whole.
+      const longest = parse<Reply>(await client.callTool({ name: 'ask_workspace', arguments: { message: 'Hi', agent_slug: 'revenue-lead', end_user_id: 'a'.repeat(200) } }) as ToolResult);
+
+      expect(await heldBy(longest.conversationId)).toBe('a'.repeat(200));
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses a card tap from a caller who is not the conversation\'s end user, runs nothing, and reads the end user\'s own caller.id trimmed', async () => {
+    scriptedCardTurn(completeInput);
+    const { client, server } = await setup();
+    try {
+      const asked = parse<CardReply>(await client.callTool({ name: 'ask_workspace', arguments: { message: 'Open a ticket for the refund', agent_slug: 'revenue-lead', end_user_cards: true, end_user_id: tapper.id } }) as ToolResult);
+      const refused = (await client.callTool({ name: 'run_workspace_card', arguments: { conversation_id: asked.conversationId, card_id: asked.cards[0]!.id, caller: otherCaller } })) as ToolResult;
+      const missing = (await client.callTool({ name: 'run_workspace_card', arguments: { conversation_id: MISSING_CONVERSATION_ID, card_id: asked.cards[0]!.id, caller: otherCaller } })) as ToolResult;
+
+      expect(text(refused)).toMatch(/^CONVERSATION_NOT_FOUND/);
+      expect(withoutNumbers(refused)).toBe(withoutNumbers(missing));
+      expect(await db.select().from(actionRunSchema)).toHaveLength(0);
+
+      // Padded, as an app may send it: caller.id is read trimmed, the way end_user_id was stored.
+      const tapped = parse<{ status: string; outcome: string }>(await client.callTool({ name: 'run_workspace_card', arguments: { conversation_id: asked.conversationId, card_id: asked.cards[0]!.id, caller: { ...tapper, id: ` ${tapper.id} ` } } }) as ToolResult);
+
+      expect(tapped).toMatchObject({ status: 'pending', outcome: 'created' });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses a held conversation to a tap whose caller has no readable id, matches a padded id, and leaves an unheld one open', () => {
+    const held = { endUserId: 'shopper-1' };
+
+    expect(conversationAllowsCaller(held, undefined)).toBe(false);
+    expect(conversationAllowsCaller(held, null)).toBe(false);
+    expect(conversationAllowsCaller(held, { name: 'No id' })).toBe(false);
+    expect(conversationAllowsCaller(held, { id: 42, name: 'Number id' })).toBe(false);
+    expect(conversationAllowsCaller(held, { id: 'shopper-1', name: 'Holder' })).toBe(true);
+    // A direct service call skips the tool's schema, so the id is trimmed here too.
+    expect(conversationAllowsCaller(held, { id: ' shopper-1 ', name: 'Holder' })).toBe(true);
+    expect(conversationAllowsCaller({ endUserId: null }, undefined)).toBe(true);
+  });
+
+  it('refuses a Talk to a person tap from a caller who is not the conversation\'s end user, before writing anything', async () => {
+    const conversation = await createConversation({ orgId: ORG, agentSlug: 'revenue-lead', createdBy: 'token:t1', surface: 'mcp', endUserId: tapper.id });
+    await appendMessage({ orgId: ORG, conversationId: conversation.id, role: 'user', content: 'My order arrived damaged.' });
+    const invoke = scriptWriter(completeInput);
+    const { client, server } = await setup();
+    try {
+      const refused = (await client.callTool({ name: 'talk_to_a_person', arguments: { conversation_id: conversation.id, action_id: CARD_ACTION_ID, caller: otherCaller } })) as ToolResult;
+      const missing = (await client.callTool({ name: 'talk_to_a_person', arguments: { conversation_id: MISSING_CONVERSATION_ID, action_id: CARD_ACTION_ID, caller: otherCaller } })) as ToolResult;
+
+      expect(text(refused)).toMatch(/^CONVERSATION_NOT_FOUND/);
+      expect(withoutNumbers(refused)).toBe(withoutNumbers(missing));
+      expect(invoke).not.toHaveBeenCalled();
+      expect(await db.select().from(actionRunSchema)).toHaveLength(0);
+
+      const tapped = parse<{ status: string }>(await client.callTool({ name: 'talk_to_a_person', arguments: { conversation_id: conversation.id, action_id: CARD_ACTION_ID, caller: tapper } }) as ToolResult);
+
+      expect(tapped.status).toBe('pending');
     } finally {
       await server.close();
     }

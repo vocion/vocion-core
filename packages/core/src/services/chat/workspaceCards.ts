@@ -70,7 +70,7 @@ import { withAdvisoryLock } from '@/libs/advisoryLock';
 import { ActionError, CARD_DEDUP_PREFIX, proposeAction } from '@/services/ActionService';
 import { draftPrompt } from '@/services/agents/cardBackstop';
 import { rungIndex } from '@/services/autonomy/rungs';
-import { getConversation, markCardRun, readCardRun } from '@/services/ConversationService';
+import { conversationAllowsCaller, getConversation, markCardRun, readCardRun } from '@/services/ConversationService';
 
 /** A refusal with a code the calling app can branch on; nothing ran. */
 export class WorkspaceCardError extends Error {
@@ -600,9 +600,14 @@ export function endUserCaller(cardRunnable: NonNullable<ReturnType<typeof cardRu
  */
 export async function runWorkspaceCard(input: RunWorkspaceCardInput): Promise<RunWorkspaceCardResult> {
   const { orgId, conversationId, cardId } = input;
-  // The same door ask_workspace uses to continue a conversation.
+  // The same door ask_workspace uses to continue a conversation. One held to
+  // another end user answers the same as no conversation at all.
   const conversation = await getConversation({ orgId, id: conversationId });
-  if (!conversation) {
+  if (!conversation || !conversationAllowsCaller(conversation, input.caller)) {
+    if (conversation) {
+      // Same words as a missing conversation to the caller; ids only here, never the end user's.
+      console.warn('run_workspace_card: refused a tap on a conversation held to another end user', { orgId, conversationId, cardId });
+    }
     throw new WorkspaceCardError('CONVERSATION_NOT_FOUND', `No conversation ${conversationId} in this workspace.`);
   }
   const card = await readCardRun({ orgId, conversationId, cardId });

@@ -125,6 +125,8 @@ export async function createConversation(opts: {
   surface?: string;
   /** The conversation a person's assistant asked this one from (`ask_workspace`). */
   parentConversationId?: number;
+  /** The calling app's id for the end user it belongs to (`ask_workspace`'s `end_user_id`). */
+  endUserId?: string;
 }) {
   const title = (opts.initialTitle ?? DEFAULT_TITLE).trim() || DEFAULT_TITLE;
   const [row] = await db
@@ -139,6 +141,7 @@ export async function createConversation(opts: {
       contextJson: opts.context ?? null,
       ...(opts.surface ? { surface: opts.surface } : {}),
       ...(opts.parentConversationId !== undefined ? { parentConversationId: opts.parentConversationId } : {}),
+      ...(opts.endUserId !== undefined ? { endUserId: opts.endUserId } : {}),
     })
     .returning();
   if (opts.createdBy) {
@@ -265,6 +268,66 @@ export async function getConversation(opts: { orgId: string; id: number; viewerI
       opts.viewerId ? visibleToViewer(opts.viewerId) : undefined,
     ));
   return row ?? null;
+}
+
+/**
+ * Hold a conversation to one end user of the calling app, the person
+ * `ask_workspace`'s `end_user_id` names (`conversation.end_user_id`). The first
+ * id named on a conversation is kept, and every later one must match it. Taps
+ * read the same column through {@link conversationAllowsCaller}.
+ *
+ * The claim is one conditional update (`end_user_id IS NULL`), never a read
+ * followed by a write: two first asks with different ids racing on the same
+ * unclaimed conversation cannot both win, and the one that loses reads the
+ * winner's id back and is refused.
+ * @param opts - The claim.
+ * @param opts.orgId - The workspace the conversation must be in.
+ * @param opts.id - The conversation.
+ * @param opts.endUserId - The calling app's id for the end user asking now.
+ * @returns True when the conversation belongs to this end user (now, or
+ *   already). False when it belongs to another end user or is not in this
+ *   workspace; callers answer that as not found.
+ */
+export async function claimConversationForEndUser(opts: { orgId: string; id: number; endUserId: string }): Promise<boolean> {
+  const claimed = await db
+    .update(conversationSchema)
+    .set({ endUserId: opts.endUserId })
+    .where(and(
+      eq(conversationSchema.orgId, opts.orgId),
+      eq(conversationSchema.id, opts.id),
+      isNull(conversationSchema.endUserId),
+    ))
+    .returning({ id: conversationSchema.id });
+  if (claimed.length > 0) {
+    return true;
+  }
+  const [held] = await db
+    .select({ endUserId: conversationSchema.endUserId })
+    .from(conversationSchema)
+    .where(and(eq(conversationSchema.orgId, opts.orgId), eq(conversationSchema.id, opts.id)));
+  return held?.endUserId === opts.endUserId;
+}
+
+/**
+ * Whether a tap by this caller may act on the conversation. A conversation
+ * held to an end user (`end_user_id`) answers only to that end user's id; one
+ * no end user holds is left as it always was, open to any caller of the token
+ * that may reach it. A tap never claims a conversation: only an ask does
+ * ({@link claimConversationForEndUser}).
+ *
+ * The caller arrives unchecked (its own rules run later, as CALLER_INVALID),
+ * so its id is read here the way `CardCallerSchema` reads it, trimmed. A held
+ * conversation refuses a caller with no readable id: it cannot be the holder.
+ * @param conversation - The conversation as read.
+ * @param conversation.endUserId - Who holds it, or null.
+ * @param caller - The tapping caller, `{ id, name, email? }` from the calling app.
+ */
+export function conversationAllowsCaller(conversation: { endUserId: string | null }, caller: unknown): boolean {
+  if (conversation.endUserId === null) {
+    return true;
+  }
+  const id = caller !== null && typeof caller === 'object' && 'id' in caller ? caller.id : undefined;
+  return typeof id === 'string' && id.trim() === conversation.endUserId;
 }
 
 /**

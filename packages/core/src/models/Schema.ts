@@ -1967,6 +1967,20 @@ export const conversationSchema = pgTable(
      */
     parentConversationId: integer('parent_conversation_id').references((): AnyPgColumn => conversationSchema.id, { onDelete: 'set null' }),
     /**
+     * The calling app's own id for the end user this conversation belongs to
+     * (migration 0242), from `ask_workspace`'s `end_user_id`: for example a
+     * shopper's id in Northwind's mobile app. Set when the conversation is opened,
+     * or by the first ask that names one on a conversation that had none, and
+     * never changed after that. From then on an ask must name the same id,
+     * and a card tap or a Talk to a person tap must come from a caller with
+     * that id, or the conversation answers as not found
+     * (`claimConversationForEndUser`, `conversationAllowsCaller`). NULL for a
+     * member's chat and for any caller that names no end user. The id is unique
+     * only within the app that sent it, so anything that looks conversations up
+     * by it also filters on `createdBy` (the app's token).
+     */
+    endUserId: text('end_user_id'),
+    /**
      * Where the conversation STARTED: the page context of its first turn
      * (path, title, the record the page was about, the highlighted passage).
      * Set once; later turns carry their own context on the wire only. Null

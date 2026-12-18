@@ -65,7 +65,7 @@ import { actionRunSchema, conversationMessageSchema, conversationSchema } from '
 import { CARD_DEDUP_PREFIX } from '@/services/ActionService';
 import { AuthzDeniedError, enforce } from '@/services/authz';
 import { chargeModelCall } from '@/services/budget/chargeModelCall';
-import { getConversation } from '@/services/ConversationService';
+import { conversationAllowsCaller, getConversation } from '@/services/ConversationService';
 import { denialFor } from '@/services/grants/denyLists';
 import { cardActionEnabled, cardRunStatusOf, cardTapPrincipal, endUserCaller, failureAnswer, proposeEndUserRun, TAP_ONLY_FAILURE_WORDING, withCardLock, WorkspaceCardError } from './workspaceCards';
 
@@ -194,8 +194,14 @@ export function talkToAPersonDedupKey(actionId: string, conversationId: number, 
 export async function talkToAPerson(input: TalkToAPersonInput, deps: TalkToAPersonDeps = {}): Promise<TalkToAPersonResult> {
   const { orgId, conversationId } = input;
   const conversation = await getConversation({ orgId, id: conversationId });
-  // A member's dashboard chat, or a conversation another token started, answers the same as no conversation at all.
-  if (!conversation || conversation.surface !== APP_CONVERSATION_SURFACE || conversation.createdBy !== input.actorId) {
+  // A member's dashboard chat, a conversation another token started, or one held
+  // to another end user answers the same as no conversation at all.
+  const heldByAnother = conversation !== null && !conversationAllowsCaller(conversation, input.caller);
+  if (!conversation || conversation.surface !== APP_CONVERSATION_SURFACE || conversation.createdBy !== input.actorId || heldByAnother) {
+    if (heldByAnother) {
+      // Same words as a missing conversation to the caller; ids only here, never the end user's.
+      console.warn('talk to a person: refused a tap on a conversation held to another end user', { orgId, conversationId, actionId: input.actionId });
+    }
     throw new WorkspaceCardError('CONVERSATION_NOT_FOUND', `No conversation ${conversationId} in this workspace.`);
   }
   const action = getAction(input.actionId);

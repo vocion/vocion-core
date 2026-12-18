@@ -226,7 +226,9 @@ the agent filed for a person, with ids, statuses and inbox links), `url`, and, o
 for them, `cards`. Pass `agent_slug` to skip the router, `conversation_id` to continue a thread (its
 agent answers, no routing), `title` to name a new one, and `end_user_cards: true` if your app has
 end users who tap buttons (default `false`: every card the agent puts up is filed to Review for a
-person, and the result has no `cards` key). A turn longer than `VOCION_CHAT_TURN_LIMIT_MS` (120s) returns what was said so far
+person, and the result has no `cards` key). An app with end users also sends `end_user_id`, its own
+id for the person asking, taken from its backend's session and never from the browser (see
+[one conversation per end user](#one-conversation-per-end-user)). A turn longer than `VOCION_CHAT_TURN_LIMIT_MS` (120s) returns what was said so far
 with `truncated: true`; the rest lands in the conversation when the turn finishes. With
 `end_user_cards: true`, `cards` holds the cards put up before the cut; a card the agent puts up
 after it has no reply left to ride on, so it is filed to Review as without cards. `list_agents` is
@@ -258,6 +260,27 @@ gates and the audit row all apply.
 
 A card is bound to the `caller.id` of its first tap, whatever that tap came to: a tap by a different
 `caller.id` is refused with `CARD_NOT_AVAILABLE`, so each end user needs their own conversation.
+
+#### One conversation per end user
+
+One API token usually speaks for every end user of an app, so the token alone cannot keep one end
+user out of another's conversation. `end_user_id` on `ask_workspace` does. It is stored on the
+conversation (`conversation.end_user_id`) when the ask opens it, and an ask that names it on an
+existing conversation no end user holds yet claims that conversation, in one conditional write, so
+two end users racing for it cannot both get it. From then on the conversation answers
+`CONVERSATION_NOT_FOUND`, exactly as a conversation that does not exist, to:
+
+- an ask with a different `end_user_id`, or with none;
+- a `run_workspace_card` or `talk_to_a_person` tap whose `caller.id` is not that `end_user_id`.
+
+Send the same id as `end_user_id` and as `caller.id`. A conversation no end user holds works as it
+always has.
+
+Deploy the Vocion version that knows `end_user_id` before your app starts sending it. An older
+server drops the key without an error, because the MCP server strips input a tool does not
+declare, so the ask succeeds and the conversation is not held to anyone. Every refusal of a held
+conversation is logged on the server with the workspace and conversation ids (never the end user's id), since the caller
+sees only `CONVERSATION_NOT_FOUND`.
 
 **A tap is not a workspace person's approval, unless the action says it is.** An action that opts in with
 `cardRunnable.tapIsApproval` (`zendesk.create_ticket` and `third_party_live_chat.start`, where the tap is the end user asking for exactly that) runs at once at
