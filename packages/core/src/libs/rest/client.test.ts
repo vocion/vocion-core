@@ -46,6 +46,48 @@ describe('restCall', () => {
     expect(init.body).toBeUndefined();
   });
 
+  it('sends an extra header beside the bearer, and never lets one replace the client\'s own, in any case', async () => {
+    const f = vi.fn(async () => res(200, {}));
+    vi.stubGlobal('fetch', f);
+    await restCall({ credentials: CREDS, method: 'GET', path: '/x', headers: { 'x-northwind-user-token': 'end-user-1', 'Authorization': 'Bearer forged', 'accept': 'text/html', 'CONTENT-TYPE': 'text/plain' } });
+    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+
+    expect(init.headers).toEqual({ 'x-northwind-user-token': 'end-user-1', 'Authorization': 'Bearer secret-token-1', 'Accept': 'application/json' });
+  });
+
+  it('sends one extra header when two differ only in case, keyed lowercase', async () => {
+    const f = vi.fn(async () => res(200, {}));
+    vi.stubGlobal('fetch', f);
+    await restCall({ credentials: CREDS, method: 'GET', path: '/x', headers: { 'X-Northwind-User-Token': 'end-user-1', 'x-northwind-user-token': 'end-user-2' } });
+    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    const extras = Object.keys(init.headers as Record<string, string>).filter(name => name.toLowerCase() === 'x-northwind-user-token');
+
+    expect(extras).toEqual(['x-northwind-user-token']);
+  });
+
+  it('never quotes a fetch error when an extra header is on the call, since it can contain the header value', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw new TypeError('Headers.append: "abc\\ndef-end-user-1" is an invalid header value');
+    }));
+    const out = await restCall({ credentials: CREDS, method: 'GET', path: '/x', headers: { 'x-northwind-user-token': 'abc\ndef-end-user-1' } });
+
+    expect(out).toMatchObject({ ok: false, error: 'network_error' });
+    expect(JSON.stringify(out)).not.toContain('end-user-1');
+  });
+
+  it('never follows a redirect with an extra header on the call, and follows as before without one', async () => {
+    const f = vi.fn(async () => res(302, ''));
+    vi.stubGlobal('fetch', f);
+    const out = await restCall({ credentials: CREDS, method: 'GET', path: '/x', headers: { 'x-northwind-user-token': 'end-user-1' } });
+    await restCall({ credentials: CREDS, method: 'GET', path: '/x' });
+    const calls = f.mock.calls as unknown as Array<[string, RequestInit]>;
+
+    expect(calls[0]![1].redirect).toBe('manual');
+    expect(calls[1]![1].redirect).toBeUndefined();
+    expect(out).toMatchObject({ ok: false, status: 302 });
+    expect(JSON.stringify(out)).not.toContain('end-user-1');
+  });
+
   it('sends a JSON body on a write', async () => {
     const f = vi.fn(async () => res(200, { ok: 1 }));
     vi.stubGlobal('fetch', f);

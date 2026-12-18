@@ -38,6 +38,8 @@ import { newCardId } from '@/libs/cards/card';
 import { db } from '@/libs/DB';
 import { appBaseUrl, workspaceUrl } from '@/libs/links';
 import { readModelPrefs } from '@/libs/llm/modelPrefs';
+import { loadMcpSources } from '@/libs/outboundMcp/sources';
+import { loadRestSources } from '@/libs/rest/sources';
 import { workspaceTimeZone } from '@/libs/time/workspaceTimeZone';
 import { actionRunSchema } from '@/models/Schema';
 import { readInitiative } from '@/services/agents/initiative';
@@ -169,6 +171,21 @@ export type AskWorkspaceInput = {
    */
   endUserCards?: boolean;
   /**
+   * The end user's own tokens, which the calling app minted for this turn,
+   * keyed by source slug (`end_user_tokens`). A REST or MCP source sends only
+   * the token under its own slug, in its `endUserHeader`, so each API answers
+   * for this end user and no other, and the caller (never the model's choice
+   * of tool) decides which API gets which token
+   * (`services/agents/tools/restDirect.ts`, `mcpDirect.ts`).
+   * Every slug must be a REST or MCP source with an `endUserHeader` the answering
+   * agent can read, or the turn is refused before it runs
+   * (`END_USER_TOKEN_SOURCE`). Secrets: they ride the turn's runtime context
+   * and the signed tool claim and nothing else — not the message, the
+   * conversation, a log line or the model's view. Honoured on the `mcp`
+   * surface only.
+   */
+  endUserTokens?: Record<string, string>;
+  /**
    * The note under the message telling the agent how it is being reached.
    * Absent, the MCP note: there is no screen beside the reply.
    */
@@ -251,6 +268,35 @@ function surfaceNote(actorId: string, endUserCards: boolean): string {
 }
 
 /**
+ * Refuses a turn whose `end_user_tokens` names a source that would not take
+ * its token: one that is not a REST or MCP source with an `endUserHeader` in
+ * this workspace, or one the answering agent cannot read (not in its
+ * `connectorSources`, or outside the caller's source ACL). The whole call is
+ * refused rather than the bad slug dropped, so a typo fails at once and not
+ * as a `no_end_user_token` after a full agent turn. The message names slugs,
+ * never a token.
+ * @param args - What to check.
+ * @param args.orgId - The workspace.
+ * @param args.agentSlug - The agent answering the turn.
+ * @param args.connectorSources - That agent's sources.
+ * @param args.allowedSourceSlugs - The sources the caller may read.
+ * @param args.slugs - The slugs `end_user_tokens` carries a token for.
+ */
+async function checkEndUserTokenSources(args: { orgId: string; agentSlug: string; connectorSources: readonly string[]; allowedSourceSlugs: readonly string[]; slugs: string[] }): Promise<void> {
+  const readable = args.slugs.filter(slug => args.connectorSources.includes(slug) && args.allowedSourceSlugs.includes(slug));
+  const [rest, mcp] = await Promise.all([loadRestSources(args.orgId, readable), loadMcpSources(args.orgId, readable)]);
+  const taking = new Set([...rest, ...mcp].filter(source => source.config.endUserHeader).map(source => source.slug));
+  const refused = args.slugs.filter(slug => !taking.has(slug));
+  if (refused.length > 0) {
+    throw new WorkspaceTurnError(
+      'END_USER_TOKEN_SOURCE',
+      `end_user_tokens names ${refused.map(slug => `"${slug}"`).join(', ')}, which agent "${args.agentSlug}" cannot send an end-user token to: each slug must be a REST or MCP source with an endUserHeader that this agent reads. Nothing was run.`,
+      { refused },
+    );
+  }
+}
+
+/**
  * Ask the workspace: route (or address), run one turn, persist it. See the
  * module comment.
  *
@@ -258,8 +304,9 @@ function surfaceNote(actorId: string, endUserCards: boolean): string {
  * (`VALIDATION_FAILED`), an unknown slug (`AGENT_NOT_FOUND`, `details.available`
  * lists the active agents), an inactive agent (`AGENT_INACTIVE`), a
  * conversation this org does not own (`CONVERSATION_NOT_FOUND`), a workspace
- * with no active agent (`NO_AGENTS`), and an agent over budget
- * (`BUDGET_EXCEEDED`). A turn that fails inside the harness throws
+ * with no active agent (`NO_AGENTS`), an `end_user_tokens` slug the agent
+ * cannot send a token to (`END_USER_TOKEN_SOURCE`, `details.refused`), and an
+ * agent over budget (`BUDGET_EXCEEDED`). A turn that fails inside the harness throws
  * `AGENT_FAILED` after the message is already in the conversation — the same
  * trail the web route leaves when a stream errors.
  * @param input - The turn.
@@ -310,6 +357,18 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
     throw new WorkspaceTurnError('AGENT_INACTIVE', `Agent "${agentSlug}" is inactive; set active: true in its manifest and apply the workspace to talk to it.`, { available: activeSlugs });
   }
 
+  // A token goes only where the caller named it, so a slug that would not take
+  // it is refused now, before a conversation is made or the agent runs.
+  const endUserTokens = input.endUserTokens && Object.keys(input.endUserTokens).length > 0 && (input.surface ?? 'mcp') === 'mcp'
+    ? input.endUserTokens
+    : undefined;
+  // A token has no membership, so a restricted source drops out for it — the
+  // conservative reading of the same ACL a member's chat applies.
+  const allowedSourceSlugs = await allowedSourceSlugsForUser(orgId, actorId);
+  if (endUserTokens) {
+    await checkEndUserTokenSources({ orgId, agentSlug, connectorSources: agent.connectorSources ?? [], allowedSourceSlugs, slugs: Object.keys(endUserTokens) });
+  }
+
   const budget = await deps.preflight({ orgId, agentSlug });
   if (!budget.ok) {
     throw new WorkspaceTurnError('BUDGET_EXCEEDED', `Agent "${agentSlug}" is over its ${budget.reason} budget for the period (${budget.current}/${budget.limit}). Raise the cap on /dashboard/agents/${agentSlug} or wait for the next period.`);
@@ -331,11 +390,8 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
   const conversationId = conversation.id;
   const modelPrefs = readModelPrefs(conversation);
 
-  const [timeZone, allowedSourceSlugs, workspace] = await Promise.all([
+  const [timeZone, workspace] = await Promise.all([
     workspaceTimeZone(orgId),
-    // A token has no membership, so a restricted source drops out for it — the
-    // conservative reading of the same ACL a member's chat applies.
-    allowedSourceSlugsForUser(orgId, actorId),
     workspaceAddressById(orgId),
   ]);
 
@@ -463,6 +519,7 @@ export async function askWorkspace(input: AskWorkspaceInput, overrides: Partial<
       allowedSourceSlugs,
       conversationId,
       ...(endUserCardsOn ? { endUserCards: true } : {}),
+      ...(endUserTokens ? { endUserTokens } : {}),
       conversationHistory: history,
       timeZone,
       modelPrefs,

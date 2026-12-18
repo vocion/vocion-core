@@ -18,6 +18,13 @@
  * token → `http_401` / `http_403` saying it may have expired or lack rights;
  * `http_404`, `http_5xx`, `timeout`, `invalid_json`. A missing path parameter
  * is refused before any call is made. The token is never logged.
+ *
+ * A source that sets `endUserHeader` sends the turn's end-user token for
+ * its own slug (`ctx.endUserTokens[slug]`, from `ask_workspace`'s
+ * `end_user_tokens`) in that header on every read; a turn with no token for
+ * that slug gets `no_end_user_token` and no call. A token named for another
+ * source is never sent here. The token never reaches the model: not in the tool's input, its
+ * description or its result.
  */
 
 import type { StructuredToolInterface } from '@langchain/core/tools';
@@ -73,12 +80,18 @@ function restReadTool(ctx: RuntimeContext, spec: RestSourceSpec, prefix: string,
       if (!path.ok) {
         return asJson({ ok: false, error: 'missing_path_param', message: `This endpoint needs ${path.missing.map(name => `"${name}"`).join(', ')} to build its path. Pass ${path.missing.length === 1 ? 'it' : 'them'} and call again.` });
       }
+      const header = spec.config.endUserHeader;
+      const endUserToken = header ? ctx.endUserTokens?.[spec.slug] : undefined;
+      if (header && !endUserToken) {
+        return asJson({ ok: false, error: 'no_end_user_token', message: `${spec.name} answers only for a signed-in user of the app that is calling, and this conversation did not come with one, so it was not called. Say that you can't look this up here rather than guessing.` });
+      }
       const credentials = restCredentialsOf(await getCredentialsForSource(ctx.orgId, spec.slug).catch(() => undefined));
       if (!credentials) {
         return asJson(noRestCredentials(spec.slug));
       }
       const result = await restCall({
         credentials,
+        ...(header && endUserToken ? { headers: { [header]: endUserToken } } : {}),
         method: endpoint.method,
         path: path.path,
         query: renderQuery(endpoint.query, args, clock),

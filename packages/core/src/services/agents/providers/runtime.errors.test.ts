@@ -136,6 +136,18 @@ describe('AgentCore Memory actor scoping', () => {
     expect(captured.memory()?.actorId).toBe('org_a_runtime_errors-user_1');
   });
 
+  it.each([
+    ['endUserTokens', { endUserTokens: { northwind: 'end-user-token-fixture' } }],
+    ['endUserCards', { endUserCards: true }],
+  ])('sends no memory on a turn for a product\'s end user (%s): every end user is the one caller, so facts would cross between them', async (_name, extra) => {
+    await seedAgent(ORG_A);
+    const captured = captureMemoryField();
+
+    await runAgentOnRuntime({ orgId: ORG_A, agentSlug: 'sales-assistant', message: 'hi', userId: 'token:1', conversationId: 1, ...extra });
+
+    expect(captured.memory()).toBeUndefined();
+  });
+
   it('gives the same user a different actor id in a different org, so their long-term memory cannot collide', async () => {
     await seedAgent(ORG_A);
     await seedAgent(ORG_B);

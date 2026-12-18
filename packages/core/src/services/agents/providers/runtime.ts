@@ -85,6 +85,14 @@ export type RuntimeRunOptions = {
   /** The turn hands its caller cards to tap; signed into the claim for the tools (`claims.ts`). */
   endUserCards?: boolean;
   /**
+   * The end user's own tokens for this turn, keyed by source slug, signed into
+   * the claim for the REST tools (`claims.ts`). The claim rides the invocation
+   * payload to the agent runtime, readable for the claim's life, so the tokens
+   * are never put anywhere else in the payload and the caller should mint them
+   * short-lived.
+   */
+  endUserTokens?: Record<string, string>;
+  /**
    * What this turn's spans are grouped under, as `session.id`.
    *
    * AWS groups spans into a session by this id, and a session is the unit its
@@ -168,6 +176,7 @@ export async function runAgentOnRuntime(opts: RuntimeRunOptions): Promise<{
     pageContext: opts.pageContext,
     ...(opts.personTurn && !opts.missionRunId ? { personTurn: true } : {}),
     ...(opts.endUserCards ? { endUserCards: true } : {}),
+    ...(opts.endUserTokens ? { endUserTokens: opts.endUserTokens } : {}),
     ...(work.workProjectId !== null ? { workProjectId: work.workProjectId } : {}),
   });
 
@@ -205,7 +214,14 @@ export async function runAgentOnRuntime(opts: RuntimeRunOptions): Promise<{
   // — those records become unreachable. That is the point: an unscoped
   // record could belong to the wrong org, so leaving it unreachable is safer
   // than migrating it forward under a guessed org.
-  const memorySession = process.env.VOCION_AGENTCORE_MEMORY_ID && opts.conversationId
+  // A turn for a product's end user (endUserTokens, endUserCards) gets no
+  // memory at all: every end user reaches core as the one caller, so the
+  // actor id above would be shared by all of them, and long-term facts
+  // distilled from one person's turn (a balance, a counterparty) would be
+  // recalled into the next person's. Until a turn carries the end user's own
+  // identity there is nothing safe to key memory on.
+  const endUserTurn = Boolean(opts.endUserTokens || opts.endUserCards);
+  const memorySession = process.env.VOCION_AGENTCORE_MEMORY_ID && opts.conversationId && !endUserTurn
     ? {
         sessionId: conversationSessionId(opts.conversationId, opts.orgId),
         actorId: `${opts.orgId}-${opts.userId ?? 'system'}`.replace(/[^\w-]/g, '-').slice(0, 100),
