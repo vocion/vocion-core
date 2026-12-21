@@ -1,0 +1,21 @@
+-- 0245 — a support person's ticket reply shows in the chat under their name (AG-3784).
+--
+-- WHY. When an agent hands a conversation to a person by opening a help desk
+-- ticket (`zendesk.create_ticket`), the person's public reply on that ticket
+-- is now written back into the same conversation as a `rep` row
+-- (`services/handoff/ticketReplies.ts`), so the end user reads it where they
+-- asked. The end user needs to see who wrote it, the way a live chat shows the
+-- rep's name, so the row carries the name the desk shows end users. It is its
+-- own column, not a key inside `runs_json`, because the end user's history
+-- returns it on every row and support reporting reads it.
+--
+-- EXPAND ONLY. A nullable column with no default on `conversation_message`,
+-- which rewrites nothing and takes only a brief lock. The previous release
+-- never reads or writes it, so it runs unchanged while containers roll.
+--
+-- NO INDEX. Nothing looks a message up by it.
+--
+-- REVERSE. Reverting the code alone is safe: the column stays, unread. Then,
+-- once no code reads it:
+--   ALTER TABLE "conversation_message" DROP COLUMN IF EXISTS "author_name";
+ALTER TABLE "conversation_message" ADD COLUMN IF NOT EXISTS "author_name" text;

@@ -366,12 +366,21 @@ function isRepRelease(payload: Record<string, unknown> | undefined): boolean {
  * among them names a chat the rep resolved. Anything else in the body is ignored, and a body with
  * no such tag changes nothing. `received` counts the delivery as one event: it
  * is one ticket.
+ *
+ * The ticket reply trigger (ticket updated, a public comment by an agent; see
+ * `docs/guides/zendesk.md`) sends `{ "event": "ticket_replied", "ticketId": "{{ticket.id}}" }`,
+ * which reads as one `ticket_replied` event. Its `event` names it, so the
+ * Solved trigger's `ticketId` never reads as a reply.
  * @param body - The parsed delivery.
  */
 function zendeskDeskRuleEvents(body: unknown): { events: ThirdPartyLiveChatWebhookEvent[]; received: number } {
+  const events: ThirdPartyLiveChatWebhookEvent[] = [];
+  const repliedTicketId = repliedTicketIdOf(body);
+  if (repliedTicketId !== null) {
+    events.push({ type: 'ticket_replied', ticketId: repliedTicketId });
+  }
   const tags = (body as { tags?: unknown } | null)?.tags;
   const words = typeof tags === 'string' ? tags.split(/[\s,]+/) : Array.isArray(tags) ? tags.filter(isText) : [];
-  const events: ThirdPartyLiveChatWebhookEvent[] = [];
   const seen = new Set<number>();
   for (const word of words) {
     const chatId = chatIdOfTag(word);
@@ -381,6 +390,26 @@ function zendeskDeskRuleEvents(body: unknown): { events: ThirdPartyLiveChatWebho
     }
   }
   return { events, received: body && typeof body === 'object' ? 1 : 0 };
+}
+
+/**
+ * The ticket id a ticket reply delivery names, or null when the body is not
+ * one (no `event: "ticket_replied"`, or a `ticketId` that is not a positive
+ * whole number). Zendesk fills `{{ticket.id}}` in as text, so digits as text
+ * are read as well as a number. Fifteen digits at most keeps the number exact.
+ * @param body - The parsed delivery.
+ */
+function repliedTicketIdOf(body: unknown): number | null {
+  const delivery = body as { event?: unknown; ticketId?: unknown } | null;
+  if (delivery?.event !== 'ticket_replied') {
+    return null;
+  }
+  const raw = typeof delivery.ticketId === 'number' ? String(delivery.ticketId) : delivery.ticketId;
+  if (typeof raw !== 'string' || !/^\d{1,15}$/.test(raw.trim())) {
+    return null;
+  }
+  const ticketId = Number(raw.trim());
+  return ticketId > 0 ? ticketId : null;
 }
 
 /**

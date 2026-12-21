@@ -24,10 +24,13 @@ const MessagesQuery = z.object({
  * an email, phone number or name.
  *
  * Answers 200 with `{ messages, cursor }`. Each message is
- * `{ id, role, content, status, createdAt, cards, externalId, tap? }`: `role` is `user` (the
- * person), `assistant` (the agent) or `tap` (a button the person tapped that
+ * `{ id, role, content, status, createdAt, cards, externalId, authorName, tap? }`: `role` is `user` (the
+ * person), `assistant` (the agent), `tap` (a button the person tapped that
  * made or ran a run: `content` is its label, `tap` is `{ actionId, cardId?,
- * runId, status, outcome, retryable? }`); a workspace person's answer to a
+ * runId, status, outcome, retryable? }`) or `rep` (a support person's public
+ * reply on the help desk ticket this chat opened: `content` is their words,
+ * `authorName` their name as the desk shows it to end users, never the
+ * agent's words); a workspace person's answer to a
  * Decision the agent filed is left out, since it is written for the agent and
  * can carry that person's note. A `user` message's `content` is what the
  * person saw (`ask_workspace` `display_text`) when the app sent one. `status` is how an agent turn ended
@@ -39,7 +42,9 @@ const MessagesQuery = z.object({
  * input, rationale?, draft? }`), empty for most messages. `externalId` is
  * your app's own id for a `user` or `tap` message (the `ask_workspace`
  * `idempotency_key`, or the tap's `external_id`), so you can match the copy
- * you drew while sending; null when you sent none and on every other message.
+ * you drew while sending; null when you sent none and on every other message
+ * except a `rep` one, where it is the desk's id for the reply. `authorName`
+ * is null on every message but a `rep` one.
  * Pass `cursor` as
  * `after` on the next read to get only newer messages. The cursor never moves
  * past a message still `running`, so a read can repeat a message already seen,

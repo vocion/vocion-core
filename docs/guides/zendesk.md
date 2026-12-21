@@ -524,6 +524,44 @@ the new chat to "Ask first", and fails if no card shows. Each run opens one real
 so close it in Zendesk afterwards. The script holds no secret: the Zendesk
 credential stays in the workspace, and the password stays in your file.
 
+### A support reply on the ticket shows up in the chat
+
+When a support person writes a public reply on a ticket a hand-off opened,
+Vocion writes it into the conversation the ticket came from, so the end user
+reads it where they asked, even with no email address on the ticket. It is
+stored as a `rep` message under the name Zendesk shows end users (the agent's
+alias, else their name), and the end user's history returns it
+(`GET /api/v1/conversations/:id/messages`, `role: "rep"`, `authorName`). It is
+a person's words, so it is never handed back to the model as the agent's,
+and the dashboard thread leaves it out (`services/handoff/ticketReplies.ts`).
+
+Zendesk tells Vocion with a trigger on the same desk-rules webhook the live
+chat's Solved trigger uses (below, "Turning it on", step 5), so it needs the
+live chat's Conversations webhook secret on the credential even when live
+chat itself is off. Make one trigger per environment:
+
+- **Conditions, all of:** Ticket is Updated (`update_type` is `Change`),
+  Comment is Public (`comment_is_public` is `true`), Current user is Agent
+  (`role` is `agent`), and Tags contains the environment's ticket tag (the
+  `tickets.tags` value only that environment's tickets carry, such as a dev
+  overlay's `vocion-dev`).
+- **Action:** Notify by webhook, the desk-rules webhook, with the body
+  `{ "event": "ticket_replied", "ticketId": "{{ticket.id}}" }`.
+
+The body names only the ticket. Vocion reads the ticket's comments from
+Zendesk itself (`include=users`, newest first, at most five pages of 100) and
+stores each public comment by an `agent` or `admin` that it has not stored
+yet, keyed by the comment id, so a repeated or retried delivery stores
+nothing twice and a missed one is made up by the next. The ticket's first
+comment (the hand-off's summary) and the end user's own comments are never
+stored. Vocion finds the conversation from its own hand-off record, not from
+the ticket, so a delivery for a ticket another environment or no hand-off
+opened changes nothing. A missing or unusable Zendesk credential fails the delivery (503).
+Zendesk retries some failed webhook requests
+([Zendesk's webhook documentation](https://support.zendesk.com/hc/en-us/articles/4408839108378)),
+and either way the next delivery for that ticket stores every reply not stored
+yet, so a missed one is picked up then.
+
 ## Third-party live chat with a rep
 
 An app can hand one of its end users to a human rep for a third-party live chat. The rep

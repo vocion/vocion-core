@@ -2057,7 +2057,7 @@ export const conversationMessageSchema = pgTable('conversation_message', {
     .notNull()
     .references(() => conversationSchema.id, { onDelete: 'cascade' }),
   /**
-   * 'user' | 'assistant' | 'decision' | 'tap'. A `decision` row is a person's answer
+   * 'user' | 'assistant' | 'decision' | 'tap' | 'rep'. A `decision` row is a person's answer
    * to a Decision given on its card — keys or a click, nothing typed — so it
    * is never drawn as their words (`runs_json` carries the typed answer).
    * A `tap` row is an end user's tap on a button the calling app showed
@@ -2065,6 +2065,11 @@ export const conversationMessageSchema = pgTable('conversation_message', {
    * label and `runs_json` holds one `tap` entry with what the tap did. It is
    * never replayed to the model (`toHistoryTurns` skips it): the card's own
    * state already tells the model what happened (`services/chat/historyTools.ts`).
+   * A `rep` row is a public reply a support person wrote on the help desk
+   * ticket this conversation opened (`services/handoff/ticketReplies.ts`):
+   * `content` is their words, `author_name` their name, `external_id` the
+   * desk's comment id. It is a person's words, never the agent's, so it is
+   * never replayed to the model as an assistant turn (`toHistoryTurns` skips it).
    */
   role: text('role').notNull(),
   /** Rendered text content the agent sees on history replay. */
@@ -2085,10 +2090,17 @@ export const conversationMessageSchema = pgTable('conversation_message', {
    * the `external_id` sent with the tap that saved a `tap` row. The end
    * user's history returns it as `externalId`. Without it an app that drew
    * the message before the reply came back cannot tell the two apart, and
-   * shows the message twice. NULL on every other row, and when the app sent
-   * none.
+   * shows the message twice. On a `rep` row it is the help desk's id for the
+   * reply (`zendesk-comment-<id>`), which keeps a redelivered reply from being
+   * stored twice. NULL on every other row, and when the app sent none.
    */
   externalId: text('external_id'),
+  /**
+   * The name the end user sees on a `rep` row: the support person's name as
+   * the help desk shows it to end users (a Zendesk agent's alias, else their
+   * name). NULL on every other role, and when the desk gave no name.
+   */
+  authorName: text('author_name'),
   /**
    * How this message reached its agent, when the workspace chose one rather
    * than the person: the candidates considered, the slug picked and why

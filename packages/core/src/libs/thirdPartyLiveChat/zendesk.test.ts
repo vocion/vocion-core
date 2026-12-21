@@ -136,6 +136,24 @@ describe('zendeskThirdPartyLiveChatProvider.deskRuleEvents', () => {
     ]);
   });
 
+  it('reads the ticket reply trigger\'s body as one ticket_replied event, and the Solved trigger\'s ticketId never as one', () => {
+    expect([
+      zendeskThirdPartyLiveChatProvider.deskRuleEvents!({ event: 'ticket_replied', ticketId: '4821' }),
+      zendeskThirdPartyLiveChatProvider.deskRuleEvents!({ event: 'ticket_replied', ticketId: 4821 }),
+      zendeskThirdPartyLiveChatProvider.deskRuleEvents!({ ticketId: '4821', tags: 'vocion vocion-handoff' }),
+    ]).toEqual([
+      { events: [{ type: 'ticket_replied', ticketId: 4821 }], received: 1 },
+      { events: [{ type: 'ticket_replied', ticketId: 4821 }], received: 1 },
+      { events: [], received: 1 },
+    ]);
+  });
+
+  it('reads no ticket from a reply delivery whose ticketId is not a ticket number', () => {
+    const bodies = [{ event: 'ticket_replied', ticketId: '' }, { event: 'ticket_replied', ticketId: '0' }, { event: 'ticket_replied', ticketId: '12a' }, { event: 'ticket_replied', ticketId: '-5' }, { event: 'ticket_replied' }, { event: 'ticket_replied', ticketId: '1234567890123456' }];
+
+    expect(bodies.map(body => zendeskThirdPartyLiveChatProvider.deskRuleEvents!(body).events)).toEqual([[], [], [], [], [], []]);
+  });
+
   it('names no chat from a tag that is not exactly a chat tag', () => {
     const tags = 'vocion_live_chat vocion_chat_ vocion_chat_abc vocion_chat_12345678901 old_vocion_chat_5 vocion_chat_5x';
 

@@ -21,7 +21,10 @@
  * same id to different people would read each other's history.
  *
  * ONLY WHAT WAS SAID TO THE END USER. A read returns the end user's messages,
- * the agent's, and the end user's taps (`user`, `assistant`, `tap`). A `tap`
+ * the agent's, the end user's taps, and support people's replies on a ticket
+ * the chat opened (`user`, `assistant`, `tap`, `rep`). A `rep` row is a
+ * person's words, not the agent's (`services/handoff/ticketReplies.ts`), and
+ * names them in `authorName` for the app to show. A `tap`
  * row is a button they tapped (`services/chat/tapMessage.ts`): its `content`
  * is the button's label and `tap` says what the tap did, for the app to word.
  * A `user` row shows what the end user saw (`display_content`, from
@@ -97,7 +100,7 @@ import { conversationMessageSchema, conversationSchema } from '@/models/Schema';
 import { workspaceCardsOf } from '@/services/chat/workspaceCards';
 
 /** The roles a history read returns; see "ONLY WHAT WAS SAID TO THE END USER" above. */
-const END_USER_VISIBLE_ROLES = ['user', 'assistant', 'tap'];
+const END_USER_VISIBLE_ROLES = ['user', 'assistant', 'tap', 'rep'];
 /** A conversation list with no `limit` returns this many. */
 export const DEFAULT_CONVERSATIONS_PAGE = 20;
 /** The most conversations one list returns; a larger `limit` gets this many. */
@@ -141,7 +144,11 @@ export type EndUserConversation = {
 /** One message of an end user's conversation. */
 export type EndUserMessage = {
   id: number;
-  /** `user` (the end user), `assistant` (the agent) or `tap` (a button the end user tapped). */
+  /**
+   * `user` (the end user), `assistant` (the agent), `tap` (a button the end
+   * user tapped) or `rep` (a support person's reply on the ticket this chat
+   * opened, shown under `authorName`).
+   */
   role: string;
   /**
    * The text. On a `user` row, what the end user saw when the app sent
@@ -164,9 +171,12 @@ export type EndUserMessage = {
    * The calling app's own id for a `user` or `tap` message: the
    * `ask_workspace` `idempotency_key` that saved it, or the tap's
    * `external_id`. The app matches the copy it drew while sending by it. Null
-   * when the app sent none, and on the agent's messages.
+   * when the app sent none, and on the agent's messages. On a `rep` row, the
+   * help desk's id for the reply (`zendesk-comment-<id>`), never one the app made.
    */
   externalId: string | null;
+  /** On a `rep` row, the support person's name as the help desk shows it to end users; null on every other row, or when the desk gave none. */
+  authorName: string | null;
   /**
    * On a `tap` row only: what the tap did, as `run_workspace_card` or
    * `talk_to_a_person` answered it. `cardId` is absent for Talk to a person.
@@ -338,6 +348,7 @@ export async function readEndUserMessages(input: { orgId: string; endUserId: str
       content: conversationMessageSchema.content,
       displayContent: conversationMessageSchema.displayContent,
       externalId: conversationMessageSchema.externalId,
+      authorName: conversationMessageSchema.authorName,
       status: conversationMessageSchema.status,
       createdAt: conversationMessageSchema.createdAt,
       runs: conversationMessageSchema.runsJson,
@@ -366,11 +377,12 @@ export async function readEndUserMessages(input: { orgId: string; endUserId: str
  * @param row.content - Its text.
  * @param row.displayContent - What the end user saw instead, when the app said so.
  * @param row.externalId - The app's own id for the end user's message, or null.
+ * @param row.authorName - A support person's name on a `rep` row, or null.
  * @param row.status - How an agent turn ended.
  * @param row.createdAt - When it was saved.
  * @param row.runs - Its stored runs, where its cards and its tap are.
  */
-function messageViewOf(row: { id: number; role: string; content: string; displayContent: string | null; externalId: string | null; status: string | null; createdAt: Date; runs: ConversationRun[] | null }): EndUserMessage {
+function messageViewOf(row: { id: number; role: string; content: string; displayContent: string | null; externalId: string | null; authorName: string | null; status: string | null; createdAt: Date; runs: ConversationRun[] | null }): EndUserMessage {
   const tap = row.role === 'tap' ? tapOf(row.runs ?? []) : null;
   return {
     id: row.id,
@@ -380,6 +392,7 @@ function messageViewOf(row: { id: number; role: string; content: string; display
     createdAt: row.createdAt.toISOString(),
     cards: endUserCardsOf(row.runs ?? []),
     externalId: row.externalId,
+    authorName: row.role === 'rep' ? row.authorName : null,
     ...(tap ? { tap } : {}),
   };
 }

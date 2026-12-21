@@ -7,6 +7,7 @@
  * in `docs/design/third-party-live-chat.md`.
  */
 import type { ThirdPartyLiveChatFailure, ThirdPartyLiveChatHttpDeps } from '@/libs/thirdPartyLiveChat/types';
+import type { ZendeskDeps } from '@/libs/zendesk/client';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '@/libs/DB';
 import { thirdPartyLiveChatSchema } from '@/models/Schema';
@@ -28,6 +29,8 @@ export type ChatRow = typeof thirdPartyLiveChatSchema.$inferSelect;
 export type ThirdPartyLiveChatDeps = {
   /** The network a provider's calls use. */
   http?: ThirdPartyLiveChatHttpDeps;
+  /** The network the Zendesk Support API calls use, for a ticket reply delivery (`services/handoff/ticketReplies.ts`). */
+  zendesk?: ZendeskDeps;
   /** The time stamped on rows and measured against windows. */
   now?: () => Date;
   /** Milliseconds for the sweep's time budget and its close timings; `Date.now` by default. */

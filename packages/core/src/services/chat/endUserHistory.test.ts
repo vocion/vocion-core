@@ -187,8 +187,8 @@ describe('readEndUserMessages', () => {
     const page = await readEndUserMessages({ orgId, endUserId: 'shopper-1', conversationId: id });
 
     expect(page?.messages).toEqual([
-      { id: asked, role: 'user', content: 'My cart will not charge', status: null, createdAt: expect.stringMatching(/Z$/), cards: [], externalId: null },
-      { id: answered, role: 'assistant', content: 'I can open a ticket.', status: 'complete', createdAt: expect.stringMatching(/Z$/), cards: [{ id: 'card-1', label: 'Open a ticket', actionId: 'zendesk.create_ticket', input: { subject: 'Cart will not charge' }, rationale: 'The person asked for help.' }], externalId: null },
+      { id: asked, role: 'user', content: 'My cart will not charge', status: null, createdAt: expect.stringMatching(/Z$/), cards: [], externalId: null, authorName: null },
+      { id: answered, role: 'assistant', content: 'I can open a ticket.', status: 'complete', createdAt: expect.stringMatching(/Z$/), cards: [{ id: 'card-1', label: 'Open a ticket', actionId: 'zendesk.create_ticket', input: { subject: 'Cart will not charge' }, rationale: 'The person asked for help.' }], externalId: null, authorName: null },
     ]);
     expect(page?.cursor).toBe(answered);
   });

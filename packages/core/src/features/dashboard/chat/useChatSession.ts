@@ -148,8 +148,9 @@ type PersistedMessageRow = {
   /**
    * `decision`: a person's answer to a Decision given on its card — drawn as a receipt, never as their words.
    * `tap`: an end user of a calling app tapped a button; `content` is its label — drawn as a small line.
+   * `rep`: a support person's reply on the help desk ticket the chat opened — not drawn here (`isDrawnInDashboard`).
    */
-  role: 'user' | 'assistant' | 'decision' | 'tap';
+  role: 'user' | 'assistant' | 'decision' | 'tap' | 'rep';
   content: string;
   runsJson: unknown;
   documentsJson: unknown;
@@ -174,14 +175,27 @@ type PersistedMessageRow = {
 };
 
 /**
+ * Whether the dashboard draws a stored row. A `rep` row (a support person's
+ * reply on a hand-off ticket, `services/handoff/ticketReplies.ts`) is left
+ * out: the thread has no bubble for a third person, and drawing it as the
+ * agent's turn would put a person's words in the agent's mouth. The calling
+ * app's end user sees it through the end-user history.
+ * @param row - One stored row.
+ */
+function isDrawnInDashboard(row: PersistedMessageRow): row is PersistedMessageRow & { role: Exclude<PersistedMessageRow['role'], 'rep'> } {
+  return row.role !== 'rep';
+}
+
+/**
  * Rebuilds the in-memory transcript from persisted rows, and collects the
  * cited sources so inline `[n]` citations still resolve and the Sources
  * drawer repopulates after a reload.
- * @param rows - Persisted message rows, oldest first.
+ * @param persisted - Persisted message rows, oldest first.
  * @param nameOf
  */
-function hydrateTranscript(rows: PersistedMessageRow[], nameOf: (slug: string) => string): { messages: ChatMessage[]; documents: IndexedDocument[] } {
+function hydrateTranscript(persisted: PersistedMessageRow[], nameOf: (slug: string) => string): { messages: ChatMessage[]; documents: IndexedDocument[] } {
   const documents: IndexedDocument[] = [];
+  const rows = persisted.filter(isDrawnInDashboard);
   const messages: ChatMessage[] = rows.map((row, at) => {
     // The decision rides the person's message; its answer is the next row,
     // so a hand-off line and the reason come back after a reload as they were live.
