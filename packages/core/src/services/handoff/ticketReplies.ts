@@ -71,7 +71,12 @@ export async function storeTicketReplies(orgId: string, sourceSlug: string, tick
   const stored = await appendRepReplies({
     orgId,
     conversationId,
-    replies: replies.map(reply => ({ externalId: repReplyExternalId(reply.commentId), text: reply.text, authorName: reply.authorName })),
+    replies: replies.map(reply => ({
+      externalId: repReplyExternalId(reply.commentId),
+      text: reply.text,
+      authorName: reply.authorName,
+      createdAt: reply.createdAt ?? undefined,
+    })),
   });
   if (stored > 0) {
     logger.info('ticket replies stored in the conversation', { orgId, sourceSlug, ticketId, conversationId, stored });
