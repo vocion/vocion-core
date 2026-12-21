@@ -26,7 +26,8 @@ const { db } = await import('@/libs/DB');
 const { evalCaseResultSchema, evalDatasetRemoteSchema, evalDatasetSchema, evalRunSchema, evalScoreSchema } = await import('@/models/Schema');
 const { runAgentDeep } = await import('@/services/AgentService');
 const { eq } = await import('drizzle-orm');
-const { EvalProviderUnavailableError, runDataset, runDatasetAndScore, UnknownEvalProviderError } = await import('@/services/EvalService');
+const { createRefreshRun, EvalProviderUnavailableError, runDataset, runDatasetAndScore, UnknownEvalProviderError } = await import('@/services/EvalService');
+const { scoreWithProvider } = await import('@/services/evals/scoring');
 
 const mockAgent = vi.mocked(runAgentDeep);
 const ORG = 'org_run_with_providers';
@@ -51,7 +52,7 @@ function fakeProvider(id: string, label = id) {
   return { id, label, isAvailable: vi.fn(async () => ({ available: true, reason: '' })), score };
 }
 
-async function seedDataset(items: Array<{ input: string }>, provider = 'vocion', passThreshold: number | null = null) {
+async function seedDataset(items: Array<{ input: string }>, provider = 'vocion', passThreshold: number | null = null, endUserCards = false) {
   await db.delete(evalDatasetSchema);
   await db.insert(evalDatasetSchema).values({
     orgId: ORG,
@@ -60,6 +61,7 @@ async function seedDataset(items: Array<{ input: string }>, provider = 'vocion',
     agentSlug: 'support-agent',
     provider,
     passThreshold,
+    endUserCards,
     items,
   });
 }
@@ -288,5 +290,95 @@ describe('runDataset', () => {
     const result = await runDataset({ orgId: ORG, datasetSlug: SLUG });
 
     expect(result.passThreshold).toBeNull();
+  });
+
+  it('runs the cases of a dataset stored with end user cards as an app\'s chat turn', async () => {
+    // The stored setting has to reach the agent run. Read here and dropped,
+    // every case would refuse the cards an end user taps, whatever the file says.
+    await seedDataset([{ input: 'one' }], 'vocion', null, true);
+    getProvider.mockReturnValue(fakeProvider('vocion'));
+
+    await runDataset({ orgId: ORG, datasetSlug: SLUG });
+
+    expect(mockAgent.mock.calls[0]?.[0]?.endUserCards).toBe(true);
+  });
+
+  it('keeps on the run whether its cases ran as an app\'s chat turn', async () => {
+    // The dataset row is changed in place, and a run's pass rate differs with
+    // the setting, so the run has to say which way its cases ran.
+    await seedDataset([{ input: 'one' }], 'vocion', null, true);
+    getProvider.mockReturnValue(fakeProvider('vocion'));
+    await runDataset({ orgId: ORG, datasetSlug: SLUG });
+
+    // Changed in place, as the applier does, so the first run stays.
+    await db.update(evalDatasetSchema).set({ endUserCards: false });
+    await runDataset({ orgId: ORG, datasetSlug: SLUG });
+
+    const runs = await db.select({ metrics: evalRunSchema.metrics }).from(evalRunSchema).orderBy(evalRunSchema.id);
+
+    expect(runs.map(run => run.metrics.endUserCards)).toEqual([true, false]);
+  });
+
+  it('keeps the setting on a run whose grader failed', async () => {
+    const broken = fakeProvider('vocion');
+    broken.score.mockRejectedValue(new Error('grader down'));
+    await seedDataset([{ input: 'one' }], 'vocion', null, true);
+    getProvider.mockReturnValue(broken);
+
+    await runDatasetAndScore({ orgId: ORG, datasetSlug: SLUG });
+
+    const [run] = await db.select({ status: evalRunSchema.status, metrics: evalRunSchema.metrics }).from(evalRunSchema);
+
+    expect(run?.status).toBe('failed');
+    expect(run?.metrics.endUserCards).toBe(true);
+  });
+
+  it('says how the cases ran on a run opened at the click, when the dataset changed before they ran', async () => {
+    // The refresh button opens the run first; the workflow fills it in later.
+    // A dataset applied in between must not leave the click's setting on a
+    // run whose cases ran the other way, even when its grader then fails.
+    getProvider.mockReturnValue(fakeProvider('vocion'));
+    await seedDataset([{ input: 'one' }], 'vocion', null, false);
+    await createRefreshRun({ orgId: ORG, datasetSlug: SLUG, runGroupId: 'group-refresh' });
+    await db.update(evalDatasetSchema).set({ endUserCards: true });
+    const broken = fakeProvider('vocion');
+    broken.score.mockRejectedValue(new Error('grader down'));
+    getProvider.mockReturnValue(broken);
+
+    await runDatasetAndScore({ orgId: ORG, datasetSlug: SLUG, runGroupId: 'group-refresh' });
+
+    const runs = await db.select({ metrics: evalRunSchema.metrics }).from(evalRunSchema);
+
+    expect(runs).toHaveLength(1);
+    expect(runs[0]?.metrics.endUserCards).toBe(true);
+  });
+
+  it('says how the cases ran on a grader\'s own run found again by its run group', async () => {
+    // A grader scoring without a run handed to it opens its own row, and a
+    // retry finds that row again; the retry's setting is the one that holds.
+    await seedDataset([{ input: 'one' }], 'vocion', null, false);
+    const [dataset] = await db.select({ id: evalDatasetSchema.id }).from(evalDatasetSchema);
+    const broken = fakeProvider('vocion');
+    broken.score.mockRejectedValue(new Error('grader down'));
+    const options = {
+      orgId: ORG,
+      datasetId: dataset!.id,
+      datasetSlug: SLUG,
+      datasetVersion: null,
+      agentSlug: 'support-agent',
+      workspaceSha: null,
+      model: null,
+      runGroupId: 'group-provider',
+      transcripts: [],
+      provider: broken,
+    };
+    await scoreWithProvider({ ...options, endUserCards: false });
+
+    await scoreWithProvider({ ...options, endUserCards: true });
+
+    const runs = await db.select({ metrics: evalRunSchema.metrics }).from(evalRunSchema);
+
+    expect(runs).toHaveLength(1);
+    expect(runs[0]?.metrics.endUserCards).toBe(true);
   });
 });

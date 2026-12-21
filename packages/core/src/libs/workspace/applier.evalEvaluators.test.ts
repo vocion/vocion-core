@@ -131,6 +131,34 @@ function writeThresholdFixture(threshold: number | null): string {
   return dir;
 }
 
+/**
+ * A dataset file that runs its cases as an app's chat turn, or says nothing.
+ * @param endUserCards - The YAML line's value, or null to leave the field out.
+ */
+function writeEndUserCardsFixture(endUserCards: boolean | null): string {
+  const dir = mkdtempSync(join(tmpdir(), 'cc-eval-end-user-cards-'));
+  dirs.push(dir);
+  writeFileSync(join(dir, 'workspace.yaml'), `version: 1\norgId: ${ORG}\nname: eval-end-user-cards\n`);
+  mkdirSync(join(dir, 'agents'));
+  writeFileSync(join(dir, 'agents', 'support-agent.yaml'), 'slug: support-agent\nname: Support Agent\nsystemPrompt: Be helpful.\n');
+  mkdirSync(join(dir, 'evals'));
+  const endUserCardsLine = endUserCards === null ? '' : `endUserCards: ${endUserCards}\n`;
+  writeFileSync(
+    join(dir, 'evals', `${DATASET}.yaml`),
+    `slug: ${DATASET}\nname: Refund quality\nagentSlug: support-agent\nprovider: vocion\n${endUserCardsLine}items:\n  - input: Case 1\n`,
+  );
+  return dir;
+}
+
+/** The stored `end_user_cards` of the dataset under test. */
+async function storedEndUserCards(): Promise<boolean | undefined> {
+  const [stored] = await db
+    .select({ endUserCards: evalDatasetSchema.endUserCards })
+    .from(evalDatasetSchema)
+    .where(and(eq(evalDatasetSchema.orgId, ORG), eq(evalDatasetSchema.slug, DATASET)));
+  return stored?.endUserCards;
+}
+
 describe('workspace apply — eval evaluators', () => {
   it('applies deterministic checks on a dataset AgentCore scores', async () => {
     // They used to be refused here, because only our own judge ran them. They
@@ -208,6 +236,25 @@ describe('workspace apply — eval evaluators', () => {
 
   it('refuses a pass rate outside 0 to 1, where it could never be met or never be missed', async () => {
     await expect(async () => loadWorkspace(writeThresholdFixture(1.5))).rejects.toThrow();
+  });
+
+  it('runs a dataset as an app\'s chat turn only when its file says so', async () => {
+    // Every dataset written before the field keeps running as it did.
+    await applyWorkspace(await loadWorkspace(writeEndUserCardsFixture(null)), { orgId: ORG });
+
+    expect(await storedEndUserCards()).toBe(false);
+  });
+
+  it('turns end user cards on for a dataset already applied without them', async () => {
+    // The dataset that needs this was applied before the field existed. If
+    // the applier's unchanged check missed the field, adding the line would
+    // report "unchanged" and every run would keep refusing the tap cards.
+    await applyWorkspace(await loadWorkspace(writeEndUserCardsFixture(false)), { orgId: ORG });
+
+    const second = await applyWorkspace(await loadWorkspace(writeEndUserCardsFixture(true)), { orgId: ORG });
+
+    expect(second.counts.evalDatasets).toMatchObject({ updated: 1 });
+    expect(await storedEndUserCards()).toBe(true);
   });
 
   it('refuses a file whose evaluator is for a grader the dataset does not use', async () => {

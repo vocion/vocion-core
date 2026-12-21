@@ -20,7 +20,7 @@
 import type { EvalScoreProvider } from './providers/types';
 import type { CaseTranscript } from './transcripts';
 import type { ProviderScore } from './types';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { db } from '@/libs/DB';
 import { evalCaseResultSchema, evalRunSchema, evalScoreSchema } from '@/models/Schema';
 
@@ -42,6 +42,12 @@ export type ScoreWithProviderOptions = {
   workspaceSha: string | null;
   model: string | null;
   runGroupId: string | null;
+  /**
+   * Whether the cases ran as an app's chat turn (the dataset's
+   * `endUserCards`). Kept on the run's metrics, because the dataset row is
+   * changed in place and a run's results differ with it.
+   */
+  endUserCards: boolean;
   transcripts: CaseTranscript[];
   provider: EvalScoreProvider;
   /**
@@ -203,12 +209,29 @@ export async function scoreWithProvider(options: ScoreWithProviderOptions): Prom
     .update(evalRunSchema)
     .set({
       status: 'succeeded',
-      metrics: summarizeProviderScores(scores, options.transcripts),
+      metrics: { ...summarizeProviderScores(scores, options.transcripts), endUserCards: options.endUserCards },
       completedAt: new Date(),
     })
     .where(eq(evalRunSchema.id, runId));
 
   return { providerId: options.provider.id, runId, scoreCount: scores.length, error: null };
+}
+
+/**
+ * Say on a run row that was opened earlier how its cases run now.
+ *
+ * A run found again by its `runGroupId` may have been opened before the cases
+ * ran (`createRefreshRun`, at the click), and the dataset's `endUserCards`
+ * may have changed since. Merged into the metrics, so a retry keeps whatever
+ * else the row already holds.
+ * @param runId - The run row being reused.
+ * @param endUserCards - Whether these cases run as an app's chat turn.
+ */
+export async function recordEndUserCardsOnRun(runId: number, endUserCards: boolean): Promise<void> {
+  await db
+    .update(evalRunSchema)
+    .set({ metrics: sql`${evalRunSchema.metrics} || jsonb_build_object('endUserCards', ${endUserCards}::boolean)` })
+    .where(eq(evalRunSchema.id, runId));
 }
 
 /**
@@ -234,6 +257,7 @@ async function createProviderRun(options: ScoreWithProviderOptions): Promise<num
         eq(evalRunSchema.provider, options.provider.id),
       ));
     if (existing) {
+      await recordEndUserCardsOnRun(existing.id, options.endUserCards);
       return existing.id;
     }
   }
@@ -250,6 +274,7 @@ async function createProviderRun(options: ScoreWithProviderOptions): Promise<num
       datasetVersion: options.datasetVersion,
       runGroupId: options.runGroupId,
       status: 'running',
+      metrics: { endUserCards: options.endUserCards },
     })
     .returning({ id: evalRunSchema.id });
   if (!run) {

@@ -24,6 +24,7 @@ the judge. Grading is on substantive equivalence, not literal string match.
 | `version` | positive int | `1` | Bump when cases change materially. |
 | `provider` | `vocion` \| `agentcore` | `vocion` | Who grades this dataset. One grader, not several — a dataset scored by two judges has two pass rates and answers nothing. `agentcore` sends each transcript to AWS; see [the AgentCore guide](../guides/agentcore-evals.md). |
 | `evaluators` | evaluator[] | — | Which evaluators the grader runs. Every entry must name the dataset's own provider, or the file is refused when applied. |
+| `endUserCards` | bool | `false` | Run each case as an app's chat turn that hands its end user cards to tap, so a card that runs only from a tap can be offered. Each run records the setting in its metrics. See [the evals guide](../guides/evals.md), Step 5.1. |
 | `items` | item[] (min 1) | required | The cases. |
 
 Each item:

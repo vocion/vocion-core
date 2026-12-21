@@ -1,0 +1,21 @@
+-- 0246 — an eval dataset can run its cases the way an app's chat asks (AG-3784).
+--
+-- WHY. An app that asks a workspace over MCP with `end_user_cards` gets cards
+-- its end user taps under the agent's reply. Some cards run only from that
+-- tap (`cardRunnable.tapOnly`), and `recommend_action` refuses them in a turn
+-- that hands nobody cards. Every eval case ran as such a turn, so a dataset
+-- about which card an app's user is offered measured the agent's fallback for
+-- a refused card, never the card. `end_user_cards` on the dataset runs each
+-- case as the app's turn (`services/evals/transcripts.ts`).
+--
+-- EXPAND ONLY. A boolean with a constant default does not rewrite the table
+-- in Postgres 11 and later, and every existing dataset reads false, which is
+-- how it ran before. The previous release never reads it, so it runs
+-- unchanged while containers roll.
+--
+-- NO INDEX. Nothing looks a dataset up by it.
+--
+-- REVERSE. Reverting the code alone is safe: the column stays, unread. Then,
+-- once no code reads it:
+--   ALTER TABLE "eval_dataset" DROP COLUMN IF EXISTS "end_user_cards";
+ALTER TABLE "eval_dataset" ADD COLUMN IF NOT EXISTS "end_user_cards" boolean DEFAULT false NOT NULL;

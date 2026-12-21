@@ -123,8 +123,16 @@ describe('who is waiting at a turn\'s cards', () => {
 
   it('nobody on a turn with no conversation (a briefing, an eval, a workflow) or no one who started it', () => {
     expect(whoWaitsAtCards({ userId: 'usr-dana' })).toBeNull();
-    expect(whoWaitsAtCards({ userId: 'token:7', endUserCards: true })).toBeNull();
+    expect(whoWaitsAtCards({ userId: 'token:7' })).toBeNull();
     expect(whoWaitsAtCards({ conversationId: 12 })).toBeNull();
+    expect(whoWaitsAtCards({ endUserCards: true })).toBeNull();
+  });
+
+  it('an app\'s end user on an eval case run as that app\'s chat turn, which has no conversation', () => {
+    // A dataset with `endUserCards` runs each case with no conversation. Left
+    // unarmed, the case would not end at the tap card the way the app's turn
+    // does, and the agent would hear a different result for the card.
+    expect(whoWaitsAtCards({ userId: 'eval-runner', endUserCards: true })).toBe('end-user');
   });
 });
 

@@ -81,12 +81,13 @@ export type CardActionLookup = { getAction: (id: string) => Pick<Action, 'cardRu
  *   is: an API token, or the stdio MCP server. The app shows the reply and its
  *   buttons to its own user, so a card that user taps ends the turn. Any other
  *   card it puts up is filed to Review for the workspace's people, and the
- *   agent may go on to say so.
- * - `person`: a person's own turn in a conversation. Every card that waits on
- *   a person ends it.
- * - null: a mission run, a turn with no conversation (a briefing, an eval, a
- *   workflow, the mission planner), or an API token's turn without end-user
- *   cards, whose every card is filed to Review.
+ *   agent may go on to say so. A turn that asked for end-user cards without a
+ *   conversation counts too: an eval case run as an app's chat turn (a
+ *   dataset's `endUserCards`, `services/evals/transcripts.ts`) has to end at a
+ *   tap card the way the app's turn does, or it grades a different turn.
+ * - null: a mission run, any other turn with no conversation (a briefing, an
+ *   eval, a workflow, the mission planner), or an API token's turn without
+ *   end-user cards, whose every card is filed to Review.
  *
  * Every API token's turn was left out while the guard armed on `personTurn`
  * alone (2026-10-07, when the stop shipped). End-user cards did not exist
@@ -98,11 +99,14 @@ export type CardActionLookup = { getAction: (id: string) => Pick<Action, 'cardRu
  * @param turn.endUserCards - Whether it hands its caller cards an end user taps.
  */
 export function whoWaitsAtCards(turn: { userId?: string; missionRunId?: number; conversationId?: number; endUserCards?: boolean }): CardWaiter | null {
-  if (!turn.userId || turn.missionRunId || turn.conversationId === undefined) {
+  if (!turn.userId || turn.missionRunId) {
     return null;
   }
   if (turn.endUserCards === true) {
     return 'end-user';
+  }
+  if (turn.conversationId === undefined) {
+    return null;
   }
   return turn.userId.startsWith('token:') ? null : 'person';
 }

@@ -2485,6 +2485,15 @@ export const evalDatasetSchema = pgTable(
      * it.
      */
     passThreshold: doublePrecision('pass_threshold'),
+    /**
+     * Run each case the way an app's chat asks over MCP with
+     * `end_user_cards`: the agent may put up cards an end user taps, and the
+     * message carries the note that turn's message carries. Without it, a
+     * card that runs only from a tap is refused in every case, so a dataset
+     * about which card an app's user is offered grades the agent's fallback
+     * instead. False is every dataset written before this column.
+     */
+    endUserCards: boolean('end_user_cards').default(false).notNull(),
     description: text('description'),
     /**
      * Test cases, the same shape `EvalDatasetItem` in
@@ -2588,6 +2597,12 @@ export const evalRunSchema = pgTable('eval_run', {
     meanTurns?: number;
     /** totalCents / passed — the number the model-upgrade test compares. Null when nothing passed. */
     costPerPassedCaseCents?: number | null;
+    /**
+     * Whether the cases ran as an app's chat turn (`eval_dataset.end_user_cards`
+     * when the run started). Absent on runs from before it was recorded, which
+     * all ran without it.
+     */
+    endUserCards?: boolean;
   }>().default({}).notNull(),
   startedAt: timestamp('started_at', { mode: 'date' }).defaultNow().notNull(),
   completedAt: timestamp('completed_at', { mode: 'date' }),

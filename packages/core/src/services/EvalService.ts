@@ -34,7 +34,7 @@ import { evalCaseResultSchema, evalDatasetSchema, evalEvaluatorSchema, evalRunSc
 import { getProvider } from './evals/providers/registry';
 import { syncDatasetToProvider } from './evals/publish';
 import { passThresholdFor } from './evals/runOutcome';
-import { scoreWithProvider } from './evals/scoring';
+import { recordEndUserCardsOnRun, scoreWithProvider } from './evals/scoring';
 import { persistTranscripts, produceTranscripts } from './evals/transcripts';
 
 export type { ProviderRunResult };
@@ -667,6 +667,7 @@ export async function runDatasetAndScore(
     items,
     modelOverride,
     concurrency: opts.concurrency,
+    endUserCards: dataset.endUserCards,
   });
 
   const shared = {
@@ -678,6 +679,7 @@ export async function runDatasetAndScore(
     workspaceSha: workspaceSha ?? null,
     model: opts.modelOverride ?? null,
     runGroupId: opts.runGroupId ?? null,
+    endUserCards: dataset.endUserCards,
     transcripts,
   };
 
@@ -777,6 +779,7 @@ async function createRun(
       .from(evalRunSchema)
       .where(and(eq(evalRunSchema.runGroupId, shared.runGroupId), eq(evalRunSchema.provider, providerId)));
     if (existing) {
+      await recordEndUserCardsOnRun(existing.id, shared.endUserCards);
       return existing.id;
     }
   }
@@ -792,6 +795,9 @@ async function createRun(
       datasetVersion: shared.datasetVersion,
       runGroupId: shared.runGroupId,
       status: 'running',
+      // Kept from the start, so a run whose grader fails still says how its
+      // cases ran; scoring writes it again with the totals.
+      metrics: { endUserCards: shared.endUserCards },
     })
     .returning({ id: evalRunSchema.id });
   if (!run) {
@@ -834,6 +840,7 @@ export async function createRefreshRun(opts: {
     workspaceSha: workspaceSha ?? null,
     model: null,
     runGroupId: opts.runGroupId,
+    endUserCards: dataset.endUserCards,
     transcripts: [],
   }, provider.id);
 

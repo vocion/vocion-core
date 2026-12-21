@@ -37,6 +37,7 @@ const dataset = {
   agentSlug: 'proposal-writer',
   provider: 'vocion',
   passThreshold: null,
+  endUserCards: false,
   description: null,
   items: [
     { input: 'Draft a brief for Acme', tags: ['brief'] },
