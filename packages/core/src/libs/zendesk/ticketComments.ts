@@ -17,6 +17,11 @@
  * Checked against a real hand-off ticket on 21 Dec 2026: comments carry `id`,
  * `author_id`, `public`, `body` and `plain_body`; sideloaded users carry
  * `role` and `alias`; the first comment's author is the ticket's requester.
+ *
+ * A reply keeps the time it was written (the comment's `created_at`, "The time
+ * the comment was created" in the Ticket Comments JSON format on the page
+ * above), not the time it was read: the trigger can fire days after a reply, the first time it runs on a
+ * ticket, and every reply read then would otherwise show that same time.
  */
 import type { ZendeskCredentials, ZendeskDeps } from './client';
 import { ZendeskError, zendeskRequest } from './client';
@@ -48,10 +53,25 @@ export type TicketStaffReply = {
   text: string;
   /** The name Zendesk shows end users for them: their alias, else their name; null when it has neither. */
   authorName: string | null;
+  /**
+   * When they wrote it, from the comment's `created_at`; null when Zendesk
+   * sent no time this can read, so whoever stores the reply uses its own
+   * clock rather than a made-up time.
+   */
+  createdAt: Date | null;
 };
 
 /** A comment, as much of it as this reads. */
-type CommentSummary = { id: number; authorId: number | null; isPublic: boolean; text: string };
+type CommentSummary = { id: number; authorId: number | null; isPublic: boolean; text: string; createdAt: Date | null };
+
+/**
+ * The shape of Zendesk's `created_at`: a date and time with its zone, such as
+ * `2009-07-20T22:55:29Z` in Zendesk's own example, captured as year, month,
+ * day, hour, minute and second. Fractional seconds and a `+hh:mm` offset are
+ * read too. Anything else is not read as a time, since `new Date()` turns many
+ * other strings into a date nobody meant.
+ */
+const ZENDESK_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 /** A comment's author, as much of them as this reads. */
 type AuthorSummary = { role: string; shownName: string | null };
@@ -116,7 +136,7 @@ function staffRepliesOf(comments: CommentSummary[], authors: Map<number, AuthorS
     if (!comment.isPublic || !author || !STAFF_ROLES.has(author.role) || comment.text === '') {
       continue;
     }
-    replies.push({ commentId: comment.id, text: comment.text, authorName: author.shownName });
+    replies.push({ commentId: comment.id, text: comment.text, authorName: author.shownName, createdAt: comment.createdAt });
   }
   return replies;
 }
@@ -160,7 +180,7 @@ async function readCommentPage(credentials: ZendeskCredentials, ticketId: number
 function commentsOf(raw: unknown): CommentSummary[] {
   const comments: CommentSummary[] = [];
   for (const item of Array.isArray(raw) ? raw : []) {
-    const comment = item as { id?: unknown; author_id?: unknown; public?: unknown; plain_body?: unknown; body?: unknown } | null;
+    const comment = item as { id?: unknown; author_id?: unknown; public?: unknown; plain_body?: unknown; body?: unknown; created_at?: unknown } | null;
     if (typeof comment?.id !== 'number') {
       continue;
     }
@@ -169,9 +189,65 @@ function commentsOf(raw: unknown): CommentSummary[] {
       authorId: typeof comment.author_id === 'number' ? comment.author_id : null,
       isPublic: comment.public === true,
       text: commentTextOf(comment.plain_body, comment.body),
+      createdAt: commentTimeOf(comment.created_at),
     });
   }
   return comments;
+}
+
+/**
+ * The first and last years, in UTC, a stored time may fall in. An offset can
+ * carry a written year across either end. Past 9999
+ * (`9999-12-31T23:59:59-05:00` is 10000 in UTC) Postgres refuses the insert,
+ * failing every reply delivered with it. Below 100
+ * (`0100-01-01T00:00:00+05:00` is 99 in UTC) the time is stored but read back
+ * as 19xx, a time nobody wrote.
+ */
+const FIRST_STORABLE_YEAR = 100;
+const LAST_STORABLE_YEAR = 9999;
+
+/**
+ * When a comment was written, or null when its `created_at` is missing, not
+ * in Zendesk's format, names a day or time that does not exist, or falls
+ * outside the years that can be stored and read back.
+ * @param raw - The comment's `created_at`.
+ */
+function commentTimeOf(raw: unknown): Date | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const parts = ZENDESK_TIME.exec(raw);
+  if (!parts || !namesARealMoment(parts)) {
+    return null;
+  }
+  const at = new Date(raw);
+  if (Number.isNaN(at.getTime()) || at.getUTCFullYear() < FIRST_STORABLE_YEAR || at.getUTCFullYear() > LAST_STORABLE_YEAR) {
+    return null;
+  }
+  return at;
+}
+
+/**
+ * Whether the date and time as written exist on the calendar. `new Date()`
+ * rolls an impossible one over instead of refusing it (30 February becomes
+ * 2 March, hour 24 the next day), which would store a time nobody wrote. The
+ * zone does not matter here: a day or an hour either exists or does not.
+ * @param parts - {@link ZENDESK_TIME}'s match: year, month, day, hour, minute, second.
+ */
+function namesARealMoment(parts: RegExpExecArray): boolean {
+  const year = Number(parts[1]);
+  const month = Number(parts[2]);
+  const day = Number(parts[3]);
+  const hour = Number(parts[4]);
+  const minute = Number(parts[5]);
+  const second = Number(parts[6]);
+  const asWritten = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  return asWritten.getUTCFullYear() === year
+    && asWritten.getUTCMonth() === month - 1
+    && asWritten.getUTCDate() === day
+    && asWritten.getUTCHours() === hour
+    && asWritten.getUTCMinutes() === minute
+    && asWritten.getUTCSeconds() === second;
 }
 
 /**

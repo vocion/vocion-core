@@ -54,9 +54,10 @@ const USERS = [
  * @param authorId - Who wrote it.
  * @param text - What they wrote.
  * @param isPublic - False for a private note.
+ * @param createdAt - Its `created_at`, as Zendesk sends it, or anything else a bad answer could hold.
  */
-function comment(id: number, authorId: number, text: string, isPublic = true) {
-  return { id, author_id: authorId, public: isPublic, body: text, plain_body: text, created_at: '2026-12-21T15:00:00Z' };
+function comment(id: number, authorId: number, text: string, isPublic = true, createdAt: unknown = '2026-12-21T15:00:00Z') {
+  return { id, author_id: authorId, public: isPublic, body: text, plain_body: text, created_at: createdAt };
 }
 
 /**
@@ -117,6 +118,18 @@ async function repRows(conversationId: number) {
     .from(conversationMessageSchema)
     .where(and(eq(conversationMessageSchema.conversationId, conversationId), eq(conversationMessageSchema.role, 'rep')))
     .orderBy(conversationMessageSchema.id);
+}
+
+/**
+ * When each of the conversation's `rep` rows says it was written, by its external id.
+ * @param conversationId - The conversation.
+ */
+async function repTimes(conversationId: number): Promise<Map<string | null, Date>> {
+  const rows = await db
+    .select({ externalId: conversationMessageSchema.externalId, createdAt: conversationMessageSchema.createdAt })
+    .from(conversationMessageSchema)
+    .where(and(eq(conversationMessageSchema.conversationId, conversationId), eq(conversationMessageSchema.role, 'rep')));
+  return new Map(rows.map(row => [row.externalId, row.createdAt]));
 }
 
 describe('a ticket reply delivered to the desk-rules webhook', () => {
@@ -241,6 +254,70 @@ describe('a ticket reply delivered to the desk-rules webhook', () => {
 
     await expect(deliverReply(orgId, ticketId, fake)).rejects.toThrow(/credential is not usable/);
   });
+
+  it('keeps the time each reply was written, not the time it was stored, when one delivery brings replies from different days', async () => {
+    const { orgId, conversationId, ticketId } = await handedOff();
+    const fake = zendeskWith(ticketId, page([
+      comment(102, AGENT_ID, 'All sorted now.', true, '2026-12-21T16:58:31Z'),
+      comment(101, AGENT_ID, 'Hi Pat, I can see the double charge.', true, '2026-12-18T14:27:05Z'),
+      SUMMARY,
+    ]));
+
+    await deliverReply(orgId, ticketId, fake);
+    const times = await repTimes(conversationId);
+
+    expect(times.get('zendesk-comment-101')?.toISOString()).toBe('2026-12-18T14:27:05.000Z');
+    expect(times.get('zendesk-comment-102')?.toISOString()).toBe('2026-12-21T16:58:31.000Z');
+  });
+
+  it('reads a time written with a zone offset or fractional seconds as the same moment it names', async () => {
+    const { orgId, conversationId, ticketId } = await handedOff();
+    const fake = zendeskWith(ticketId, page([
+      comment(103, AGENT_ID, 'Written west of UTC.', true, '2026-12-18T11:27:05-03:00'),
+      comment(102, AGENT_ID, 'Written east of UTC.', true, '2026-12-21T21:30:00+05:30'),
+      comment(101, AGENT_ID, 'Written with milliseconds.', true, '2026-12-18T14:27:05.123Z'),
+      SUMMARY,
+    ]));
+
+    await deliverReply(orgId, ticketId, fake);
+    const times = await repTimes(conversationId);
+
+    expect(times.get('zendesk-comment-103')?.toISOString()).toBe('2026-12-18T14:27:05.000Z');
+    expect(times.get('zendesk-comment-102')?.toISOString()).toBe('2026-12-21T16:00:00.000Z');
+    expect(times.get('zendesk-comment-101')?.toISOString()).toBe('2026-12-18T14:27:05.123Z');
+  });
+
+  it('stores a reply with the time it was stored when Zendesk sends no time it can read, rather than making one up', async () => {
+    const { orgId, conversationId, ticketId } = await handedOff();
+    const fake = zendeskWith(ticketId, page([
+      comment(114, AGENT_ID, 'A time its offset carries below the first storable year.', true, '0100-01-01T00:00:00+05:00'),
+      comment(113, AGENT_ID, 'A time its offset carries past the last storable year.', true, '9999-12-31T23:59:59-05:00'),
+      comment(112, AGENT_ID, 'A number, not a string.', true, 1734531000),
+      comment(111, AGENT_ID, 'A string new Date() would still read.', true, '12'),
+      comment(110, AGENT_ID, 'No such month or hour.', true, '2026-13-45T99:00:00Z'),
+      comment(109, AGENT_ID, 'No time at all.', true, null),
+      comment(108, AGENT_ID, 'Lowercase separators.', true, '2026-12-21t15:00:00z'),
+      comment(107, AGENT_ID, 'No zone.', true, '2026-12-21T15:00:00'),
+      comment(106, AGENT_ID, 'A date only.', true, '2026-12-21'),
+      comment(105, AGENT_ID, 'An offset without its colon.', true, '2026-12-21T15:00:00+0530'),
+      comment(104, AGENT_ID, 'No such day.', true, '2026-02-30T10:00:00Z'),
+      comment(103, AGENT_ID, 'No such hour.', true, '2026-12-21T24:00:00Z'),
+      comment(102, AGENT_ID, 'No such second.', true, '2026-12-21T15:00:60Z'),
+      comment(101, AGENT_ID, 'An empty time.', true, ''),
+      SUMMARY,
+    ]));
+    const before = Date.now();
+
+    await deliverReply(orgId, ticketId, fake);
+    const after = Date.now();
+    const times = await repTimes(conversationId);
+
+    expect(times.size).toBe(14);
+
+    for (const [externalId, at] of times) {
+      expect({ externalId, storedWhileDelivering: at.getTime() >= before - 1000 && at.getTime() <= after + 1000 }).toEqual({ externalId, storedWhileDelivering: true });
+    }
+  });
 });
 
 describe('a stored ticket reply, read back', () => {
@@ -254,6 +331,19 @@ describe('a stored ticket reply, read back', () => {
     expect(history?.messages.map(message => ({ role: message.role, content: message.content, authorName: message.authorName, externalId: message.externalId }))).toEqual([
       { role: 'user', content: 'I was charged twice', authorName: null, externalId: 'app-send-1' },
       { role: 'rep', content: 'Hi Pat, I can see the double charge.', authorName: 'Sam', externalId: 'zendesk-comment-101' },
+    ]);
+  });
+
+  it('reaches the end user\'s history with the time the person wrote it, after the newer turns stored before it', async () => {
+    const { orgId, conversationId, ticketId } = await handedOff();
+    await db.insert(conversationMessageSchema).values({ conversationId, role: 'user', content: 'Any news on my refund?', externalId: 'app-send-2', createdAt: new Date('2026-12-20T09:00:00Z') });
+    await deliverReply(orgId, ticketId, zendeskWith(ticketId, page([comment(101, AGENT_ID, 'Hi Pat, I can see the double charge.', true, '2026-12-18T14:27:05Z'), SUMMARY])));
+
+    const history = await readEndUserMessages({ orgId, endUserId: END_USER, conversationId });
+
+    expect(history?.messages.map(message => ({ externalId: message.externalId, createdAt: message.createdAt }))).toEqual([
+      { externalId: 'app-send-2', createdAt: '2026-12-20T09:00:00.000Z' },
+      { externalId: 'zendesk-comment-101', createdAt: '2026-12-18T14:27:05.000Z' },
     ]);
   });
 

@@ -565,6 +565,16 @@ export type TicketRepReply = {
   text: string;
   /** Their name as the desk shows it to end users, or null when it gave none. */
   authorName: string | null;
+  /**
+   * When they wrote it, as the desk recorded it; stored as the row's
+   * `createdAt`. Left out when the desk gave no time, and the row takes the
+   * time it is stored. The row's id still says when it was stored, and the end
+   * user's history is listed by id, so a reply stored late shows after newer
+   * messages, carrying its own older time. Readers that window messages by
+   * `createdAt`, such as the daily usage review (`usageReview/reader.ts`),
+   * count it on the day it was written; a day already reviewed does not see it.
+   */
+  createdAt?: Date;
 };
 
 /**
@@ -637,6 +647,8 @@ async function storeNewRepReplies(tx: DbTransaction, input: { orgId: string; con
     content: reply.text,
     externalId: reply.externalId,
     authorName: reply.authorName,
+    // Undefined leaves the column's default, the time of the insert.
+    createdAt: reply.createdAt,
   })));
   return fresh.length;
 }
