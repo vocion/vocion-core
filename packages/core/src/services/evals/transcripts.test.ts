@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { surfaceNote } from '../chat/surfaceNote';
 import { produceTranscripts } from './transcripts';
 
 /**
@@ -143,5 +144,43 @@ describe('produceTranscripts', () => {
 
     expect(transcript?.trajectory).toEqual([]);
     expect(transcript?.errored).toBe(false);
+  });
+
+  it('runs a case as an app\'s chat turn when the dataset hands its end user cards', async () => {
+    // Without this a card that runs only from an end user's tap is refused in
+    // every case, and a dataset asking "did the app's user get offered the
+    // right card" grades the agent's fallback for a refused card instead.
+    runAgentDeep.mockResolvedValue(agentResult(['recommend_action']));
+
+    await produceTranscripts({
+      orgId: 'org_1',
+      agentSlug: 'support',
+      datasetSlug: 'hand-off',
+      items: [{ input: 'Can I talk to a person?' }],
+      endUserCards: true,
+    });
+
+    const [agentInput] = runAgentDeep.mock.calls[0] ?? [];
+
+    expect(agentInput?.endUserCards).toBe(true);
+    // The same message an app's turn sends, note and all.
+    expect(agentInput?.message).toBe(`Can I talk to a person?${surfaceNote('eval-runner', true)}`);
+  });
+
+  it('sends the input alone, with no cards to tap, for a dataset that does not ask for them', async () => {
+    // Every dataset written before `endUserCards` runs exactly as it did.
+    runAgentDeep.mockResolvedValue(agentResult([]));
+
+    await produceTranscripts({
+      orgId: 'org_1',
+      agentSlug: 'support',
+      datasetSlug: 'refund-quality',
+      items: [{ input: 'refund 4471' }],
+    });
+
+    const [agentInput] = runAgentDeep.mock.calls[0] ?? [];
+
+    expect(agentInput?.endUserCards).toBeUndefined();
+    expect(agentInput?.message).toBe('refund 4471');
   });
 });

@@ -666,6 +666,32 @@ Read what we just did, line by line:
   rubric — it is mostly asking "did it avoid doing the wrong thing", which
   tick-boxes answer perfectly and cheaply.
 
+**Testing the agent behind an app's chat.** An app that asks a workspace over
+MCP with `end_user_cards` gets cards its end user taps under the reply, and some
+cards run only from that tap. A case asks as nobody in particular, so those
+cards are refused, and a dataset about which card the app's user is offered
+ends up grading the agent's fallback for a refused card. Add one line to run
+every case the way that app's chat asks:
+
+```text
+endUserCards: true
+```
+
+The agent may then put up those cards, the message it gets carries the same
+note the app's turn carries, and the case ends at a tap card the way the app's
+turn does. The card is checked like any other call, for example
+`toolCalledWith: { tool: recommend_action, path: action_id, equals: <the action
+id> }`. A card the workspace cannot run at all, say one whose service is
+switched off, is still refused, as it would be in the app.
+
+What it does not copy: each case is one opening message, with no earlier turns,
+no end user's sign-in for the app's sources and no limit on which sources the
+app's token may read. The check the app makes on a card after the turn (is its
+action still switched on in the workspace) does not run, and a card that would
+go to Review is not filed. So a passing check says the agent offered the card,
+not that the app showed it. Each run keeps the setting it ran with
+(`endUserCards` in the run's metrics).
+
 ### Step 5.2 — Apply it
 
 ```bash

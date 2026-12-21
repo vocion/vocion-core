@@ -17,6 +17,14 @@
  * expected sequence, and it is the only thing AgentCore scores without a model
  * call. `usage.toolCalls` kept a count, which cannot tell "looked up the order,
  * then refunded" from "refunded, then looked up".
+ *
+ * A dataset with `endUserCards` runs each case the way an app's chat asks over
+ * MCP with `end_user_cards`: the turn may hand cards to an end user to tap, and
+ * the message carries the same note that turn's message carries
+ * (`surfaceNote`). Without it, a card that runs only from a tap
+ * (`cardRunnable.tapOnly`) is refused (`recommendAction.ts`, `tapCardRefusal`),
+ * so a dataset about which card an app's user is offered would grade the
+ * agent's fallback for a refused card, never the card itself.
  */
 
 import type { EvalDatasetItem } from './types';
@@ -26,8 +34,12 @@ import { mapWithConcurrency } from '@/libs/concurrency';
 import { db } from '@/libs/DB';
 import { evalCaseResultSchema } from '@/models/Schema';
 import { runAgentDeep } from '../AgentService';
+import { surfaceNote } from '../chat/surfaceNote';
 import { withCallContext } from '../spend/callContext';
 import { evalCaseSessionId } from './sessionIds';
+
+/** Who every eval case is asked by, as the agent run records it. */
+const EVAL_RUNNER_ACTOR = 'eval-runner';
 
 /**
  * How many cases run at once.
@@ -83,6 +95,7 @@ type CaseJob = {
   itemIndex: number;
   item: EvalDatasetItem;
   modelOverride: { model: string; provider?: LangChainProvider } | undefined;
+  endUserCards: boolean;
 };
 
 export type ProduceTranscriptsOptions = {
@@ -94,7 +107,27 @@ export type ProduceTranscriptsOptions = {
   modelOverride?: { model: string; provider?: LangChainProvider };
   /** Defaults to `DEFAULT_CASE_CONCURRENCY`. */
   concurrency?: number;
+  /**
+   * Run each case as an app's chat turn that hands its end user cards to tap
+   * (the dataset's `endUserCards`). Off by default, which is every dataset
+   * written before the field existed.
+   */
+  endUserCards?: boolean;
 };
+
+/**
+ * The message a case sends the agent. A case run as an app's chat turn gets
+ * the note an app's turn gets under its message; any other case sends its
+ * input alone, as it always has.
+ * @param input - The case's input.
+ * @param endUserCards - Whether the case runs as an app's chat turn.
+ */
+function caseMessage(input: string, endUserCards: boolean): string {
+  if (!endUserCards) {
+    return input;
+  }
+  return `${input}${surfaceNote(EVAL_RUNNER_ACTOR, true)}`;
+}
 
 /**
  * Run one case and describe what happened.
@@ -112,9 +145,10 @@ async function runCase(job: CaseJob): Promise<CaseTranscript> {
     const result = await withCallContext({ runKind: 'eval_run', runId: job.datasetSlug }, () => runAgentDeep({
       orgId: job.orgId,
       agentSlug: job.agentSlug,
-      message: job.item.input,
-      userId: 'eval-runner',
+      message: caseMessage(job.item.input, job.endUserCards),
+      userId: EVAL_RUNNER_ACTOR,
       modelOverride: job.modelOverride,
+      ...(job.endUserCards ? { endUserCards: true } : {}),
       // Names the session this case's spans land under, so a batch job can
       // address its expected answer to the same session the on-demand path
       // synthesizes. Without it every case in the dataset shares one session.
@@ -168,6 +202,7 @@ export async function produceTranscripts(options: ProduceTranscriptsOptions): Pr
     itemIndex,
     item,
     modelOverride: options.modelOverride,
+    endUserCards: options.endUserCards === true,
   }));
   return mapWithConcurrency(jobs, options.concurrency ?? DEFAULT_CASE_CONCURRENCY, runCase);
 }

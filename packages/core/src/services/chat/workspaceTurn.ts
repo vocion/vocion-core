@@ -53,6 +53,7 @@ import { askFingerprintOf, claimAskRequest, failAskRequest, finishAskRequest, MA
 import { autoProposeRecommendationDetailed } from '@/services/chat/autoPropose';
 import { scheduleConversationTitle } from '@/services/chat/conversationTitle';
 import { RunCollector } from '@/services/chat/runCollector';
+import { surfaceNote } from '@/services/chat/surfaceNote';
 import { judgeCard, workspaceCardsOf } from '@/services/chat/workspaceCards';
 import { appendMessage, claimConversationForEndUser, createConversation, getConversation, listMessages, toHistoryTurns } from '@/services/ConversationService';
 import { workspaceAddressById } from '@/services/ProjectService';
@@ -286,21 +287,6 @@ type FiledRun = { runId: number; tool: string; outcome: string | null };
 
 /** Why a tap-only card (`cardRunnable.tapOnly`) on a reply with no cards to tap was not filed. Stored on the card. */
 const TAP_ONLY_UNFILED_REASON = 'it runs only when an end user taps it, and this reply has no card to tap';
-
-/**
- * A note under the message telling the model how it is being reached. The
- * mail surface does the same: an agent that knows there is no screen beside
- * its reply writes the whole answer into the reply and does not point at a
- * pane the caller cannot see.
- * @param actorId - Who is asking.
- * @param endUserCards - Whether this turn hands the caller cards to tap (`end_user_cards`).
- */
-function surfaceNote(actorId: string, endUserCards: boolean): string {
-  const screen = endUserCards
-    ? 'There is no screen beside this reply — no pane — so put the whole answer in the text, cite what you read inline, and if you filed a proposal or a question say so in words. A card you put up with recommend_action for an action the person can run themselves comes back to the caller as a button under your reply, and your reply ends at it: say in one line, before you put it up, what it does, and write nothing after it.'
-    : 'There is no screen beside this reply — no pane, no cards to tap — so put the whole answer in the text, cite what you read inline, and if you filed a proposal or a question say so in words.';
-  return `\n\n--- how I am reaching you ---\nThis message arrived over MCP (caller: ${actorId}). ${screen} The conversation is saved and a person can open it in the dashboard later.`;
-}
 
 /**
  * Whether this ask may continue the conversation, as far as its end user goes

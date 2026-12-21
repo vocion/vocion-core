@@ -1787,6 +1787,7 @@ async function upsertEvalDataset(orgId: string, ds: LoadedEvalDataset, mode: App
     agentSlug: ds.agentSlug,
     provider: ds.provider,
     passThreshold: ds.passThreshold ?? null,
+    endUserCards: ds.endUserCards,
     items: ds.items,
     version: ds.version,
   };
@@ -1813,6 +1814,7 @@ async function upsertEvalDataset(orgId: string, ds: LoadedEvalDataset, mode: App
     && existing.agentSlug === payload.agentSlug
     && existing.provider === payload.provider
     && (existing.passThreshold ?? null) === payload.passThreshold
+    && existing.endUserCards === payload.endUserCards
     && existing.version === payload.version
     && canonical(existing.items) === canonical(payload.items)
   ) {

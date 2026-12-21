@@ -2521,6 +2521,18 @@ export const EvalDatasetManifestSchema = z.object({
    */
   passThreshold: z.number().min(0).max(1).optional().describe('pass rate the run must reach, 0 to 1'),
   /**
+   * Run each case the way an app's chat asks over MCP with `end_user_cards`.
+   *
+   * The agent may then put up cards an end user taps, as it does for that
+   * app, and the case ends at one. Each case is still one opening message,
+   * with no earlier turns and no end user's sign-in, so a check on the card
+   * says the agent offered it. Off, a card that runs only from a tap is
+   * refused in every case, so a dataset about which card an app's user is
+   * offered would grade the agent's fallback for a refused card instead. Off
+   * is the default, which is how every dataset written before this field runs.
+   */
+  endUserCards: z.boolean().default(false).describe('run each case as an app chat turn whose end user can tap cards'),
+  /**
    * The evaluators this dataset's grader should use. Each one names its own
    * provider, which must be the dataset's — a dataset scored by Vocion cannot
    * carry an AgentCore evaluator, because nothing would ever run it.
