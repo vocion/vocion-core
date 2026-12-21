@@ -88,11 +88,14 @@ async function main(): Promise<void> {
     // draft card's prompt that they saw only as its label (`display_text`).
     { conversationId: newest, role: 'tap', content: 'Open a ticket', externalId: 'tap-1', runsJson: [{ type: 'tap', actionId: 'zendesk.create_ticket', cardId: 'card-1', runId: 41, status: 'done', outcome: 'created' }] },
     { conversationId: newest, role: 'user', content: 'Write the ticket from this draft: the cart at the range will not take a card.', displayContent: 'Draft my ticket' },
+    // A support person's public reply on the ticket, written back into the
+    // chat (`services/handoff/ticketReplies.ts`): their words, under their name.
+    { conversationId: newest, role: 'rep', content: 'Hi, your refund is on its way.', externalId: 'zendesk-comment-101', authorName: 'Sam' },
     { conversationId: anotherEndUsers, role: 'user', content: 'Book Saturday at nine' },
     { conversationId: unheld, role: 'user', content: 'Summarise this week' },
   ]);
   // The count `appendMessage` would have kept, read by the list.
-  await db.update(conversationSchema).set({ messageCount: 4, updatedAt: sql`'2026-12-01 08:02:00'::timestamp` }).where(eq(conversationSchema.id, newest));
+  await db.update(conversationSchema).set({ messageCount: 5, updatedAt: sql`'2026-12-01 08:02:00'::timestamp` }).where(eq(conversationSchema.id, newest));
 
   const token = await issueToken({ orgId, name: 'e2e end user history', role: 'member', createdBy: 'e2e-seed-end-user-history-fixtures' });
   process.stdout.write(`${JSON.stringify({ orgId, token: token.token, conversations: { oldest, middle, newest, anotherEndUsers, unheld } })}\n`);

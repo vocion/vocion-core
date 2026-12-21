@@ -557,6 +557,108 @@ export async function appendMessage(opts: {
   return msg!;
 }
 
+/** One support person's reply on a help desk ticket, as `appendRepReplies` stores it. */
+export type TicketRepReply = {
+  /** The desk's own id for the reply, like `zendesk-comment-123`; a reply already stored under it is skipped. */
+  externalId: string;
+  /** What they wrote. */
+  text: string;
+  /** Their name as the desk shows it to end users, or null when it gave none. */
+  authorName: string | null;
+};
+
+/**
+ * Store support people's replies in a conversation as `rep` rows, each once,
+ * and say how many were new. The help desk sends the same reply again when a
+ * delivery is retried, and a later delivery resends every reply on the ticket,
+ * so a reply already stored under its `externalId` is skipped. The
+ * conversation row is locked first (`FOR UPDATE`), so two deliveries racing
+ * on one ticket cannot both find a reply missing and both store it; the
+ * lookup, the inserts and the message count are one transaction.
+ *
+ * Not `appendMessage`: a `rep` row is never a turn of the agent's, carries no
+ * cost or status, never titles the thread, and must be safe to send twice.
+ * @param input
+ * @param input.orgId - The workspace that owns the conversation.
+ * @param input.conversationId - The conversation the ticket was opened from.
+ * @param input.replies - The replies, oldest first, as the desk lists them.
+ * @returns How many replies were stored by this call; 0 when the conversation is gone.
+ */
+export async function appendRepReplies(input: { orgId: string; conversationId: number; replies: TicketRepReply[] }): Promise<number> {
+  if (input.replies.length === 0) {
+    return 0;
+  }
+  return db.transaction(tx => storeNewRepReplies(tx, input));
+}
+
+/**
+ * The body of `appendRepReplies`, inside its transaction.
+ * @param tx - The transaction.
+ * @param input - What `appendRepReplies` took.
+ * @param input.orgId
+ * @param input.conversationId
+ * @param input.replies
+ */
+async function storeNewRepReplies(tx: DbTransaction, input: { orgId: string; conversationId: number; replies: TicketRepReply[] }): Promise<number> {
+  const [conversation] = await tx
+    .select({ id: conversationSchema.id })
+    .from(conversationSchema)
+    .where(and(eq(conversationSchema.id, input.conversationId), eq(conversationSchema.orgId, input.orgId)))
+    .for('update');
+  if (!conversation) {
+    return 0;
+  }
+  const stored = await tx
+    .select({ externalId: conversationMessageSchema.externalId })
+    .from(conversationMessageSchema)
+    .where(and(
+      eq(conversationMessageSchema.conversationId, input.conversationId),
+      eq(conversationMessageSchema.role, 'rep'),
+      inArray(conversationMessageSchema.externalId, input.replies.map(reply => reply.externalId)),
+    ));
+  const storedIds = new Set(stored.map(row => row.externalId));
+  const fresh = newRepReplies(input.replies, storedIds);
+  if (fresh.length === 0) {
+    return 0;
+  }
+  // The insert is the last write before commit: row ids are assigned at INSERT but only become visible at COMMIT,
+  // and the end user's history pages with `id > after`, so a later write would hold the commit open after ids exist.
+  await tx
+    .update(conversationSchema)
+    .set({
+      messageCount: sql`${conversationSchema.messageCount} + ${fresh.length}`,
+      // A thread picked up again is open again, as in `appendMessage`; the idle sweep ends it anew.
+      endedAt: null,
+    })
+    .where(eq(conversationSchema.id, input.conversationId));
+  await tx.insert(conversationMessageSchema).values(fresh.map(reply => ({
+    conversationId: input.conversationId,
+    role: 'rep',
+    content: reply.text,
+    externalId: reply.externalId,
+    authorName: reply.authorName,
+  })));
+  return fresh.length;
+}
+
+/**
+ * The replies not stored yet, each once, in the order given.
+ * @param replies - The replies the desk listed.
+ * @param storedIds - The `externalId`s already in the conversation.
+ */
+function newRepReplies(replies: TicketRepReply[], storedIds: Set<string | null>): TicketRepReply[] {
+  const fresh: TicketRepReply[] = [];
+  const seen = new Set<string>();
+  for (const reply of replies) {
+    if (storedIds.has(reply.externalId) || seen.has(reply.externalId)) {
+      continue;
+    }
+    seen.add(reply.externalId);
+    fresh.push(reply);
+  }
+  return fresh;
+}
+
 /** A person's turn is re-stamped with its time after this long a silence. */
 const HISTORY_STAMP_GAP_MS = 6 * 60 * 60 * 1000;
 

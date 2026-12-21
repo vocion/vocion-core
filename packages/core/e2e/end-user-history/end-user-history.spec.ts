@@ -64,7 +64,7 @@ test('lists one end user\'s conversations newest first, a page at a time, and ne
   const first = await firstRes.json() as ConversationsPage;
 
   expect(first.conversations).toEqual([
-    { id: fixtures.conversations.newest, title: 'Cart will not charge', messageCount: 4, createdAt: expect.any(String), updatedAt: '2026-12-01T08:02:00.000Z' },
+    { id: fixtures.conversations.newest, title: 'Cart will not charge', messageCount: 5, createdAt: expect.any(String), updatedAt: '2026-12-01T08:02:00.000Z' },
     expect.objectContaining({ id: fixtures.conversations.middle, title: 'Range balls' }),
   ]);
   expect(first.nextCursor).toEqual(expect.any(String));
@@ -80,7 +80,7 @@ test('reads the end user\'s conversation with the card put up for them, their ta
 
   expect(res.status(), await res.text()).toBe(200);
 
-  const body = await res.json() as { messages: Array<{ id: number; role: string; content: string; status: string | null; createdAt: string; cards: unknown[]; externalId: string | null; tap?: unknown }>; cursor: number };
+  const body = await res.json() as { messages: Array<{ id: number; role: string; content: string; status: string | null; createdAt: string; cards: unknown[]; externalId: string | null; authorName: string | null; tap?: unknown }>; cursor: number };
 
   // The draft's prompt went to the model; the end user saw, and reads back, its label.
   expect(body.messages.map(row => [row.role, row.content, row.status])).toEqual([
@@ -88,13 +88,17 @@ test('reads the end user\'s conversation with the card put up for them, their ta
     ['assistant', 'I can open a ticket for that.', 'complete'],
     ['tap', 'Open a ticket', null],
     ['user', 'Draft my ticket', null],
+    ['rep', 'Hi, your refund is on its way.', null],
   ]);
   expect(body.messages[1]!.cards).toEqual([{ id: 'card-1', label: 'Open a ticket', actionId: 'zendesk.create_ticket', input: { subject: 'Cart will not charge' }, rationale: 'The person asked for help.' }]);
   expect(body.messages[2]!.tap).toEqual({ actionId: 'zendesk.create_ticket', cardId: 'card-1', runId: 41, status: 'done', outcome: 'created' });
   expect(body.messages[0]!.tap).toBeUndefined();
   // The app matches the copy it drew while sending by these; the agent's reply and an unkeyed send carry none.
-  expect(body.messages.map(row => row.externalId)).toEqual(['send-1', null, 'tap-1', null]);
-  expect(body.cursor).toBe(body.messages[3]!.id);
+  // A support person's reply carries the desk's id for it, never one the app made.
+  expect(body.messages.map(row => row.externalId)).toEqual(['send-1', null, 'tap-1', null, 'zendesk-comment-101']);
+  // Only a support person's reply is shown under a name: the app draws it as that person, not the agent.
+  expect(body.messages.map(row => row.authorName)).toEqual([null, null, null, null, 'Sam']);
+  expect(body.cursor).toBe(body.messages[4]!.id);
 });
 
 test('answers another end user\'s, an unheld and a missing conversation with the same 404', async ({ request }) => {

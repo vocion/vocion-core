@@ -167,7 +167,15 @@ export type ThirdPartyLiveChatWebhookEvent
    * chat id, which the case carries (a Zendesk ticket tag), because the desk's
    * case has no conversation id to read.
    */
-    | { type: 'rep_resolved'; chatId: number };
+    | { type: 'rep_resolved'; chatId: number }
+  /**
+   * A support person wrote a public reply on a help desk ticket. Not a live
+   * chat event: the ticket is one a hand-off opened (`zendesk.create_ticket`),
+   * and its replies go into the conversation that opened it
+   * (`services/handoff/ticketReplies.ts`). Named by the desk's ticket id only;
+   * the reply itself is read from the desk, never from the delivery.
+   */
+    | { type: 'ticket_replied'; ticketId: number };
 
 /** A third-party live chat provider. Register one in `./registry.ts`. */
 export type ThirdPartyLiveChatProvider = {

@@ -32,6 +32,7 @@ import { and, asc, eq, gt, inArray, or, sql } from 'drizzle-orm';
 import { db } from '@/libs/DB';
 import { logger } from '@/libs/Logger';
 import { thirdPartyLiveChatMessageSchema, thirdPartyLiveChatSchema } from '@/models/Schema';
+import { storeTicketReplies } from '@/services/handoff/ticketReplies';
 import { endChat, nowOf, OPEN_STATES, updatedAtWhileOpen } from './chats';
 import { thirdPartyLiveChatCredentialFor, thirdPartyLiveChatSourceBySlug } from './sources';
 import { MAX_THIRD_PARTY_LIVE_CHAT_ID } from './thirdPartyLiveChat';
@@ -73,7 +74,10 @@ export async function webhookSecretMatches(orgId: string, sourceSlug: string, he
  * Apply every event in one delivery, in order. The body has been
  * authenticated by the caller. The delivery's chats are read in one query per
  * kind of reference (conversation ids, chat ids) first, so a large delivery
- * costs one write per event, not a read as well.
+ * costs one write per event, not a read as well. A `ticket_replied` event is
+ * no live chat's: it stores the hand-off ticket's replies in the conversation
+ * that opened the ticket (`storeTicketReplies`), and counts as applied when it
+ * stored any.
  * @param orgId - The workspace.
  * @param sourceSlug - The source the webhook belongs to.
  * @param body - The parsed delivery.
@@ -91,6 +95,13 @@ export async function applyThirdPartyLiveChatWebhook(orgId: string, sourceSlug: 
   const byId = await chatsByIdFor(orgId, sourceSlug, source.provider.kind, events);
   let applied = 0;
   for (const event of events) {
+    if (event.type === 'ticket_replied') {
+      // Not a live chat: a hand-off ticket's replies go to the conversation that opened it.
+      if (await storeTicketReplies(orgId, sourceSlug, event.ticketId, deps.zendesk) > 0) {
+        applied += 1;
+      }
+      continue;
+    }
     const chat = event.type === 'rep_resolved' ? byId.get(event.chatId) : byConversation.get(event.conversationId);
     if (await applyWebhookEvent(chat, event, deps)) {
       applied += 1;
@@ -118,10 +129,10 @@ function eventsOf(provider: ThirdPartyLiveChatProvider, body: unknown, channel: 
  * decided in the write, on the row as it is then, not on the row read before
  * the loop: an earlier event in the same delivery may have ended it.
  * @param chat - The chat the event names, or undefined when there is none.
- * @param event - The event.
+ * @param event - The event; never a `ticket_replied`, which is not a chat's and would otherwise fall through to the last line and end it.
  * @param deps - Injected for tests.
  */
-async function applyWebhookEvent(chat: ChatRow | undefined, event: ThirdPartyLiveChatWebhookEvent, deps: ThirdPartyLiveChatDeps): Promise<boolean> {
+async function applyWebhookEvent(chat: ChatRow | undefined, event: Exclude<ThirdPartyLiveChatWebhookEvent, { type: 'ticket_replied' }>, deps: ThirdPartyLiveChatDeps): Promise<boolean> {
   if (!chat) {
     return false;
   }
@@ -297,7 +308,7 @@ async function chatsByIdFor(orgId: string, sourceSlug: string, provider: string,
 function conversationIdsOf(events: ThirdPartyLiveChatWebhookEvent[]): string[] {
   const ids: string[] = [];
   for (const event of events) {
-    if (event.type !== 'rep_resolved') {
+    if (event.type === 'rep_replied' || event.type === 'rep_closed') {
       ids.push(event.conversationId);
     }
   }

@@ -220,6 +220,29 @@ describe('useChatSession', () => {
     expect(result.current.messages[1]?.recommendations).toEqual([{ id: 'card_1', actionId: 'objects.propose_candidate', input: { objectType: 'request' }, label: 'File this as a request', runId: 3691, state: 'filed' }]);
   });
 
+  it('does not draw a support person\'s `rep` row from a hand-off ticket after a reload, since the app\'s end user sees it, not the dashboard', async () => {
+    vi.mocked(client.chatWidget.getState).mockResolvedValue({ agentSlug: 'orchestrator', conversationId: 10, updatedAt: new Date(), railWidth: null, railOpen: null });
+    sessionStorage.setItem('vocion:chat:session:orchestrator', '10');
+    vi.mocked(client.conversations.get).mockResolvedValue({
+      id: 10,
+      orgId: 'org_1',
+      agentSlug: 'orchestrator',
+      title: 'Double charge',
+      messageCount: 3,
+      messages: [
+        { id: 1, conversationId: 10, role: 'user', content: 'I was charged twice', runsJson: null, createdAt: new Date() },
+        { id: 2, conversationId: 10, role: 'rep', content: 'Refund issued; it shows in 3 to 5 days.', runsJson: null, createdAt: new Date() },
+        { id: 3, conversationId: 10, role: 'assistant', content: 'Noted.', runsJson: null, createdAt: new Date(), status: 'complete' },
+      ],
+    } as never);
+
+    const { result } = await renderHook(() => useChatSession({ agents: AGENTS }));
+
+    await vi.waitFor(() => expect(result.current.messages).toHaveLength(2));
+
+    expect(result.current.messages.map(message => message.content)).toEqual(['I was charged twice', 'Noted.']);
+  });
+
   it('resumes the thread the URL names (`?conversation=<id>`) even on a fresh session', async () => {
     vi.mocked(client.chatWidget.getState).mockResolvedValue(null);
     vi.mocked(client.conversations.get).mockResolvedValue({
