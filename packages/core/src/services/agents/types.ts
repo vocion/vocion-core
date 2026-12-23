@@ -265,6 +265,7 @@ export type AgentEvent
     | { type: 'retrieval_progress'; stage: 'started' | 'candidates' | 'fused' | 'reranking' | 'complete'; meta?: Record<string, number | string> }
     | { type: 'skill_result'; skillResult: SkillResultEventPayload }
     | { type: 'recommended_action'; recommendation: RecommendedActionPayload }
+    | { type: 'data_card'; card: string; data: Record<string, unknown> }
     /**
      * A card in front of the person (backlog 025) — the typed form every
      * producer's recommendation becomes at the route. `card_update` moves

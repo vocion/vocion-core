@@ -550,7 +550,7 @@ describe('ask_workspace', () => {
   });
 });
 
-type Card = { id: string; label: string; actionId: string; input: Record<string, unknown>; draft?: { prompt: string; missing: string } };
+type Card = { id: string; kind: string; label: string; actionId: string; input: Record<string, unknown>; draft?: { prompt: string; missing: string } };
 type CardReply = Reply & { cards: Card[] };
 
 /**
@@ -583,6 +583,17 @@ function scriptedLeadInAboveCard() {
     opts.onEvent?.({ type: 'recommended_action', recommendation: { label: 'Open a ticket', actionId: CARD_ACTION_ID, input: completeInput, rationale: 'The customer asked.', confidence: 0.9 } });
     opts.onEvent?.({ type: 'done', response: LEAD_IN_ABOVE_CARD, traceId: 't' });
     return { response: LEAD_IN_ABOVE_CARD, traceId: 't', toolCalls: [{ tool: 'recommend_action', input: {}, output: 'Card up.' }] };
+  });
+}
+
+function scriptedButtonAndDataCard() {
+  runAgentDeep.mockImplementation(async (opts: { onEvent?: (e: unknown) => void }) => {
+    opts.onEvent?.({ type: 'data_card', card: 'invoice', data: { id: 'inv-1' } });
+    opts.onEvent?.({ type: 'response_delta', delta: 'Here is your invoice.' });
+    opts.onEvent?.({ type: 'recommended_action', recommendation: { label: 'Open a ticket', actionId: CARD_ACTION_ID, input: completeInput, rationale: 'The customer asked.', confidence: 0.9 } });
+    opts.onEvent?.({ type: 'trace_node', id: 'tool:put_card:1', kind: 'tool', tool: 'put_card', status: 'done', label: 'Added a card' });
+    opts.onEvent?.({ type: 'done', response: 'Here is your invoice.', traceId: 't' });
+    return { response: 'Here is your invoice.', traceId: 't', toolCalls: [{ tool: 'put_card', input: {}, output: 'Card added.' }] };
   });
 }
 
@@ -702,6 +713,41 @@ describe('ask_workspace cards', () => {
       expect(await db.select().from(actionRunSchema)).toHaveLength(0);
       // Marked on the stored card: only a card minted for an end user can be run.
       expect(await storedCardsOf(out.conversationId)).toContainEqual(expect.objectContaining({ id: out.cards[0]!.id, endUser: true }));
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('hands the caller a button and a data card in the order they were put up, and stores the data card on the reply', async () => {
+    scriptedButtonAndDataCard();
+    const { client, server } = await setup();
+    try {
+      const out = await askForCard(client);
+
+      expect(out.reply).toBe('Here is your invoice.');
+      expect(out.cards).toEqual([
+        { id: expect.stringMatching(/\S/), kind: 'data', card: 'invoice', data: { id: 'inv-1' } },
+        expect.objectContaining({ kind: 'action', label: 'Open a ticket', actionId: CARD_ACTION_ID }),
+      ]);
+
+      const [reply] = await db.select().from(conversationMessageSchema).where(eq(conversationMessageSchema.id, out.turnId));
+
+      expect(reply).toMatchObject({ status: 'complete' });
+      expect(reply!.runsJson).toContainEqual({ type: 'data_card', id: out.cards[0]!.id, card: 'invoice', data: { id: 'inv-1' } });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('keeps a data card off a turn that did not ask for cards', async () => {
+    scriptedButtonAndDataCard();
+    const { client, server } = await setup();
+    try {
+      const out = await askWithoutCards(client);
+      const [reply] = await db.select().from(conversationMessageSchema).where(eq(conversationMessageSchema.id, out.turnId));
+
+      expect(out).not.toHaveProperty('cards');
+      expect(reply!.runsJson).not.toContainEqual(expect.objectContaining({ type: 'data_card' }));
     } finally {
       await server.close();
     }

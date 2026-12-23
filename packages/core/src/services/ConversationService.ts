@@ -64,6 +64,7 @@ export type ConversationRun
      * one end user's card can never be re-proposed under another's identity.
      */
     | { type: 'card'; id?: string; kind?: string; label: string; actionId: string; actionLabel?: string; input?: Record<string, unknown>; runId?: number; state?: string; reason?: string; rationale?: string; ref?: { type: string; id: number }; body?: string; fields?: Array<{ label: string; value: string; href?: string }>; href?: string; hrefLabel?: string; secondaryHref?: string; secondaryHrefLabel?: string; lastAttempt?: { at: string; reason: string; summary: string }; brand?: string; decision?: { action: string; at: string; by?: string; option?: string }; draft?: { prompt: string; missing: string }; endUser?: true; confidence?: number; tappedBy?: string }
+    | { type: 'data_card'; id: string; card: string; data: Record<string, unknown> }
     | { type: 'card_decision'; cardId: string; action: string; runId?: number; label?: string }
     /**
      * What an end user's tap did, on a `tap` row (`services/chat/tapMessage.ts`):

@@ -179,6 +179,15 @@ describe('executeToolCall — the context a container turn gets back', () => {
     expect(JSON.parse((withCards as { output: string }).output).error).toContain('Live chat with a rep is not available right now.');
   });
 
+  it('runs put_card only under a claim signed for a turn that hands its end user cards, and the turn goes on after it', async () => {
+    const input = { card: 'invoice', data: { id: 'inv-1' } };
+    const withoutCards = await executeToolCall({ token: signClaim({ orgId: ORG_A, agentSlug: 'helper', conversationId: 31 }), tool: 'put_card', input });
+    const withCards = await executeToolCall({ token: signClaim({ orgId: ORG_A, agentSlug: 'helper', conversationId: 31, endUserCards: true }), tool: 'put_card', input });
+
+    expect(withoutCards).toMatchObject({ ok: false, status: 404 });
+    expect(withCards).toEqual({ ok: true, output: 'Card added. Now write the reply once.', events: [{ type: 'data_card', ...input }] });
+  });
+
   it('records the call against the mission run the claim names', async () => {
     const { toolCallSchema } = await import('@/models/Schema');
     await db.delete(toolCallSchema);

@@ -278,6 +278,16 @@ describe('runAgentOnRuntime sends the same agent the in-process loop runs', () =
     });
   });
 
+  it('builds the catalog for a turn that hands its caller cards, so put_card is offered', async () => {
+    captureInvocation();
+
+    await runAgentOnRuntime({ orgId: ORG, agentSlug: 'sales-assistant', message: 'hello', endUserCards: true });
+    await runAgentOnRuntime({ orgId: ORG, agentSlug: 'sales-assistant', message: 'hello' });
+
+    expect(buildToolCatalog.mock.calls[0]![0]).toMatchObject({ endUserCards: true });
+    expect(buildToolCatalog.mock.calls[1]![0]).not.toHaveProperty('endUserCards');
+  });
+
   it('builds the catalog with the workspace plugins, so plugin tools are offered', async () => {
     buildAgentDefinition.mockResolvedValueOnce({ agentRow: {}, systemPrompt: 'Be helpful.', subagentSpecs: [], defaultTimeZone: 'UTC', enabledPlugins: ['wiki', 'data-rooms'] });
     captureInvocation();

@@ -2133,6 +2133,7 @@ export const conversationMessageSchema = pgTable('conversation_message', {
     | { type: 'text'; text: string; narration?: true }
     | { type: 'tool'; name: string; input?: Record<string, unknown>; output?: string; state?: 'pending' | 'done' | 'error' }
     | { type: 'card'; id?: string; kind?: string; label: string; actionId: string; actionLabel?: string; input?: Record<string, unknown>; runId?: number; state?: string; reason?: string; rationale?: string; ref?: { type: string; id: number }; body?: string; fields?: Array<{ label: string; value: string; href?: string }>; href?: string; hrefLabel?: string; secondaryHref?: string; secondaryHrefLabel?: string; lastAttempt?: { at: string; reason: string; summary: string }; brand?: string; decision?: { action: string; at: string; by?: string; option?: string }; draft?: { prompt: string; missing: string } }
+    | { type: 'data_card'; id: string; card: string; data: Record<string, unknown> }
     | { type: 'card_decision'; cardId: string; action: string; runId?: number; label?: string }
     | { type: 'tap'; actionId: string; cardId?: string; runId: number; status: string; outcome: string; retryable?: boolean }
     | { type: 'decision'; id: number; question: string; state?: string }

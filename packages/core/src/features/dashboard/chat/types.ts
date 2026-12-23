@@ -52,6 +52,7 @@ export type AgentRun
     | { type: 'tool'; name: string; input?: Record<string, unknown>; output?: string; state?: 'pending' | 'done' | 'error' }
     /** A card the turn put up (backlog 025) — rendered from the row after a reload. */
     | { type: 'card'; id?: string; kind?: string; label: string; actionId: string; actionLabel?: string; input?: Record<string, unknown>; runId?: number; state?: string; reason?: string; rationale?: string; ref?: { type: string; id: number }; body?: string; fields?: CardField[]; href?: string; hrefLabel?: string; secondaryHref?: string; secondaryHrefLabel?: string; lastAttempt?: CardLastAttempt; brand?: string; decision?: CardDecision; draft?: { prompt: string; missing: string } }
+    | { type: 'data_card'; id: string; card: string; data: Record<string, unknown> }
     /** A person's decision on a card, as rows before 2026-10 wrote it (a user turn). Now recorded on the card. */
     | { type: 'card_decision'; cardId: string; action: string; runId?: number; label?: string }
     /** A Decision this turn put in front of the person (`libs/decisions/decision.ts`). */

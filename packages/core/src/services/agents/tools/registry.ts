@@ -93,6 +93,7 @@ import { personalizationTools } from './personalization';
 import { posthogCountTools } from './posthogCounts';
 import { projectTools } from './projects';
 import { proposeActionTool } from './proposeAction';
+import { putCardTool } from './putCard';
 import { queryStateTool } from './queryState';
 import { readAttachmentTool } from './readAttachment';
 import { readObjectTools } from './readObject';
@@ -312,6 +313,7 @@ function baseDomainTools(ctx: RuntimeContext): StructuredToolInterface[] {
     // …and an ask the same way: the Needs you sheet's buttons, from the composer.
     decideAskTool(ctx),
     recommendActionTool(ctx),
+    ...(ctx.endUserCards ? [putCardTool(ctx)] : []),
     pageContextTool(ctx),
     // Every interaction should teach the system something (design principle 11):
     // feedback said anywhere becomes a proposed rule and a recommendation.

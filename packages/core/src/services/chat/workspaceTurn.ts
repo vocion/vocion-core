@@ -664,6 +664,11 @@ async function runWorkspaceTurn(input: AskWorkspaceInput, message: string, deps:
         }
         break;
       }
+      case 'data_card':
+        if (endUserCardsOn && !replyCut.happened) {
+          collector.onDataCard({ id: newCardId(), card: event.card, data: event.data });
+        }
+        break;
       case 'done':
         traceId = event.traceId ?? null;
         break;
