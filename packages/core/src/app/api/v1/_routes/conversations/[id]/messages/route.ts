@@ -38,8 +38,9 @@ const MessagesQuery = z.object({
  * message, `running` while it is being answered, `failed` when it never
  * finished, with empty `content`), and null on the person's own messages;
  * `createdAt` is ISO 8601 in UTC; `cards` are the cards that turn put up for the end user, in the
- * shape `ask_workspace` returned them (`{ id, label, actionId, actionLabel?,
- * input, rationale?, draft? }`), empty for most messages. `externalId` is
+ * shape `ask_workspace` returned them (a button is `{ id, kind: "action", label,
+ * actionId, actionLabel?, input, rationale?, draft? }`, a data card
+ * `{ id, kind: "data", card, data }`), empty for most messages. `externalId` is
  * your app's own id for a `user` or `tap` message (the `ask_workspace`
  * `idempotency_key`, or the tap's `external_id`), so you can match the copy
  * you drew while sending; null when you sent none and on every other message
