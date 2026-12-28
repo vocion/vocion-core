@@ -84,10 +84,11 @@ export class WorkspaceCardError extends Error {
   }
 }
 
-/** One card as the calling app gets it: the dashboard card's shape, with the id it taps by. */
-export type WorkspaceCard = {
+/** A button as the calling app gets it: the dashboard card's shape, with the id it taps by. */
+export type WorkspaceActionCard = {
   /** Stable id, scoped to the conversation: what `run_workspace_card` takes. */
   id: string;
+  kind: 'action';
   label: string;
   actionId: string;
   /** The words on the button, when they are not the label. */
@@ -102,6 +103,16 @@ export type WorkspaceCard = {
    */
   draft?: { prompt: string; missing: string };
 };
+
+/** Something the app draws and nobody taps (`put_card`). `card` and `data` are the agent's words: the app checks both. */
+export type WorkspaceDataCard = {
+  id: string;
+  kind: 'data';
+  card: string;
+  data: Record<string, unknown>;
+};
+
+export type WorkspaceCard = WorkspaceActionCard | WorkspaceDataCard;
 
 /** What the turn decides about one card an agent put up. */
 export type CardVerdict
@@ -171,7 +182,7 @@ export async function judgeCard(orgId: string, card: { actionId: string; label: 
 }
 
 /**
- * The cards of one turn the caller may tap, in the order they were put up.
+ * The cards of one turn the caller gets, buttons and data cards, in the order they were put up.
  * @param runs - The turn's stored runs.
  * @param cardIds - The ids this turn minted for `cardRunnable` cards.
  */
@@ -181,16 +192,20 @@ export function workspaceCardsOf(runs: readonly ConversationRun[], cardIds: Read
 
 /**
  * The card a stored run turns into for the caller: none for a run that is not a
- * card of this turn, or one the turn marked unfiled.
+ * card of this turn, or a button the turn marked unfiled.
  * @param run - One stored run.
  * @param cardIds - The ids this turn minted for `cardRunnable` cards.
  */
 function cardsFromRun(run: ConversationRun, cardIds: ReadonlySet<string>): WorkspaceCard[] {
+  if (run.type === 'data_card') {
+    return [{ id: run.id, kind: 'data', card: run.card, data: run.data }];
+  }
   if (run.type !== 'card' || !run.id || !cardIds.has(run.id) || run.state === 'unfiled') {
     return [];
   }
   return [{
     id: run.id,
+    kind: 'action',
     label: run.label,
     actionId: run.actionId,
     ...(run.actionLabel ? { actionLabel: run.actionLabel } : {}),

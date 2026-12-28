@@ -235,6 +235,11 @@ export class RunCollector {
     this.runs.push(cardRunOf(card));
   }
 
+  onDataCard(card: Omit<Extract<ConversationRun, { type: 'data_card' }>, 'type'>): void {
+    this.flushText();
+    this.runs.push({ type: 'data_card', ...card });
+  }
+
   /**
    * Is this card already on the ledger?
    * @param label

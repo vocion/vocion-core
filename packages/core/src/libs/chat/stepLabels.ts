@@ -119,6 +119,7 @@ const KNOWN: Record<string, StepLabels> = {
   add_open_item: { running: 'Adding an open item…', done: 'Added an open item' },
   propose_action: { running: 'Proposing an action…', done: 'Proposed an action' },
   recommend_action: { running: 'Preparing a recommendation…', done: 'Recommended an action' },
+  put_card: { running: 'Adding a card…', done: 'Added a card' },
   request_human_review: { running: 'Requesting a decision…', done: 'Requested a decision' },
   remember_preference: { running: 'Noting the preference…', done: 'Noted the preference' },
   add_learning: { running: 'Recording the rule…', done: 'Recorded the rule' },

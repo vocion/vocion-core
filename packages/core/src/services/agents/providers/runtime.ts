@@ -161,6 +161,7 @@ export async function runAgentOnRuntime(opts: RuntimeRunOptions): Promise<{
     timeZone,
     pageContext: opts.pageContext,
     conversationId: opts.conversationId,
+    ...(opts.endUserCards ? { endUserCards: true } : {}),
     ...(followingMcp.length > 0 ? { followingMcp } : {}),
   }));
 

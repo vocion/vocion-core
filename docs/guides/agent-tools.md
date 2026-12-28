@@ -25,6 +25,7 @@ agents that hold each tool, so what the page says an agent has is what the agent
 |---|---|---|---|---|
 | `propose_action` | any registered id — `hubspot.update`, `gmail.send`, `objects.propose_candidate`, … | The outside world: a CRM record, an email, a candidate for a person to judge. | every agent | per action: `hubspot.update` done for you at 0.8; a send or a candidate always asks |
 | `recommend_action` | none on emit — the card files `propose_action` when tapped | Nothing until a person taps. | every agent in a turn, `ask_workspace` included; not a tool you call over MCP. Over `ask_workspace` its card is filed to Review, or, with `end_user_cards: true`, returned in `cards` for the calling app's user to tap ([below](#running-a-card-an-end-user-tapped)) | — |
+| `put_card` | none | Nothing: the calling app draws the card. | an agent on an `ask_workspace` turn with `end_user_cards: true` ([below](#showing-a-data-card)) | — |
 | `file_ask` | `ask.file` | Puts one question on Needs you ([ask](../entities/ask.md)): a ruling, an approval, an input, a credential, a merge, a recommendation, a gate. Owned by the agent, bound to its run, about the records it names. | every agent | low, reversible → done for you at 0.8; Undo withdraws it while open |
 | `withdraw_ask` | `ask.withdraw` | Closes an open question **this agent** filed, as superseded with the reason. | every agent | low, reversible → done for you at 0.8; Undo reopens it |
 | `wait_for_answers` | — parks the run on a resume gate | Stops this mission run (or the scheduled automation whose check this is) spending until the asks it names are answered; files one gate ask. | inside a mission run | — nothing is executed; answering resumes it |
@@ -269,8 +270,8 @@ from this release on; the conversation's own history still replays as before.
 
 A support chat in your own app can show the user the buttons an agent puts up, and run one when they
 tap it. Ask with `ask_workspace` and `end_user_cards: true`; `cards` then lists each card the turn
-put up for an action that opted in, as `{ id, label, actionId, actionLabel?, input, rationale?,
-draft? }`. The agent writes its `label`, `rationale` and `input`, so show them as untrusted text; so is `draft.prompt`, which embeds the agent-written label, and your app sends it back as the user's words. A card whose input is not whole carries `draft.prompt`: send that back through
+put up for an action that opted in, as `{ id, kind: "action", label, actionId, actionLabel?, input,
+rationale?, draft? }`, beside any [data cards](#showing-a-data-card). The agent writes its `label`, `rationale` and `input`, so show them as untrusted text; so is `draft.prompt`, which embeds the agent-written label, and your app sends it back as the user's words. A card whose input is not whole carries `draft.prompt`: send that back through
 `ask_workspace` so the agent drafts it, because the card cannot run until then. Every other card
 (an action that did not opt in) is filed to Review, as it always was. A card for an action that did
 opt in but that the workspace turned off, or whose input names a `caller`, is marked unfiled: it is
@@ -291,6 +292,20 @@ gates and the audit row all apply.
 
 A card is bound to the `caller.id` of its first tap, whatever that tap came to: a tap by a different
 `caller.id` is refused with `CARD_NOT_AVAILABLE`, so each end user needs their own conversation.
+
+#### Showing a data card
+
+The same `cards` list carries cards your app draws and nobody taps: `{ id, kind: "data", card, data }`,
+such as `{ "kind": "data", "card": "invoice", "data": { "id": "inv_1" } }`. The agent adds one with
+`put_card`, which it is offered only on a turn that passed `end_user_cards: true`; an agent that should
+not have it lists `put_card` in `harness.excludeTools`. Vocion does not know your card names and does not
+read `data`: name the cards, and the shape each one takes, in the agent's prompt or skills, and tell it to
+call `put_card` before it writes the reply. `data` is at most 4,000 characters, so send ids and let your
+app load the records.
+
+The agent writes both `card` and `data`, so treat them as untrusted: draw only the names you know, and
+check that this user may see every record an id names. A data card does not end the turn, cannot be run
+with `run_workspace_card`, and comes back on its message in the conversation's history.
 
 #### One conversation per end user
 

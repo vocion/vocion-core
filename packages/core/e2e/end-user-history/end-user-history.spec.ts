@@ -90,7 +90,7 @@ test('reads the end user\'s conversation with the card put up for them, their ta
     ['user', 'Draft my ticket', null],
     ['rep', 'Hi, your refund is on its way.', null],
   ]);
-  expect(body.messages[1]!.cards).toEqual([{ id: 'card-1', label: 'Open a ticket', actionId: 'zendesk.create_ticket', input: { subject: 'Cart will not charge' }, rationale: 'The person asked for help.' }]);
+  expect(body.messages[1]!.cards).toEqual([{ id: 'card-1', kind: 'action', label: 'Open a ticket', actionId: 'zendesk.create_ticket', input: { subject: 'Cart will not charge' }, rationale: 'The person asked for help.' }]);
   expect(body.messages[2]!.tap).toEqual({ actionId: 'zendesk.create_ticket', cardId: 'card-1', runId: 41, status: 'done', outcome: 'created' });
   expect(body.messages[0]!.tap).toBeUndefined();
   // The app matches the copy it drew while sending by these; the agent's reply and an unkeyed send carry none.

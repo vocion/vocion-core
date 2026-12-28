@@ -108,6 +108,7 @@ describe('GET /api/v1/conversations/:id/messages', () => {
       { type: 'tool', name: 'search_knowledge', input: { query: 'cart' }, output: 'two articles', state: 'done' },
       { type: 'card', id: 'card-1', endUser: true, label: 'Open a ticket', actionId: 'zendesk.create_ticket', actionLabel: 'Open ticket', input: { subject: 'Cart will not charge' }, rationale: 'The person asked for help.', state: 'proposed', confidence: 0.9, tappedBy: 'shopper-1' },
       { type: 'card', id: 'card-2', label: 'Refund the order', actionId: 'orders.refund', input: { orderId: 'ord-1' }, state: 'filed' },
+      { type: 'data_card', id: 'card-3', card: 'invoice', data: { id: 'inv-1' } },
     ]);
 
     const res = await read(id, 'endUserId=shopper-1');
@@ -123,7 +124,7 @@ describe('GET /api/v1/conversations/:id/messages', () => {
           status: 'complete',
           createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
           // The card ask_workspace returned live: no state, confidence or tappedBy, and no card filed to Review.
-          cards: [{ id: 'card-1', label: 'Open a ticket', actionId: 'zendesk.create_ticket', actionLabel: 'Open ticket', input: { subject: 'Cart will not charge' }, rationale: 'The person asked for help.' }],
+          cards: [{ id: 'card-1', kind: 'action', label: 'Open a ticket', actionId: 'zendesk.create_ticket', actionLabel: 'Open ticket', input: { subject: 'Cart will not charge' }, rationale: 'The person asked for help.' }, { id: 'card-3', kind: 'data', card: 'invoice', data: { id: 'inv-1' } }],
           externalId: null,
           authorName: null,
         },
