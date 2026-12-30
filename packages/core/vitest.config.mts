@@ -101,6 +101,9 @@ export default defineConfig({
   // to import.
   optimizeDeps: { include: ['react-dom/client'] },
   test: {
+    // Cap local workers: the default is one per core, and two suites at once
+    // pushed a 24GB Mac into swap. CI keeps the default.
+    maxWorkers: process.env.CI ? undefined : 4,
     coverage: {
       include: ['src/**/*'],
       exclude: ['src/**/*.stories.{js,jsx,ts,tsx}'],
