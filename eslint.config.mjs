@@ -63,6 +63,14 @@ export default antfu(
   },
   // --- Storybook Rules ---
   ...storybook.configs['flat/recommended'],
+  // --- infra/cdk: CDK constructs register themselves with their scope, so
+  // `new Foo(this, ...)` for its side effect is the idiom, not a mistake.
+  {
+    files: ['infra/cdk/**/*.ts'],
+    rules: {
+      'no-new': 'off',
+    },
+  },
   // --- Custom Rule Overrides ---
   {
     rules: {

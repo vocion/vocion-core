@@ -1,0 +1,781 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`vocion box stack > matches the template snapshot 1`] = `
+{
+  "Outputs": {
+    "DataVolumeId": {
+      "Value": {
+        "Ref": "DataVolume175940C2",
+      },
+    },
+    "Hostname": {
+      "Value": "app.example.com",
+    },
+    "InstanceId": {
+      "Value": {
+        "Ref": "InstanceC1063A87",
+      },
+    },
+    "PublicIp": {
+      "Description": "Elastic IP of the box. Point DNS here when dns is null.",
+      "Value": {
+        "Fn::GetAtt": [
+          "Eip",
+          "PublicIp",
+        ],
+      },
+    },
+    "SecretArn": {
+      "Value": {
+        "Ref": "EnvSecret",
+      },
+    },
+    "SessionCommand": {
+      "Value": {
+        "Fn::Join": [
+          "",
+          [
+            "aws ssm start-session --region us-east-1 --target ",
+            {
+              "Ref": "InstanceC1063A87",
+            },
+          ],
+        ],
+      },
+    },
+    "Url": {
+      "Value": "https://app.example.com",
+    },
+  },
+  "Parameters": {
+    "BootstrapVersion": {
+      "Default": "/cdk-bootstrap/hnb659fds/version",
+      "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]",
+      "Type": "AWS::SSM::Parameter::Value<String>",
+    },
+  },
+  "Resources": {
+    "AppSecurityGroupC396D536": {
+      "Properties": {
+        "GroupDescription": "Vocion box: HTTP and HTTPS public, SSH only when configured",
+        "GroupName": "vocion-production-app",
+        "SecurityGroupEgress": [
+          {
+            "CidrIp": "0.0.0.0/0",
+            "Description": "Allow all outbound traffic by default",
+            "IpProtocol": "-1",
+          },
+        ],
+        "SecurityGroupIngress": [
+          {
+            "CidrIp": "0.0.0.0/0",
+            "Description": "HTTP (Caddy and the Lets Encrypt HTTP-01 challenge)",
+            "FromPort": 80,
+            "IpProtocol": "tcp",
+            "ToPort": 80,
+          },
+          {
+            "CidrIp": "0.0.0.0/0",
+            "Description": "HTTPS",
+            "FromPort": 443,
+            "IpProtocol": "tcp",
+            "ToPort": 443,
+          },
+        ],
+        "Tags": [
+          {
+            "Key": "vocion:env",
+            "Value": "production",
+          },
+          {
+            "Key": "vocion:iac",
+            "Value": "cdk",
+          },
+        ],
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::SecurityGroup",
+    },
+    "DataVolume175940C2": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "AvailabilityZone": "us-east-1a",
+        "Encrypted": true,
+        "MultiAttachEnabled": false,
+        "Size": 100,
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "vocion-data-production",
+          },
+          {
+            "Key": "vocion:env",
+            "Value": "production",
+          },
+          {
+            "Key": "vocion:iac",
+            "Value": "cdk",
+          },
+        ],
+        "VolumeType": "gp3",
+      },
+      "Type": "AWS::EC2::Volume",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "DataVolumeAttachment": {
+      "Properties": {
+        "Device": "/dev/sdf",
+        "InstanceId": {
+          "Ref": "InstanceC1063A87",
+        },
+        "VolumeId": {
+          "Ref": "DataVolume175940C2",
+        },
+      },
+      "Type": "AWS::EC2::VolumeAttachment",
+    },
+    "DataVolumeSnapshots": {
+      "Properties": {
+        "Description": "Vocion production daily snapshot of vocion-data-production",
+        "ExecutionRoleArn": {
+          "Fn::GetAtt": [
+            "SnapshotRole53D7C789",
+            "Arn",
+          ],
+        },
+        "PolicyDetails": {
+          "ResourceTypes": [
+            "VOLUME",
+          ],
+          "Schedules": [
+            {
+              "CopyTags": true,
+              "CreateRule": {
+                "Interval": 24,
+                "IntervalUnit": "HOURS",
+                "Times": [
+                  "07:00",
+                ],
+              },
+              "Name": "daily",
+              "RetainRule": {
+                "Count": 7,
+              },
+              "TagsToAdd": [
+                {
+                  "Key": "SnapshotCreator",
+                  "Value": "dlm",
+                },
+                {
+                  "Key": "Environment",
+                  "Value": "production",
+                },
+              ],
+            },
+          ],
+          "TargetTags": [
+            {
+              "Key": "Name",
+              "Value": "vocion-data-production",
+            },
+          ],
+        },
+        "State": "ENABLED",
+        "Tags": [
+          {
+            "Key": "vocion:env",
+            "Value": "production",
+          },
+          {
+            "Key": "vocion:iac",
+            "Value": "cdk",
+          },
+        ],
+      },
+      "Type": "AWS::DLM::LifecyclePolicy",
+    },
+    "Eip": {
+      "Properties": {
+        "Domain": "vpc",
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "vocion-production-eip",
+          },
+          {
+            "Key": "vocion:env",
+            "Value": "production",
+          },
+          {
+            "Key": "vocion:iac",
+            "Value": "cdk",
+          },
+        ],
+      },
+      "Type": "AWS::EC2::EIP",
+    },
+    "EipAssociation": {
+      "Properties": {
+        "AllocationId": {
+          "Fn::GetAtt": [
+            "Eip",
+            "AllocationId",
+          ],
+        },
+        "InstanceId": {
+          "Ref": "InstanceC1063A87",
+        },
+      },
+      "Type": "AWS::EC2::EIPAssociation",
+    },
+    "EnvSecret": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "Description": "Env vars for the Vocion box (production). Filled by an operator; never in source.",
+        "Name": "vocion/production",
+        "Tags": [
+          {
+            "Key": "vocion:env",
+            "Value": "production",
+          },
+          {
+            "Key": "vocion:iac",
+            "Value": "cdk",
+          },
+        ],
+      },
+      "Type": "AWS::SecretsManager::Secret",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "InstanceC1063A87": {
+      "DependsOn": [
+        "InstanceRoleDefaultPolicy1531605C",
+        "InstanceRole3CCE2F1D",
+      ],
+      "Properties": {
+        "AvailabilityZone": "us-east-1a",
+        "BlockDeviceMappings": [
+          {
+            "DeviceName": "/dev/xvda",
+            "Ebs": {
+              "DeleteOnTermination": true,
+              "Encrypted": true,
+              "VolumeSize": 32,
+              "VolumeType": "gp3",
+            },
+          },
+        ],
+        "IamInstanceProfile": {
+          "Ref": "InstanceInstanceProfileAB5AEF02",
+        },
+        "ImageId": "ami-0123456789abcdef0",
+        "InstanceType": "r6i.large",
+        "MetadataOptions": {
+          "HttpPutResponseHopLimit": 2,
+          "HttpTokens": "required",
+        },
+        "SecurityGroupIds": [
+          {
+            "Fn::GetAtt": [
+              "AppSecurityGroupC396D536",
+              "GroupId",
+            ],
+          },
+        ],
+        "SubnetId": {
+          "Ref": "VpcpublicSubnet1Subnet2BB74ED7",
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "vocion-production-app",
+          },
+          {
+            "Key": "vocion:env",
+            "Value": "production",
+          },
+          {
+            "Key": "vocion:iac",
+            "Value": "cdk",
+          },
+        ],
+        "UserData": {
+          "Fn::Base64": "#!/usr/bin/env bash
+# cloud-init / EC2 user-data for the Vocion app instance.
+#
+# Runs once on first boot. Fetches the Vocion secrets bundle from
+# Secrets Manager, writes /opt/vocion/infra/aws/.env.production, and
+# invokes the existing infra/aws/bootstrap.sh.
+#
+# Re-running this script (manually via \`sudo bash\`) is safe — every
+# step is idempotent. cloud-init does NOT re-run user-data on reboot
+# by design; that's the right behavior here.
+#
+# Log: /var/log/cloud-init-output.log
+#
+# Terraform templatefile() interpolation note: only \${VAR} needs the
+# double-dollar escape (to render as literal \${VAR} after templating).
+# Command substitution $(...) is left bare — there is no { after the $,
+# so templatefile leaves it alone.
+
+set -euo pipefail
+
+readonly SECRET_ID="vocion/production"
+readonly REGION="us-east-1"
+readonly REPO_URL="https://github.com/vocion/core.git"
+readonly GIT_REF="main"
+readonly REPO_DIR="/opt/vocion"
+readonly DATA_DIR="/opt/vocion-data"
+readonly ENV_FILE="\${REPO_DIR}/infra/aws/.env.production"
+
+log() { echo "[user-data] $*"; }
+
+# ----- 1. System prereqs needed before bootstrap.sh runs -----
+log "installing aws-cli, git, jq"
+dnf install -y aws-cli git jq
+
+# ----- 2. Mount the data volume at /opt/vocion-data -----
+# Find the data device (any nvme that isn't the root /dev/nvme0n1).
+DATA_DEV=$(lsblk -dn -o NAME,TYPE | awk '$2=="disk" && $1!~/nvme0n1/ {print "/dev/"$1; exit}')
+
+if [ -n "\${DATA_DEV}" ] && [ -b "\${DATA_DEV}" ]; then
+  if ! blkid "\${DATA_DEV}" >/dev/null 2>&1; then
+    log "formatting \${DATA_DEV} as ext4"
+    mkfs.ext4 -F "\${DATA_DEV}"
+  fi
+  mkdir -p "\${DATA_DIR}"
+  if ! mountpoint -q "\${DATA_DIR}"; then
+    log "mounting \${DATA_DEV} at \${DATA_DIR}"
+    mount "\${DATA_DEV}" "\${DATA_DIR}"
+    UUID=$(blkid -s UUID -o value "\${DATA_DEV}")
+    if ! grep -q "\${UUID}" /etc/fstab; then
+      echo "UUID=\${UUID} \${DATA_DIR} ext4 defaults,nofail 0 2" >> /etc/fstab
+    fi
+  fi
+else
+  log "WARNING: data volume not present; bootstrap may store data on root volume"
+fi
+
+# ----- 3. Clone the Vocion repo -----
+if [ ! -d "\${REPO_DIR}/.git" ]; then
+  log "cloning \${REPO_URL} -> \${REPO_DIR}"
+  mkdir -p "\${REPO_DIR}"
+  git clone "\${REPO_URL}" "\${REPO_DIR}"
+fi
+log "checking out \${GIT_REF}"
+git -C "\${REPO_DIR}" fetch --all
+git -C "\${REPO_DIR}" checkout "\${GIT_REF}"
+git -C "\${REPO_DIR}" pull --ff-only || true
+
+# ----- 4. Fetch secrets -> .env.production -----
+log "fetching secret \${SECRET_ID} from region \${REGION}"
+SECRET_JSON=$(aws secretsmanager get-secret-value \\
+  --secret-id "\${SECRET_ID}" \\
+  --region "\${REGION}" \\
+  --query SecretString \\
+  --output text)
+
+if [ -z "\${SECRET_JSON}" ] || [ "\${SECRET_JSON}" = "{}" ]; then
+  log "ERROR: secret payload is empty. Update Secrets Manager + re-run /opt/vocion/infra/aws/bootstrap.sh"
+  exit 1
+fi
+
+log "writing \${ENV_FILE}"
+echo "\${SECRET_JSON}" \\
+  | jq -r 'to_entries | map("\\(.key)=\\(.value)") | .[]' \\
+  > "\${ENV_FILE}"
+chmod 600 "\${ENV_FILE}"
+
+# ----- 5. Run the Phase F bootstrap -----
+log "handing off to infra/aws/bootstrap.sh"
+bash "\${REPO_DIR}/infra/aws/bootstrap.sh" "\${GIT_REF}"
+
+log "first-boot complete."
+",
+        },
+      },
+      "Type": "AWS::EC2::Instance",
+    },
+    "InstanceInstanceProfileAB5AEF02": {
+      "Properties": {
+        "Roles": [
+          {
+            "Ref": "InstanceRole3CCE2F1D",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::InstanceProfile",
+    },
+    "InstanceRole3CCE2F1D": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ec2.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Description": "Vocion box: reads its own env secret, writes its logs, invokes its agent runtime",
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/AmazonSSMManagedInstanceCore",
+              ],
+            ],
+          },
+        ],
+        "RoleName": "vocion-production-ec2-role",
+        "Tags": [
+          {
+            "Key": "vocion:env",
+            "Value": "production",
+          },
+          {
+            "Key": "vocion:iac",
+            "Value": "cdk",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "InstanceRoleDefaultPolicy1531605C": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "secretsmanager:GetSecretValue",
+                "secretsmanager:DescribeSecret",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Ref": "EnvSecret",
+              },
+              "Sid": "ReadOwnEnvSecret",
+            },
+            {
+              "Action": [
+                "logs:CreateLogStream",
+                "logs:PutLogEvents",
+                "logs:DescribeLogStreams",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::Join": [
+                  "",
+                  [
+                    "arn:",
+                    {
+                      "Ref": "AWS::Partition",
+                    },
+                    ":logs:us-east-1:123456789012:log-group:/vocion/*",
+                  ],
+                ],
+              },
+              "Sid": "WriteOwnLogs",
+            },
+            {
+              "Action": [
+                "bedrock-agentcore:InvokeAgentRuntime",
+                "bedrock-agentcore:InvokeAgentRuntimeForUser",
+                "bedrock-agentcore:DeleteHarness",
+                "bedrock-agentcore:DeleteAgentRuntime",
+              ],
+              "Effect": "Allow",
+              "Resource": [
+                {
+                  "Fn::Join": [
+                    "",
+                    [
+                      "arn:",
+                      {
+                        "Ref": "AWS::Partition",
+                      },
+                      ":bedrock-agentcore:us-east-1:123456789012:runtime/*",
+                    ],
+                  ],
+                },
+                {
+                  "Fn::Join": [
+                    "",
+                    [
+                      "arn:",
+                      {
+                        "Ref": "AWS::Partition",
+                      },
+                      ":bedrock-agentcore:us-east-1:123456789012:harness/*",
+                    ],
+                  ],
+                },
+              ],
+              "Sid": "AgentRuntime",
+            },
+            {
+              "Action": [
+                "ssm:GetParameter",
+                "ssm:GetParameters",
+                "ssm:GetParametersByPath",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::Join": [
+                  "",
+                  [
+                    "arn:",
+                    {
+                      "Ref": "AWS::Partition",
+                    },
+                    ":ssm:us-east-1:123456789012:parameter/vocion/agentcore/production/*",
+                  ],
+                ],
+              },
+              "Sid": "AgentRuntimeOutputs",
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "InstanceRoleDefaultPolicy1531605C",
+        "Roles": [
+          {
+            "Ref": "InstanceRole3CCE2F1D",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "Record01DEA13A7": {
+      "Properties": {
+        "HostedZoneId": "Z0123456789EXAMPLE",
+        "Name": "app.example.com.",
+        "ResourceRecords": [
+          {
+            "Fn::GetAtt": [
+              "Eip",
+              "PublicIp",
+            ],
+          },
+        ],
+        "TTL": "300",
+        "Type": "A",
+      },
+      "Type": "AWS::Route53::RecordSet",
+    },
+    "SnapshotRole53D7C789": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "dlm.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole",
+              ],
+            ],
+          },
+        ],
+        "RoleName": "vocion-production-dlm",
+        "Tags": [
+          {
+            "Key": "vocion:env",
+            "Value": "production",
+          },
+          {
+            "Key": "vocion:iac",
+            "Value": "cdk",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "Vpc8378EB38": {
+      "Properties": {
+        "CidrBlock": "10.0.0.0/16",
+        "EnableDnsHostnames": true,
+        "EnableDnsSupport": true,
+        "InstanceTenancy": "default",
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "vocion-production-vpc",
+          },
+          {
+            "Key": "vocion:env",
+            "Value": "production",
+          },
+          {
+            "Key": "vocion:iac",
+            "Value": "cdk",
+          },
+        ],
+      },
+      "Type": "AWS::EC2::VPC",
+    },
+    "VpcIGWD7BA715C": {
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "vocion-production-vpc",
+          },
+          {
+            "Key": "vocion:env",
+            "Value": "production",
+          },
+          {
+            "Key": "vocion:iac",
+            "Value": "cdk",
+          },
+        ],
+      },
+      "Type": "AWS::EC2::InternetGateway",
+    },
+    "VpcVPCGWBF912B6E": {
+      "Properties": {
+        "InternetGatewayId": {
+          "Ref": "VpcIGWD7BA715C",
+        },
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::VPCGatewayAttachment",
+    },
+    "VpcpublicSubnet1DefaultRouteB88F9E93": {
+      "DependsOn": [
+        "VpcVPCGWBF912B6E",
+      ],
+      "Properties": {
+        "DestinationCidrBlock": "0.0.0.0/0",
+        "GatewayId": {
+          "Ref": "VpcIGWD7BA715C",
+        },
+        "RouteTableId": {
+          "Ref": "VpcpublicSubnet1RouteTable15C15F8E",
+        },
+      },
+      "Type": "AWS::EC2::Route",
+    },
+    "VpcpublicSubnet1RouteTable15C15F8E": {
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "test-stack/Vpc/publicSubnet1",
+          },
+          {
+            "Key": "vocion:env",
+            "Value": "production",
+          },
+          {
+            "Key": "vocion:iac",
+            "Value": "cdk",
+          },
+        ],
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::RouteTable",
+    },
+    "VpcpublicSubnet1RouteTableAssociation4E83B6E4": {
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "VpcpublicSubnet1RouteTable15C15F8E",
+        },
+        "SubnetId": {
+          "Ref": "VpcpublicSubnet1Subnet2BB74ED7",
+        },
+      },
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+    },
+    "VpcpublicSubnet1Subnet2BB74ED7": {
+      "Properties": {
+        "AvailabilityZone": "us-east-1a",
+        "CidrBlock": "10.0.0.0/24",
+        "MapPublicIpOnLaunch": true,
+        "Tags": [
+          {
+            "Key": "aws-cdk:subnet-name",
+            "Value": "public",
+          },
+          {
+            "Key": "aws-cdk:subnet-type",
+            "Value": "Public",
+          },
+          {
+            "Key": "Name",
+            "Value": "test-stack/Vpc/publicSubnet1",
+          },
+          {
+            "Key": "vocion:env",
+            "Value": "production",
+          },
+          {
+            "Key": "vocion:iac",
+            "Value": "cdk",
+          },
+        ],
+        "VpcId": {
+          "Ref": "Vpc8378EB38",
+        },
+      },
+      "Type": "AWS::EC2::Subnet",
+    },
+  },
+  "Rules": {
+    "CheckBootstrapVersion": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Contains": [
+                  [
+                    "1",
+                    "2",
+                    "3",
+                    "4",
+                    "5",
+                  ],
+                  {
+                    "Ref": "BootstrapVersion",
+                  },
+                ],
+              },
+            ],
+          },
+          "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI.",
+        },
+      ],
+    },
+  },
+}
+`;
