@@ -79,6 +79,29 @@ better name is worth. Rename it in both, or in neither.
 
 ---
 
+## OpenTofu or CDK?
+
+Core ships the box two ways. Both build the same machine, and the same
+bootstrap runs on it; they differ only in the tool that creates the AWS
+resources.
+
+| | `infra/terraform/` (OpenTofu) | `infra/cdk/` (AWS CDK) |
+|---|---|---|
+| Choose it when | the client has no IaC preference, or already runs Terraform | the client's infrastructure is CDK and they want this to match |
+| Who creates the resources | your credentials, through the AWS API | CloudFormation, through the account's CDK bootstrap roles |
+| State | an S3 state file you set up | the CloudFormation stack |
+| The env secret | Terraform writes the value | created empty; an operator fills it |
+| The parent project holds | its own `infra/terraform/` | a `cdk.json` and a config file that **call** core's app |
+
+**One tool per environment, chosen when it is created.** Never point both at
+the same environment: each would try to own the same machine.
+
+The CDK option follows the rule on this page: a parent project calls core's CDK
+app from its own `infra/cdk/` folder and never copies the stack. The layout and
+commands are in [`infra/cdk/README.md`](../../infra/cdk/README.md).
+
+---
+
 ## The part people miss
 
 **A deployment has two phases, and the second one lives in this repo.**

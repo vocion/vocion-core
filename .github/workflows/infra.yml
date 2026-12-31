@@ -1,0 +1,78 @@
+name: Infra
+
+# Checks for the two ways to build the box: infra/cdk (an AWS CDK app with its
+# own package) and infra/terraform (OpenTofu). Read-only: no AWS credentials,
+# nothing is planned against or deployed to any account.
+on:
+  push:
+    branches: [main, next, '[0-9]+.x']
+    paths:
+      - infra/cdk/**
+      - infra/terraform/**
+      - .github/workflows/infra.yml
+  pull_request:
+    branches: [main, next, '[0-9]+.x']
+    paths:
+      - infra/cdk/**
+      - infra/terraform/**
+      - .github/workflows/infra.yml
+
+permissions:
+  contents: read
+
+jobs:
+  cdk:
+    name: CDK (test + synth)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: infra/cdk
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.x
+          cache: npm
+          cache-dependency-path: infra/cdk/package-lock.json
+
+      - run: npm ci
+
+      - run: npm run typecheck
+
+      - run: npm test
+
+      # The example account does not exist, so the AMI lookup is answered from
+      # a context file (its key contains '=', which `-c` cannot carry); synth
+      # then makes no AWS call.
+      - name: Synth the example
+        run: |
+          echo '{"ssm:account=123456789012:parameterName=/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-6.1-x86_64:region=us-east-1":"ami-0123456789abcdef0"}' > cdk.context.json
+          npx cdk synth --quiet -c config=config/example.json
+
+  terraform:
+    name: OpenTofu (fmt + validate) and the CDK user-data fixture
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_wrapper: false
+
+      - name: tofu fmt
+        working-directory: infra/terraform
+        run: tofu fmt -check -recursive
+
+      - name: tofu validate
+        working-directory: infra/terraform
+        run: tofu init -backend=false -input=false && tofu validate
+
+      # infra/cdk renders infra/terraform/user-data.sh itself. Its test compares
+      # against this fixture, so the fixture must be what templatefile() makes.
+      - name: User-data fixture is current
+        run: |
+          bash infra/cdk/test/regenerate-fixture.sh
+          git diff --exit-code -- infra/cdk/test/user-data.terraform-rendered.sh

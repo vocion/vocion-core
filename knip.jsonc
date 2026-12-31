@@ -8,6 +8,12 @@
         "docker-compose.yml",
         "infra/**/*.{yml,yaml,sh,tf}"
       ],
+      // infra/cdk is its own npm package (own package.json and lockfile), kept
+      // out of the root workspaces so aws-cdk-lib never lands in every install.
+      // Its deps are not the root's; its own CI job tests it.
+      "ignore": [
+        "infra/cdk/**"
+      ],
       "ignoreDependencies": [
         "conventional-changelog-conventionalcommits",
         "@commitlint/types"

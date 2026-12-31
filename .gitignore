@@ -101,3 +101,9 @@ packages/core/src/scripts/tmp-*.ts
 # Python bytecode (the OpenHands engine driver)
 __pycache__/
 *.pyc
+
+# infra/cdk: synth output and per-account lookups. A parent project commits
+# its own cdk.context.json; core never does (infra/cdk/README.md).
+infra/cdk/cdk.out/
+infra/cdk/cdk.context.json
+cdk.out/

@@ -1,0 +1,20 @@
+{
+  "$comment": "Example only. Copy into your parent project's infra/cdk/config/<env>.json and change every value.",
+  "env": "production",
+  "account": "123456789012",
+  "region": "us-east-1",
+  "availabilityZone": "us-east-1a",
+  "hostname": "app.example.com",
+  "dns": { "hostedZoneId": "Z0123456789EXAMPLE", "zoneName": "example.com", "records": ["app"] },
+  "instanceType": "r6i.large",
+  "rootVolumeGb": 32,
+  "dataVolumeGb": 100,
+  "snapshotRetentionCount": 7,
+  "access": { "ssmOnly": true },
+  "secret": { "create": true },
+  "gitRepo": "https://github.com/vocion/core.git",
+  "gitRef": "main",
+  "agentcore": { "harnessRole": false },
+  "bedrock": { "invokeModels": false },
+  "tags": {}
+}
